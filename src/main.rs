@@ -118,7 +118,7 @@ struct App {
     next_id: u64,
     settings: Settings,
     engine: Rc<RefCell<Option<adblock::Engine>>>,
-    adblock_on: Rc<Cell<bool>>,
+    adblock_on: Rc<blocker::Gate>,
     idm_on: Rc<Cell<bool>>,
     blocked: Rc<Cell<u64>>,
     bridge: proxy::Bridge,
@@ -279,6 +279,8 @@ fn main() {
         match ui_builder.build_as_child(&window) {
             Ok(v) => {
                 log(&format!("engine started (attempt {attempt})"));
+                #[cfg(windows)]
+                let _ = win::frame_infos_safe();
                 ui = Some(v);
                 break;
             }
@@ -332,7 +334,7 @@ fn main() {
         });
     }
 
-    let adblock_on = Rc::new(Cell::new(settings.adblock));
+    let adblock_on = Rc::new(blocker::Gate::new(settings.adblock, &settings.adblock_allow));
     let idm_on = Rc::new(Cell::new(settings.idm));
     let mut app = App {
         window,
@@ -585,7 +587,7 @@ impl App {
             // window.open / target=_blank: opened as a tab, unless the ad
             // engine says it is an ad popup.
             .with_new_window_req_handler(move |url, _features| {
-                let is_ad = adblock_on.get()
+                let is_ad = adblock_on.applies_to(&popup_src.borrow())
                     && engine_popup.borrow().as_ref().is_some_and(|e| {
                         blocker::should_block(e, &url, &popup_src.borrow(), "popup")
                     });
@@ -1147,11 +1149,7 @@ impl App {
             }
             "back" => self.eval_active("history.back()"),
             "forward" => self.eval_active("history.forward()"),
-            "reload" => {
-                if let Some(Some(v)) = self.tabs.get(self.active).map(|t| t.view.as_ref()) {
-                    let _ = v.reload();
-                }
-            }
+            "reload" => self.reload_active(),
             "overlay" => {
                 self.overlay = v["on"].as_bool().unwrap_or(false);
                 self.monitor_open = v["name"].as_str() == Some("monitor");
@@ -1228,6 +1226,35 @@ impl App {
                 }
             }
             "settings" => self.patch_settings(&v["patch"]),
+            // ad blocker on/off for the current tab's site
+            "adblockSite" => {
+                let Some(t) = self.tabs.get(self.active) else { return };
+                let key = blocker::site_key(&t.page_url.borrow());
+                if key.is_empty() {
+                    return;
+                }
+                let allow = !v["block"].as_bool().unwrap_or(true);
+                let mut list = self.settings.adblock_allow.clone();
+                list.retain(|h| blocker::site_key(h) != key);
+                if allow {
+                    list.push(key);
+                }
+                self.patch_settings(&serde_json::json!({ "adblock_allow": list }));
+                self.reload_active();
+                self.push_state();
+            }
+            // pause everywhere: minutes, 0 = resume, -1 = until Lemon restarts
+            "adblockPause" => {
+                let mins = v["mins"].as_i64().unwrap_or(0);
+                let until = match mins {
+                    0 => 0,
+                    m if m < 0 => u64::MAX,
+                    m => telemetry::now() + m as u64 * 60,
+                };
+                self.adblock_on.paused_until.set(until);
+                self.reload_active();
+                self.push_state();
+            }
             _ => {}
         }
     }
@@ -1239,10 +1266,10 @@ impl App {
             // page asks for its cosmetic rules; we use the URL we track,
             // never one the page claims
             "cos" => {
-                if !(self.settings.adblock && self.settings.cosmetic_filtering) {
+                let url = self.tabs[i].page_url.borrow().clone();
+                if !(self.settings.cosmetic_filtering && self.adblock_on.applies_to(&url)) {
                     return;
                 }
-                let url = self.tabs[i].page_url.borrow().clone();
                 let js = self
                     .engine
                     .borrow()
@@ -1315,6 +1342,12 @@ impl App {
         }
     }
 
+    fn reload_active(&self) {
+        if let Some(Some(v)) = self.tabs.get(self.active).map(|t| t.view.as_ref()) {
+            let _ = v.reload();
+        }
+    }
+
     fn patch_settings(&mut self, patch: &serde_json::Value) {
         let Ok(mut current) = serde_json::to_value(&self.settings) else { return };
         if let (Some(obj), Some(p)) = (current.as_object_mut(), patch.as_object()) {
@@ -1331,7 +1364,9 @@ impl App {
             let proxy_changed = new.proxy != self.settings.proxy;
             self.settings = new;
             self.settings.save();
-            self.adblock_on.set(self.settings.adblock);
+            self.adblock_on.on.set(self.settings.adblock);
+            *self.adblock_on.allow.borrow_mut() =
+                self.settings.adblock_allow.iter().map(|h| blocker::site_key(h)).collect();
             self.idm_on.set(self.settings.idm);
             if proxy_changed {
                 self.bridge.set(self.settings.proxy.clone());
@@ -1378,6 +1413,18 @@ impl App {
             "tabs": tabs,
             "settings": self.settings,
             "blocked": self.blocked.get(),
+            "adblock": {
+                "site": self.tabs.get(self.active).map(|t| blocker::site_key(&t.page_url.borrow())).unwrap_or_default(),
+                "site_on": self.tabs.get(self.active).is_some_and(|t| {
+                    !self.adblock_on.allow.borrow().contains(&blocker::site_key(&t.page_url.borrow()))
+                }),
+                "paused_until": match self.adblock_on.paused_until.get() {
+                    u64::MAX => -1i64,
+                    0 => 0,
+                    u => if u > telemetry::now() { u as i64 } else { 0 },
+                },
+                "now": telemetry::now(),
+            },
             "split": self.split.is_some(),
             "extensions": self.extensions,
             "idm_found": idm_path().is_some(),
@@ -1461,8 +1508,27 @@ mod win {
         if f(&mut p).is_ok() { take_pwstr(p) } else { String::new() }
     }
 
+    /// WebView2 runtimes before 159.0.4399 crash (access violation) inside
+    /// ICoreWebView2FrameInfoCollectionIterator::GetCurrent when it is called
+    /// from the GetProcessExtendedInfos callback: MicrosoftEdge/WebView2Feedback
+    /// #5793, regression in 156.x, fixed in 159.0.4399.0. On those runtimes we
+    /// read processes only and never touch frame infos.
+    pub fn frame_infos_safe() -> bool {
+        thread_local! {
+            static SAFE: bool = {
+                let v = wry::webview_version().unwrap_or_default();
+                let n: Vec<u64> = v.split('.').map(|x| x.parse().unwrap_or(0)).collect();
+                let ok = n.len() >= 3 && (n[0] > 159 || (n[0] == 159 && n[2] >= 4399));
+                crate::log(&format!("WebView2 runtime {v}; per-tab attribution {}", if ok { "on" } else { "off (runtime bug #5793)" }));
+                ok
+            };
+        }
+        SAFE.with(|s| *s)
+    }
+
     /// Every engine process with the main-frame pages it hosts.
     pub fn query_processes(env: &ICoreWebView2Environment, proxy: EventLoopProxy<UserEvent>) {
+        let frames_ok = frame_infos_safe();
         unsafe {
             let Ok(env13) = env.cast::<ICoreWebView2Environment13>() else { return };
             let handler = GetProcessExtendedInfosCompletedHandler::create(Box::new(move |_hr, list| {
@@ -1479,7 +1545,12 @@ mod win {
                         let _ = p.Kind(&mut kind);
                         let renderer = kind == COREWEBVIEW2_PROCESS_KIND_RENDERER;
                         let mut urls = Vec::new();
-                        if let Ok(it) = info.AssociatedFrameInfos().and_then(|c| c.GetIterator()) {
+                        let frames = if frames_ok && renderer {
+                            info.AssociatedFrameInfos().and_then(|c| c.GetIterator()).ok()
+                        } else {
+                            None
+                        };
+                        if let Some(it) = frames {
                             let mut has = BOOL::default();
                             let _ = it.HasCurrent(&mut has);
                             let mut guard = 0;
@@ -1622,7 +1693,7 @@ mod win {
         view: &WebView,
         engine: Rc<RefCell<Option<adblock::Engine>>>,
         page_url: Rc<RefCell<String>>,
-        enabled: Rc<Cell<bool>>,
+        enabled: Rc<crate::blocker::Gate>,
         blocked: Rc<Cell<u64>>,
     ) {
         let webview = view.webview();
@@ -1644,7 +1715,7 @@ mod win {
             }
             let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
-                if !enabled.get() {
+                if !enabled.applies_to(&page_url.borrow()) {
                     return Ok(());
                 }
                 let guard = engine.borrow();
@@ -1659,15 +1730,31 @@ mod win {
                 request.Uri(&mut uri)?;
                 let uri = take_pwstr(uri);
                 let source = page_url.borrow();
-                if crate::blocker::should_block(
+                match crate::blocker::verdict(
                     engine,
                     &uri,
                     &source,
                     crate::blocker::request_type(ctx.0),
                 ) {
-                    let response = env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
-                    args.SetResponse(&response)?;
-                    blocked.set(blocked.get() + 1);
+                    crate::blocker::Verdict::Allow => {}
+                    crate::blocker::Verdict::Block => {
+                        let response =
+                            env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
+                        args.SetResponse(&response)?;
+                        blocked.set(blocked.get() + 1);
+                    }
+                    // a harmless stand-in keeps "disable your ad blocker" checks quiet
+                    crate::blocker::Verdict::Redirect(mime, body) => {
+                        use windows::Win32::UI::Shell::SHCreateMemStream;
+                        let stream = SHCreateMemStream(Some(&body));
+                        let headers = HSTRING::from(format!(
+                            "Content-Type: {mime}\r\nAccess-Control-Allow-Origin: *"
+                        ));
+                        let response =
+                            env.CreateWebResourceResponse(stream.as_ref(), 200, w!("OK"), &headers)?;
+                        args.SetResponse(&response)?;
+                        blocked.set(blocked.get() + 1);
+                    }
                 }
                 Ok(())
             }));

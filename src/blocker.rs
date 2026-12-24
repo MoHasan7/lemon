@@ -10,7 +10,64 @@ use adblock::{Engine, FilterSet};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-const CACHE_FILE: &str = "adblock.dat";
+const CACHE_FILE: &str = "adblock-v2.dat";
+
+// uBlock Origin's redirect resources and scriptlets (GPLv3, gorhill/uBlock),
+// converted for adblock-rust. Redirects replace blocked ad scripts with
+// harmless stand-ins, so "disable your ad blocker" walls see nothing missing;
+// scriptlets run the `##+js(...)` anti-adblock fixes from the lists.
+const REDIRECTS: &[u8] = include_bytes!("../assets/adblock/redirects.json");
+const SCRIPTLETS: &[u8] = include_bytes!("../assets/adblock/scriptlets.json");
+
+fn with_resources(mut engine: Engine) -> Engine {
+    let mut res: Vec<adblock::resources::Resource> =
+        serde_json::from_slice(REDIRECTS).unwrap_or_default();
+    res.extend(
+        serde_json::from_slice::<Vec<adblock::resources::Resource>>(SCRIPTLETS).unwrap_or_default(),
+    );
+    engine.use_resources(res);
+    engine
+}
+
+/// When blocking applies: switched on, not paused, and the page's site is
+/// not on the allow list. Shared by every tab.
+pub struct Gate {
+    pub on: std::cell::Cell<bool>,
+    /// unix seconds; u64::MAX = paused until Lemon restarts
+    pub paused_until: std::cell::Cell<u64>,
+    pub allow: std::cell::RefCell<std::collections::HashSet<String>>,
+}
+
+impl Gate {
+    pub fn new(on: bool, allow: &[String]) -> Self {
+        Gate {
+            on: std::cell::Cell::new(on),
+            paused_until: std::cell::Cell::new(0),
+            allow: std::cell::RefCell::new(allow.iter().map(|h| site_key(h)).collect()),
+        }
+    }
+    pub fn paused(&self) -> bool {
+        let until = self.paused_until.get();
+        until != 0 && (until == u64::MAX || crate::telemetry::now() < until)
+    }
+    pub fn applies_to(&self, page_url: &str) -> bool {
+        self.on.get() && !self.paused() && !self.allow.borrow().contains(&site_key(page_url))
+    }
+}
+
+/// "https://www.as.com/x" -> "as.com"
+pub fn site_key(url_or_host: &str) -> String {
+    let h = url_or_host.split("://").nth(1).unwrap_or(url_or_host);
+    let h = h.split(['/', '?', '#', ':']).next().unwrap_or("").to_ascii_lowercase();
+    h.strip_prefix("www.").unwrap_or(&h).to_string()
+}
+
+pub enum Verdict {
+    Allow,
+    Block,
+    /// (mime type, body) of a harmless stand-in
+    Redirect(String, Vec<u8>),
+}
 /// refresh lists once a week
 const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
@@ -24,6 +81,7 @@ pub fn load_cached() -> Option<(Engine, bool)> {
     let bytes = std::fs::read(&path).ok()?;
     let mut engine = Engine::default();
     engine.deserialize(&bytes).ok()?;
+    let engine = with_resources(engine);
     let stale = std::fs::metadata(&path)
         .and_then(|m| m.modified())
         .ok()
@@ -64,6 +122,7 @@ pub fn build_serialized(lists: &[String], bridge_port: u16) -> Option<Vec<u8>> {
     }
     let engine = Engine::new_with_filter_set(set);
     let bytes = engine.serialize();
+    drop(engine);
     let _ = std::fs::write(cache_path(), &bytes);
     Some(bytes)
 }
@@ -71,7 +130,7 @@ pub fn build_serialized(lists: &[String], bridge_port: u16) -> Option<Vec<u8>> {
 pub fn from_serialized(bytes: &[u8]) -> Option<Engine> {
     let mut engine = Engine::default();
     engine.deserialize(bytes).ok()?;
-    Some(engine)
+    Some(with_resources(engine))
 }
 
 /// WebView2 resource context -> adblock request type
@@ -92,13 +151,54 @@ pub fn request_type(context: i32) -> &'static str {
 }
 
 pub fn should_block(engine: &Engine, url: &str, source: &str, kind: &str) -> bool {
+    !matches!(verdict(engine, url, source, kind), Verdict::Allow)
+}
+
+pub fn verdict(engine: &Engine, url: &str, source: &str, kind: &str) -> Verdict {
     if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("ws")) {
-        return false;
+        return Verdict::Allow;
     }
-    match Request::new(url, source, kind, "GET") {
-        Ok(req) => engine.check_network_request(&req).should_block(),
-        Err(_) => false,
+    let Ok(req) = Request::new(url, source, kind, "GET") else { return Verdict::Allow };
+    let r = engine.check_network_request(&req);
+    if let Some(data) = r.redirect.as_deref() {
+        if let Some((mime, body)) = decode_data_url(data) {
+            return Verdict::Redirect(mime, body);
+        }
     }
+    if r.should_block() { Verdict::Block } else { Verdict::Allow }
+}
+
+/// "data:application/javascript;base64,AAAA" -> (mime, bytes)
+fn decode_data_url(data: &str) -> Option<(String, Vec<u8>)> {
+    let rest = data.strip_prefix("data:")?;
+    let (meta, b64) = rest.split_once(',')?;
+    let mime = meta.trim_end_matches(";base64").to_string();
+    Some((mime, base64_decode(b64)?))
+}
+
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    }
+    let bytes: Vec<u8> = s.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=').collect();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    for chunk in bytes.chunks(4) {
+        let mut n = 0u32;
+        for (i, c) in chunk.iter().enumerate() {
+            n |= val(*c)? << (18 - 6 * i);
+        }
+        out.push((n >> 16) as u8);
+        if chunk.len() > 2 { out.push((n >> 8) as u8); }
+        if chunk.len() > 3 { out.push(n as u8); }
+    }
+    Some(out)
 }
 
 /// CSS + scriptlets for one page (site-specific rules only, so the cost stays
@@ -123,7 +223,26 @@ pub fn cosmetic_script(engine: &Engine, url: &str) -> Option<String> {
         ));
     }
     if !res.injected_script.is_empty() {
+        // uBlock scriptlets expect a private `scriptletGlobals` object
+        js.push_str("(function(){const scriptletGlobals={};\n");
         js.push_str(&res.injected_script);
+        js.push_str("\n})();");
     }
     if js.is_empty() { None } else { Some(js) }
+}
+
+#[cfg(test)]
+mod tests_v2 {
+    use super::*;
+    #[test]
+    fn base64_roundtrip() {
+        assert_eq!(base64_decode("aGVsbG8=").unwrap(), b"hello");
+        assert_eq!(base64_decode("aGk=").unwrap(), b"hi");
+    }
+    #[test]
+    fn site_keys() {
+        assert_eq!(site_key("https://www.as.com/futbol"), "as.com");
+        assert_eq!(site_key("as.com"), "as.com");
+        assert_eq!(site_key("http://Sub.Example.org:8080/x"), "sub.example.org");
+    }
 }

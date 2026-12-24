@@ -3,6 +3,11 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+const UNBREAK: &str =
+    "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt";
+const QUICK_FIXES: &str =
+    "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt";
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -41,6 +46,8 @@ pub struct Settings {
     // ---- content ----
     pub adblock: bool,
     pub cosmetic_filtering: bool,
+    /// sites where the ad blocker is off ("as.com")
+    pub adblock_allow: Vec<String>,
     pub search_url: String,
     pub home_url: String,
     pub filter_lists: Vec<String>,
@@ -79,6 +86,7 @@ impl Default for Settings {
             cosmetic_filtering: true,
             search_url: "https://duckduckgo.com/?q=%s".into(),
             home_url: "https://duckduckgo.com/".into(),
+            adblock_allow: vec![],
             filter_lists: vec![
                 "https://easylist.to/easylist/easylist.txt".into(),
                 "https://easylist.to/easylist/easyprivacy.txt".into(),
@@ -86,6 +94,8 @@ impl Default for Settings {
                     .into(),
                 "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt"
                     .into(),
+                UNBREAK.into(),
+                QUICK_FIXES.into(),
             ],
             proxy: crate::proxy::ProxyConfig::default(),
             idm: true,
@@ -136,7 +146,14 @@ fn save<T: Serialize>(name: &str, value: &T) {
 
 impl Settings {
     pub fn load() -> Self {
-        load("settings.json")
+        let mut s: Self = load("settings.json");
+        // lists that fix sites broken by blocking (added in 0.2.4)
+        for l in [UNBREAK, QUICK_FIXES] {
+            if !s.filter_lists.iter().any(|x| x == l) {
+                s.filter_lists.push(l.into());
+            }
+        }
+        s
     }
     pub fn save(&self) {
         save("settings.json", self)

@@ -71,6 +71,8 @@ body.vertical #new::after{content:"  New tab";font-size:13px;color:var(--muted)}
 #lock.bad{background:var(--berry);color:#fff}
 .chip{display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:calc(var(--r) - 3px);font-weight:600;white-space:nowrap;flex:0 0 auto}
 .chip b{color:var(--accent)}
+#shieldb{cursor:pointer}#shieldb.off{opacity:.55}
+#ov-shield textarea{width:100%;background:var(--surface2);color:var(--text);border:0;border-radius:12px;padding:10px;font:13px ui-monospace,Consolas,monospace;box-shadow:inset 0 0 0 1px var(--line);resize:vertical}
 [data-theme$="light"] .chip b{color:#3c7a00}
 #pxmode{padding:3px 8px;border-radius:99px;background:var(--surface2);font-size:12px}
 #pxmode.live{background:var(--accent);color:var(--on-accent)}
@@ -78,7 +80,7 @@ body.vertical #new::after{content:"  New tab";font-size:13px;color:var(--muted)}
 
 /* ---------- overlays (content is hidden while one is open) ---------- */
 .ov{display:none;position:fixed;inset:0;padding:22px;overflow:auto;background:var(--bg)}
-body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="search"] #ov-search,body[data-ov="ext"] #ov-ext{display:block}
+body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="search"] #ov-search,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield{display:block}
 body[data-ov] #chrome{visibility:hidden}
 h1{font-size:34px;font-weight:800;letter-spacing:-.5px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;gap:12px}
 h1 .sub{font-size:13px;font-weight:500;color:var(--muted);letter-spacing:0}
@@ -153,7 +155,7 @@ svg.chart{width:100%;height:170px;display:block}
     <div class="chip glass" title="Proxy: click the mode to switch, type a port and press Enter">
       <button id="pxmode">Direct</button><input id="pxport" inputmode="numeric" maxlength="5">
     </div>
-    <div class="chip glass" title="Ads and trackers blocked">&#x1f6e1; <b id="blocked">0</b></div>
+    <button class="chip glass" id="shieldb" title="Ad blocker: this site, pause, allow list">&#x1f6e1; <b id="blocked">0</b></button>
     <button class="ib" id="splitb" title="Split view (Ctrl+Shift+S)">&#x25eb;</button>
     <button class="ib" id="srch" title="Search tabs (Ctrl+Shift+A)">&#x2315;</button>
     <button class="ib" id="extb" title="Extensions">&#x1f9e9;</button>
@@ -176,6 +178,23 @@ svg.chart{width:100%;height:170px;display:block}
   <div class="card glass"><h2>Installed</h2><div id="extlist"></div>
     <div class="drop">With this panel open, drag a <b>.crx</b> file or an unpacked extension folder anywhere onto the window.</div>
     <p class="note">Extensions run in the same engine as Edge and Chrome. Their toolbar popup opens in a small panel; some that depend on a desktop program may not work.</p>
+  </div>
+</div>
+
+<!-- ad blocker -->
+<div class="ov" id="ov-shield">
+  <h1><span>Ad blocker</span><button class="pill close">Done</button></h1>
+  <div class="card glass"><h2 id="sh-site">This site</h2>
+    <div class="row"><div>Block ads on this site<small>Off keeps the site exactly as its owner made it</small></div><button class="sw" id="sh-sitesw"></button></div>
+  </div>
+  <div class="card glass"><h2>Pause everywhere</h2>
+    <div class="row"><div id="sh-pstate">Blocking is on</div>
+      <div class="seg" id="sh-pause"><button data-m="15">15 min</button><button data-m="60">1 hour</button><button data-m="-1">Until restart</button><button data-m="0">Resume</button></div></div>
+  </div>
+  <div class="card glass"><h2>Sites where it is off</h2>
+    <textarea id="sh-allow" rows="5" spellcheck="false" placeholder="one site per line, for example as.com"></textarea>
+    <div class="row"><div><small>Saved when you leave the box</small></div></div>
+    <p class="note">Blocked scripts are swapped for harmless stand-ins, so most "disable your ad blocker" walls never notice. If one still does, turn blocking off for that site here.</p>
   </div>
 </div>
 
@@ -285,13 +304,19 @@ function setOverlay(name){
   send({cmd:"overlay",on:!!name,name:name||""});
   if(name==="search"){$("q").value="";sel=0;renderSearch();setTimeout(()=>$("q").focus(),0)}
   if(name==="monitor")send({cmd:"monitor",range});
+  if(name==="settings"&&S)fillSettings(S.settings);
 }
+let _tabsKey="",_setKey="",_extKey="";
 function render(s){
-  S=s; applyLook(s.settings);
+  S=s;
+  const setKey=JSON.stringify(s.settings);
+  if(setKey!==_setKey){_setKey=setKey;applyLook(s.settings);if(document.body.dataset.ov==="settings"||!_tabsKey)fillSettings(s.settings)}
+  const tabsKey=JSON.stringify(s.tabs);
+  if(tabsKey!==_tabsKey){_tabsKey=tabsKey;
   $("tabs").innerHTML=s.tabs.map(t=>`<div class="tab ${t.active?"active":""} ${t.split?"split":""} ${t.pinned?"pinned":""}" data-id="${t.id}" title="${esc(t.title||t.url)}">
     <span class="dot ${t.loading?"loading":t.state}"></span>${t.audio?'<span class="snd">&#x1f50a;</span>':""}<span class="t">${esc(t.title||t.url||"New tab")}</span>
     <button class="x" data-close="${t.id}">&#x2715;</button></div>`).join("")+`<button id="new" title="New tab (Ctrl+T)">+</button>`;
-  $("new").onclick=()=>send({cmd:"newTab"});
+  $("new").onclick=()=>send({cmd:"newTab"});}
   const a=s.tabs.find(t=>t.active);
   if(a&&!editing){$("url").value=a.url.startsWith("about:")?"":a.url}
   const lk=$("lock");
@@ -302,11 +327,22 @@ function render(s){
   if(document.activeElement!==$("pxport"))$("pxport").value=px.port;
   $("pxport").style.display=(px.mode==="socks5"||px.mode==="http")?"":"none";
   $("splitb").classList.toggle("on",!!s.split);
-  fillSettings(s.settings);
-  renderExt(s.extensions||[]);
+  const extKey=JSON.stringify(s.extensions||[]);
+  if(extKey!==_extKey){_extKey=extKey;renderExt(s.extensions||[])}
+  renderShield(s);
   $("idmnote").textContent=s.idm_found?"Internet Download Manager found":"IDM is not installed on this PC";
   $("p-stats").textContent=`Bridge on 127.0.0.1:${s.bridge.port} · ${s.bridge.conns.toLocaleString()} connections · ${(s.bridge.down/1048576).toFixed(1)} MB down · ${s.bridge.failures} failed`;
   if(document.body.dataset.ov==="search")renderSearch();
+}
+function renderShield(s){
+  const a=s.adblock||{};const on=s.settings.adblock;
+  const paused=a.paused_until!==0;
+  $("shieldb").classList.toggle("off",!on||paused||!a.site_on);
+  if(document.body.dataset.ov!=="shield")return;
+  $("sh-site").textContent=a.site||"This site";
+  $("sh-sitesw").classList.toggle("on",!!a.site_on);
+  $("sh-pstate").textContent=!on?"Ad blocker is switched off in Settings":a.paused_until===-1?"Paused until Lemon restarts":paused?`Paused for ${Math.max(1,Math.ceil((a.paused_until-a.now)/60))} more min`:"Blocking is on";
+  if(document.activeElement!==$("sh-allow"))$("sh-allow").value=(s.settings.adblock_allow||[]).join("\n");
 }
 function fillSettings(st){
   $("themes").innerHTML=THEMES.map(([k,n,b,a])=>`<button class="th ${st.theme===k?"sel":""}" data-theme-k="${k}" style="background:linear-gradient(135deg,${b} 55%,${a})"><span style="color:${luminance(b)>.5?"#111":"#fff"}">${n}</span></button>`).join("");
@@ -402,6 +438,10 @@ $("p-mode").onchange=e=>setProxy({mode:e.target.value});
 $("p-host").onchange=e=>setProxy({host:e.target.value.trim()||"127.0.0.1"});
 $("p-port").onchange=e=>{const v=+e.target.value;if(v>0&&v<65536)setProxy({port:v})};
 $("p-bypass").onchange=e=>setProxy({bypass:e.target.value});
+$("shieldb").onclick=()=>{setOverlay("shield");if(S)renderShield(S)};
+$("sh-sitesw").onclick=()=>send({cmd:"adblockSite",block:!S.adblock.site_on});
+document.querySelectorAll("#sh-pause button").forEach(b=>b.onclick=()=>{const m=+b.dataset.m;send({cmd:"adblockPause",mins:m});toast(m===0?"Ad blocker resumed":m<0?"Ad blocker paused until restart":`Ad blocker paused for ${m} min`)});
+$("sh-allow").onchange=e=>set({adblock_allow:e.target.value.split(/\s+/).map(x=>x.trim()).filter(Boolean)});
 $("pxmode").onclick=()=>{const m=S.settings.proxy.mode;setProxy({mode:PXMODES[(PXMODES.indexOf(m)+1)%PXMODES.length]});toast(`Proxy: ${PXNAME[S.settings.proxy.mode]}`)};
 $("pxport").onkeydown=e=>{if(e.key==="Enter"){const v=+e.target.value;if(v>0&&v<65536){setProxy({port:v});toast(`Proxy port ${v}`)}e.target.blur()}};
 $("back").onclick=()=>send({cmd:"back"});$("fwd").onclick=()=>send({cmd:"forward"});$("rel").onclick=()=>send({cmd:"reload"});
