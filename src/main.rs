@@ -294,8 +294,9 @@ fn main() {
     if needs_build {
         let lists = settings.filter_lists.clone();
         let p = proxy.clone();
+        let port = bridge.port;
         std::thread::spawn(move || {
-            if let Some(bytes) = blocker::build_serialized(&lists) {
+            if let Some(bytes) = blocker::build_serialized(&lists, port) {
                 let _ = p.send_event(UserEvent::AdblockReady(bytes));
             }
         });

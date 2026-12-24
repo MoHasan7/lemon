@@ -35,14 +35,25 @@ pub fn load_cached() -> Option<(Engine, bool)> {
 
 /// Download every list, compile, write the cache and return the serialized
 /// engine. Runs on a worker thread. Lists that fail to download are skipped.
-pub fn build_serialized(lists: &[String]) -> Option<Vec<u8>> {
+/// Downloads go through Lemon's proxy bridge, so they follow the user's
+/// proxy like every page does, and use the Windows TLS stack.
+pub fn build_serialized(lists: &[String], bridge_port: u16) -> Option<Vec<u8>> {
+    use ureq::tls::{TlsConfig, TlsProvider};
+    let proxy = ureq::Proxy::new(&format!("socks5://127.0.0.1:{bridge_port}")).ok();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(TlsConfig::builder().provider(TlsProvider::NativeTls).build())
+        .proxy(proxy)
+        .timeout_global(Some(std::time::Duration::from_secs(60)))
+        .build()
+        .into();
     let mut set = FilterSet::new(false);
     let mut any = false;
     for url in lists {
-        let text = ureq::get(url)
+        let text = agent
+            .get(url)
             .call()
             .ok()
-            .and_then(|mut r| r.body_mut().read_to_string().ok());
+            .and_then(|mut r| r.body_mut().with_config().limit(64 * 1024 * 1024).read_to_string().ok());
         if let Some(text) = text {
             set.add_filter_list(text, ParseOptions::default());
             any = true;
