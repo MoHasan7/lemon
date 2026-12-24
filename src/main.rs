@@ -170,7 +170,34 @@ fn fatal(msg: &str) {
     }
 }
 
+/// Logs native crashes (access violations and the like) with their code,
+/// so a silent close leaves a trace in lemon.log.
+#[cfg(windows)]
+mod win_crash {
+    use windows::Win32::System::Diagnostics::Debug::{
+        EXCEPTION_POINTERS, SetUnhandledExceptionFilter,
+    };
+    unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
+        unsafe {
+            let (code, addr) = info
+                .as_ref()
+                .and_then(|i| i.ExceptionRecord.as_ref())
+                .map(|r| (r.ExceptionCode.0 as u32, r.ExceptionAddress as usize))
+                .unwrap_or((0, 0));
+            crate::log(&format!("NATIVE CRASH code=0x{code:08X} at 0x{addr:X}"));
+        }
+        0 // EXCEPTION_CONTINUE_SEARCH
+    }
+    pub fn install() {
+        unsafe {
+            SetUnhandledExceptionFilter(Some(filter));
+        }
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    win_crash::install();
     std::panic::set_hook(Box::new(|info| {
         fatal(&format!("Lemon stopped: {info}"));
     }));
@@ -295,8 +322,11 @@ fn main() {
         let lists = settings.filter_lists.clone();
         let p = proxy.clone();
         let port = bridge.port;
-        std::thread::spawn(move || {
+        // compiling big filter lists recurses deeply: give the worker a big stack
+        let _ = std::thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(move || {
+            log("adblock: downloading lists");
             if let Some(bytes) = blocker::build_serialized(&lists, port) {
+                log(&format!("adblock: compiled {} KB", bytes.len() / 1024));
                 let _ = p.send_event(UserEvent::AdblockReady(bytes));
             }
         });
@@ -768,11 +798,13 @@ impl App {
             let hidden = now.duration_since(t.hidden_since);
             let protected = t.pinned && s.keep_pinned_alive;
             if hidden >= discard_after && !protected {
+                log(&format!("discard: tab {i}"));
                 t.view = None;
                 t.frozen = false;
                 continue;
             }
             if !t.frozen && hidden >= sleep_after {
+                log(&format!("sleep: tab {i}"));
                 #[cfg(windows)]
                 win::freeze(v);
                 t.frozen = true;
@@ -1014,6 +1046,7 @@ impl App {
             UserEvent::AdblockReady(bytes) => {
                 if let Some(e) = blocker::from_serialized(&bytes) {
                     *self.engine.borrow_mut() = Some(e);
+                    log("adblock: active");
                 }
             }
             UserEvent::Procs(p) => self.on_procs(p),

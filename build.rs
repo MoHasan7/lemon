@@ -5,6 +5,10 @@ use winresource as _;
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/lemon.ico");
+    // 8 MB main-thread stack (Windows default is 1 MB)
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    }
     #[cfg(windows)]
     {
         let mut res = winresource::WindowsResource::new();

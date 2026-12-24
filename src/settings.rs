@@ -35,6 +35,8 @@ pub struct Settings {
     /// V8 lite mode: less memory for JavaScript, slower heavy pages
     pub lite_js: bool,
     pub disable_gpu: bool,
+    /// Chromium's low-end-device mode and fewer renderer processes
+    pub low_memory: bool,
 
     // ---- content ----
     pub adblock: bool,
@@ -72,6 +74,7 @@ impl Default for Settings {
             process_per_site: true,
             lite_js: false,
             disable_gpu: false,
+            low_memory: true,
             adblock: true,
             cosmetic_filtering: true,
             search_url: "https://duckduckgo.com/?q=%s".into(),
@@ -155,6 +158,10 @@ impl Settings {
         }
         if self.disable_gpu {
             args.push("--disable-gpu".into());
+        }
+        if self.low_memory {
+            args.push("--enable-low-end-device-mode".into());
+            args.push("--renderer-process-limit=4".into());
         }
         args.join(" ")
     }
