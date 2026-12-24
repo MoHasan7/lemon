@@ -133,6 +133,21 @@ struct App {
     monitor_open: bool,
     dirty: bool,
     last_content_key: Instant,
+    /// the usage card under the toolbar is open; its height pushes pages down
+    stats_open: bool,
+    stats_h: f64,
+    /// measuring how much a just-closed tab gave back
+    freed: Option<FreedProbe>,
+}
+
+struct FreedProbe {
+    /// total MB in the last sample before the close
+    before_mb: f64,
+    /// what the closed tab was charged with in that sample
+    est_mb: f64,
+    title: String,
+    at: Instant,
+    queried: bool,
 }
 
 fn idm_path() -> Option<PathBuf> {
@@ -365,6 +380,9 @@ fn main() {
         monitor_open: false,
         dirty: false,
         last_content_key: Instant::now() - Duration::from_secs(5),
+        stats_open: false,
+        stats_h: 0.0,
+        freed: None,
     };
 
     // ---- restore the session lazily: only the active tab gets a renderer
@@ -509,7 +527,9 @@ impl App {
         } else {
             (0.0, if compact { 72.0 } else { 92.0 })
         };
-        (x, y, w - x, h - y)
+        // the open usage card sits between the toolbar and the page
+        let y = y + if self.stats_open { self.stats_h.clamp(0.0, 400.0) } else { 0.0 };
+        (x, y, (w - x).max(1.0), (h - y).max(1.0))
     }
 
     /// (left, right) rects; right only in split view
@@ -719,6 +739,21 @@ impl App {
         if self.split == Some(id) || self.active == idx {
             self.split = None;
         }
+        // remember the totals so the next sample can say what came back
+        if self.tabs[idx].view.is_some() {
+            if let Some(last) = self.store.samples.last() {
+                if telemetry::now().saturating_sub(last.t) <= 90 {
+                    let est = last.tabs.iter().find(|t| t.id == id).map(|t| t.mb).unwrap_or(0.0);
+                    self.freed = Some(FreedProbe {
+                        before_mb: last.total_mb,
+                        est_mb: est,
+                        title: self.tabs[idx].title.clone(),
+                        at: Instant::now(),
+                        queried: false,
+                    });
+                }
+            }
+        }
         self.tabs.remove(idx); // dropping the WebView frees its renderer
         if self.tabs.is_empty() {
             self.active = 0;
@@ -839,12 +874,28 @@ impl App {
             }
         }
 
-        if s.telemetry
-            && now.duration_since(self.last_sample) >= Duration::from_secs(s.telemetry_every.max(10))
+        // sample every 30 s normally, every 5 s while the usage card is open,
+        // and once ~2 s after a tab closes to measure what it gave back
+        let every = if self.stats_open { 5 } else { s.telemetry_every.max(10) };
+        let probe_due = self
+            .freed
+            .as_ref()
+            .is_some_and(|p| !p.queried && now.duration_since(p.at) >= Duration::from_secs(2));
+        if probe_due
+            || ((s.telemetry || self.stats_open)
+                && now.duration_since(self.last_sample) >= Duration::from_secs(every).saturating_sub(Duration::from_millis(300)))
         {
             self.last_sample = now;
+            if let Some(p) = self.freed.as_mut() {
+                if now.duration_since(p.at) >= Duration::from_secs(2) {
+                    p.queried = true;
+                }
+            }
             #[cfg(windows)]
             win::query_processes(&self.env, self.proxy.clone());
+        }
+        if self.freed.as_ref().is_some_and(|p| now.duration_since(p.at) > Duration::from_secs(30)) {
+            self.freed = None;
         }
 
         if self.dirty {
@@ -934,9 +985,69 @@ impl App {
             if self.monitor_open {
                 self.push_monitor();
             }
+            self.push_live();
+            if let Some(p) = self.freed.take_if(|p| p.queried) {
+                let after = self.store.samples.last().map(|s| s.total_mb).unwrap_or(p.before_mb);
+                let mb = (p.before_mb - after).max(0.0);
+                let pct = if p.before_mb > 0.0 { mb / p.before_mb * 100.0 } else { 0.0 };
+                let msg = serde_json::json!({
+                    "mb": mb.round(),
+                    "pct": (pct * 10.0).round() / 10.0,
+                    "est": p.est_mb.round(),
+                    "title": p.title,
+                });
+                let _ = self.ui.evaluate_script(&format!("window.__freed&&window.__freed({msg})"));
+            }
         }
         #[cfg(not(windows))]
         let _ = procs;
+    }
+
+    /// The latest sample for the usage card: totals, the heaviest tabs and a
+    /// short history for its sparkline.
+    fn push_live(&self) {
+        let Some(last) = self.store.samples.last() else { return };
+        #[cfg(windows)]
+        let per_tab = win::frame_infos_safe();
+        #[cfg(not(windows))]
+        let per_tab = false;
+        let mut tabs: Vec<_> = last
+            .tabs
+            .iter()
+            .filter(|t| t.mb > 0.0 && self.index_of(t.id).is_some())
+            .collect();
+        tabs.sort_by(|a, b| b.mb.total_cmp(&a.mb));
+        let total = last.total_mb.max(1.0);
+        let top: Vec<_> = tabs
+            .iter()
+            .take(3)
+            .map(|t| serde_json::json!({
+                "id": t.id, "title": t.title, "host": t.host, "mb": t.mb.round(),
+                "cpu": t.cpu, "pct": (t.mb / total * 1000.0).round() / 10.0,
+                "audio": t.audio, "state": t.state,
+            }))
+            .collect();
+        let hist: Vec<_> = self
+            .store
+            .samples
+            .iter()
+            .rev()
+            .take(24)
+            .rev()
+            .map(|s| serde_json::json!([s.total_mb.round(), s.total_cpu]))
+            .collect();
+        let live = serde_json::json!({
+            "t": last.t,
+            "total_mb": last.total_mb.round(),
+            "total_cpu": last.total_cpu,
+            "shared_mb": last.shared_mb.round(),
+            "tabs_open": self.tabs.len(),
+            "tabs_live": self.tabs.iter().filter(|t| t.view.is_some()).count(),
+            "per_tab": per_tab,
+            "top": top,
+            "hist": hist,
+        });
+        let _ = self.ui.evaluate_script(&format!("window.__live&&window.__live({live})"));
     }
 
     fn push_monitor(&self) {
@@ -1104,7 +1215,7 @@ impl App {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(msg) else { return };
         let id = v["id"].as_u64();
         let cmd = v["cmd"].as_str().unwrap_or("");
-        if !matches!(cmd, "ready" | "settings" | "extPopup" | "monitor") {
+        if !matches!(cmd, "ready" | "settings" | "extPopup" | "monitor" | "stats") {
             self.close_popup();
         }
         match cmd {
@@ -1226,6 +1337,22 @@ impl App {
                 }
             }
             "settings" => self.patch_settings(&v["patch"]),
+            // usage card under the toolbar opened, closed or changed height
+            "stats" => {
+                let open = v["open"].as_bool().unwrap_or(false);
+                let h = v["h"].as_f64().unwrap_or(0.0);
+                let was = self.stats_open;
+                self.stats_open = open;
+                self.stats_h = if open { h } else { 0.0 };
+                self.layout();
+                if open && !was {
+                    self.push_live();
+                    // a fresh reading right away instead of waiting up to 30 s
+                    self.last_sample = Instant::now();
+                    #[cfg(windows)]
+                    win::query_processes(&self.env, self.proxy.clone());
+                }
+            }
             // ad blocker on/off for the current tab's site
             "adblockSite" => {
                 let Some(t) = self.tabs.get(self.active) else { return };
@@ -1357,13 +1484,39 @@ impl App {
                 }
             }
         }
-        if let Ok(new) = serde_json::from_value::<Settings>(current) {
+        if let Ok(mut new) = serde_json::from_value::<Settings>(current) {
+            // New tabs open the chosen engine's page. Before 0.2.5 only the
+            // address-bar search changed and new tabs kept opening DuckDuckGo,
+            // which looked like the setting was ignored.
+            if new.search_url != self.settings.search_url && patch.get("home_url").is_none() {
+                let was_engine_home = settings::engine_home(&self.settings.search_url)
+                    .is_some_and(|h| h == self.settings.home_url)
+                    || settings::ENGINE_HOMES.iter().any(|(_, h)| *h == self.settings.home_url);
+                if was_engine_home {
+                    if let Some(h) = settings::engine_home(&new.search_url) {
+                        new.home_url = h.to_string();
+                    }
+                }
+            }
             let look_changed = new.theme != self.settings.theme;
             let layout_changed =
                 new.compact != self.settings.compact || new.tab_layout != self.settings.tab_layout;
             let proxy_changed = new.proxy != self.settings.proxy;
+            let engine_changed = new.search_url != self.settings.search_url;
             self.settings = new;
             self.settings.save();
+            if engine_changed {
+                let name = settings::engine_name(&self.settings.search_url);
+                self.toast(&format!("Search engine: {name}. New tabs open it too"));
+                // reopen a blank start page with the new engine
+                let home = self.settings.home_url.clone();
+                if let Some(t) = self.tabs.get(self.active) {
+                    let on_start = settings::ENGINE_HOMES.iter().any(|(_, h)| t.url.trim_end_matches('/') == h.trim_end_matches('/'));
+                    if on_start && t.url.trim_end_matches('/') != home.trim_end_matches('/') {
+                        self.navigate_active(&home);
+                    }
+                }
+            }
             self.adblock_on.on.set(self.settings.adblock);
             *self.adblock_on.allow.borrow_mut() =
                 self.settings.adblock_allow.iter().map(|h| blocker::site_key(h)).collect();

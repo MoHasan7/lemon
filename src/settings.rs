@@ -144,9 +144,41 @@ fn save<T: Serialize>(name: &str, value: &T) {
     }
 }
 
+/// (search url prefix, start page) for the engines offered in Settings
+pub const ENGINE_HOMES: &[(&str, &str)] = &[
+    ("https://duckduckgo.com/", "https://duckduckgo.com/"),
+    ("https://www.google.com/", "https://www.google.com/"),
+    ("https://search.brave.com/", "https://search.brave.com/"),
+    ("https://www.bing.com/", "https://www.bing.com/"),
+];
+
+pub fn engine_home(search_url: &str) -> Option<&'static str> {
+    ENGINE_HOMES.iter().find(|(p, _)| search_url.starts_with(p)).map(|(_, h)| *h)
+}
+
+pub fn engine_name(search_url: &str) -> &'static str {
+    if search_url.contains("google.") {
+        "Google"
+    } else if search_url.contains("bing.") {
+        "Bing"
+    } else if search_url.contains("brave.") {
+        "Brave Search"
+    } else if search_url.contains("duckduckgo.") {
+        "DuckDuckGo"
+    } else {
+        "Custom"
+    }
+}
+
 impl Settings {
     pub fn load() -> Self {
         let mut s: Self = load("settings.json");
+        // 0.2.4 and older kept DuckDuckGo as the start page whatever the engine
+        if s.home_url == "https://duckduckgo.com/" {
+            if let Some(h) = engine_home(&s.search_url) {
+                s.home_url = h.into();
+            }
+        }
         // lists that fix sites broken by blocking (added in 0.2.4)
         for l in [UNBREAK, QUICK_FIXES] {
             if !s.filter_lists.iter().any(|x| x == l) {

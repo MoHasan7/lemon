@@ -27,11 +27,12 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:default}
 .glass{background:linear-gradient(180deg,var(--hi),transparent 55%),var(--surface);box-shadow:inset 0 1px 0 var(--hi),inset 0 0 0 1px var(--line)}
 
 /* ---------- chrome layout ---------- */
-#chrome{position:fixed;inset:0;display:grid;grid-template-rows:auto auto 1fr;padding:8px 10px 0;gap:7px}
+#chrome{position:fixed;inset:0;display:grid;grid-template-rows:auto auto auto 1fr;grid-template-columns:minmax(0,1fr);padding:8px 10px 0;gap:7px}
 .compact #chrome{padding:5px 8px 0;gap:5px}
-body.vertical #chrome{grid-template-columns:var(--side) 1fr;grid-template-rows:auto 1fr;padding:8px 0 0 8px;gap:8px 8px}
+body.vertical #chrome{grid-template-columns:var(--side) minmax(0,1fr);grid-template-rows:auto auto 1fr;padding:8px 0 0 8px;gap:8px 8px}
+body.vertical #stats{grid-column:2;grid-row:2;margin-right:10px}
 body.vertical #tool{grid-column:2;grid-row:1;padding-right:10px}
-body.vertical #tabs{grid-column:1;grid-row:1 / span 2;flex-direction:column;align-items:stretch;overflow-y:auto;overflow-x:hidden;min-height:0;padding-bottom:10px}
+body.vertical #tabs{grid-column:1;grid-row:1 / span 3;flex-direction:column;align-items:stretch;overflow-y:auto;overflow-x:hidden;min-height:0;padding-bottom:10px}
 body.vertical .tab{flex:0 0 34px;max-width:none;width:100%}
 body.vertical .tab.pinned{flex:0 0 34px;padding:0 10px;justify-content:flex-start}
 body.vertical .tab.pinned .t{display:block}
@@ -79,36 +80,48 @@ body.vertical #new::after{content:"  New tab";font-size:13px;color:var(--muted)}
 #pxport{width:52px;background:none;border:0;outline:0;color:var(--text);font:600 13px var(--font);user-select:text}
 
 /* ---------- overlays (content is hidden while one is open) ---------- */
-.ov{display:none;position:fixed;inset:0;padding:22px;overflow:auto;background:var(--bg)}
+.ov{display:none;position:fixed;inset:0;padding:22px clamp(14px,3vw,34px);overflow:auto;overflow-x:hidden;background:var(--bg)}
+.ov>*{max-width:980px;margin-left:auto;margin-right:auto}
 body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="search"] #ov-search,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield{display:block}
 body[data-ov] #chrome{visibility:hidden}
-h1{font-size:34px;font-weight:800;letter-spacing:-.5px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{font-size:clamp(24px,3.2vw,34px);font-weight:800;letter-spacing:-.5px;margin-bottom:18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;min-width:0}
+h1>span{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-width:0}
 h1 .sub{font-size:13px;font-weight:500;color:var(--muted);letter-spacing:0}
 .card{border-radius:calc(var(--r) + 8px);padding:18px;margin-bottom:14px}
 .card h2{font-size:12px;letter-spacing:1.4px;text-transform:uppercase;color:var(--muted);margin-bottom:14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .th{height:86px;border-radius:var(--r);padding:12px;display:flex;align-items:flex-end;font-weight:700;box-shadow:inset 0 0 0 1px var(--line)}
 .th.sel{box-shadow:inset 0 0 0 2px var(--accent),0 0 0 3px color-mix(in srgb,var(--lemon) 40%,transparent)}
-.row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--line);gap:16px}
+.row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--line);gap:10px 16px;min-width:0}
+.row>div:first-child{flex:1 1 200px;min-width:0}
+.row>*{max-width:100%}
+.card{overflow:hidden}
 .row:first-of-type{border-top:0}
 .row small{display:block;color:var(--muted);margin-top:3px}
 input[type=range]{accent-color:var(--accent);width:180px}
 .sw{width:44px;height:26px;border-radius:99px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--line);position:relative;flex:0 0 auto}
 .sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--muted);transition:.12s}
 .sw.on{background:var(--accent)}.sw.on::after{left:21px;background:var(--on-accent)}
-.sws{display:flex;gap:8px;align-items:center}.sw8{width:26px;height:26px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line)}
+.sws{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.sw8{width:26px;height:26px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line)}
 select,.num,.txt{background:var(--surface2);color:var(--text);border:0;border-radius:10px;padding:7px 10px;font:inherit;box-shadow:inset 0 0 0 1px var(--line);user-select:text;outline:0}
 select option{background:#16261D;color:#EEF7E8}
-.num{width:90px}.txt{width:320px}
-.seg{display:flex;background:var(--surface2);border-radius:12px;padding:3px;box-shadow:inset 0 0 0 1px var(--line)}
+.num{width:90px;max-width:100%}.txt{width:320px;max-width:100%}
+.row>span{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+input[type=range]{max-width:100%}
+textarea{max-width:100%;display:block}
+.seg{display:flex;flex-wrap:wrap;max-width:100%;background:var(--surface2);border-radius:12px;padding:3px;box-shadow:inset 0 0 0 1px var(--line)}
 .seg button{padding:6px 12px;border-radius:9px;font-weight:600;font-size:13px;letter-spacing:0;color:var(--muted)}
 .seg button.on{background:var(--accent);color:var(--on-accent)}
-.pill{background:var(--accent);color:var(--on-accent);border-radius:99px;padding:10px 18px;font-weight:700;font-size:15px}
+.pill{background:var(--accent);color:var(--on-accent);border-radius:99px;padding:0 18px;height:34px;display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:0 0 auto;white-space:nowrap;
+  font:600 13px/1 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;letter-spacing:.2px;box-shadow:inset 0 1px 0 rgba(255,255,255,.3);transition:transform .12s,filter .12s}
+.pill:hover{filter:brightness(1.06)}.pill:active{transform:scale(.97)}
+.pill.close{min-width:84px}
+.pill.close::before{content:"";width:13px;height:13px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3L13 4.5' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat}
 .pill.ghost{background:var(--surface2);color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
 .note{color:var(--muted);font-size:12px;margin-top:6px}
 
 /* monitor */
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:14px}
 .kpi{border-radius:calc(var(--r) + 6px);padding:16px}
 .kpi .v{font-size:30px;font-weight:800;letter-spacing:-.5px;margin-top:6px}
 .kpi .v small{font-size:14px;color:var(--muted);font-weight:600;margin-left:3px}
@@ -122,9 +135,45 @@ svg.chart{width:100%;height:170px;display:block}
 .lst .val{font-weight:700;color:var(--accent)}
 [data-theme$="light"] .lst .val{color:#3c7a00}
 .lst .why{grid-column:1 / span 2;color:var(--muted);font-size:12px}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);padding:12px 18px;border-radius:99px;font-weight:600;display:none;max-width:80vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.toast.on{display:block}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.two>.card{min-width:0}
+.toast{position:fixed;left:50%;top:6px;transform:translate(-50%,-140%);padding:8px 16px;border-radius:99px;font-weight:600;max-width:80vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:50;opacity:0;pointer-events:none;transition:transform .35s cubic-bezier(.2,.9,.3,1.2),opacity .25s}
+.toast.on{transform:translate(-50%,0);opacity:1}
+body[data-ov] .toast{top:auto;bottom:22px;transform:translate(-50%,140%)}
+body[data-ov] .toast.on{transform:translate(-50%,0)}
+
+/* usage chip + card */
+#statb{position:relative;overflow:hidden;cursor:pointer;gap:7px}
+#statb .bolt{color:var(--accent)}[data-theme$="light"] #statb .bolt{color:#3c7a00}
+#statb .cpu{color:var(--muted);font-weight:600}
+#statb.open{box-shadow:inset 0 0 0 1.5px var(--accent)}
+#freedpill{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;border-radius:inherit;
+  background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 60%,var(--mint)));color:var(--on-accent);font-weight:700;
+  transform:translateY(110%);transition:transform .45s cubic-bezier(.2,.9,.3,1.15)}
+#statb.freed #freedpill{transform:translateY(0)}
+#stats{display:none;border-radius:calc(var(--r) + 6px);padding:12px 14px;min-width:0;overflow:hidden;transform-origin:top center;
+  opacity:0;transform:translateY(-8px) scale(.985);transition:opacity .22s ease,transform .28s cubic-bezier(.2,.9,.3,1.1)}
+#stats.show{display:block}#stats.in{opacity:1;transform:none}
+.st-top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px}
+.st-k{display:flex;flex-direction:column;gap:2px;min-width:0}
+.st-k .l{font-size:10.5px;letter-spacing:1.1px;text-transform:uppercase;color:var(--muted)}
+.st-k .v{font-size:22px;font-weight:800;letter-spacing:-.3px;font-variant-numeric:tabular-nums}
+.st-k .v small{font-size:12px;color:var(--muted);font-weight:600;margin-left:2px}
+#st-spark{flex:1 1 160px;height:40px;min-width:120px}
+.st-x{margin-left:auto;width:28px;height:28px;border-radius:9px;opacity:.7}.st-x:hover{opacity:1;background:var(--surface2)}
+.st-list{margin-top:10px;display:grid;gap:6px}
+.st-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:6px 12px;padding:8px 10px;border-radius:12px;background:var(--surface2)}
+.st-row .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st-row .nm small{display:block;color:var(--muted);font-weight:400;font-size:11.5px;margin-top:1px}
+.st-row .bar{grid-column:1 / -1;height:4px;border-radius:99px;background:var(--line);overflow:hidden}
+.st-row .bar i{display:block;height:100%;background:var(--accent);border-radius:inherit;transition:width .5s ease}
+.st-row .mb{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.st-row .pill{height:28px;padding:0 12px;font-size:12px}
+.st-row.top{background:color-mix(in srgb,var(--accent) 12%,var(--surface2))}
+.st-row.gone{animation:gone .45s ease forwards}@keyframes gone{to{opacity:0;transform:translateX(24px)}}
+.st-note{color:var(--muted);font-size:11.5px;margin-top:8px}
+#st-freed{display:none;margin-top:10px;padding:10px 12px;border-radius:12px;background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 60%,var(--mint)));color:var(--on-accent);font-weight:700}
+#st-freed.on{display:block;animation:pop .5s cubic-bezier(.2,.9,.3,1.3)}@keyframes pop{from{opacity:0;transform:scale(.9)}}
 
 /* search */
 #ov-search{padding-top:12vh}
@@ -155,12 +204,25 @@ svg.chart{width:100%;height:170px;display:block}
     <div class="chip glass" title="Proxy: click the mode to switch, type a port and press Enter">
       <button id="pxmode">Direct</button><input id="pxport" inputmode="numeric" maxlength="5">
     </div>
+    <button class="chip glass" id="statb" title="RAM and CPU right now: click for details"><span class="bolt">&#x26a1;</span><b id="st-ram">-</b><span class="cpu" id="st-cpu"></span><span id="freedpill"></span></button>
     <button class="chip glass" id="shieldb" title="Ad blocker: this site, pause, allow list">&#x1f6e1; <b id="blocked">0</b></button>
     <button class="ib" id="splitb" title="Split view (Ctrl+Shift+S)">&#x25eb;</button>
     <button class="ib" id="srch" title="Search tabs (Ctrl+Shift+A)">&#x2315;</button>
     <button class="ib" id="extb" title="Extensions">&#x1f9e9;</button>
     <button class="ib" id="mon" title="Monitor">&#x1f4c8;</button>
     <button class="ib" id="gear" title="Settings">&#x2699;</button>
+  </div>
+  <div id="stats" class="glass">
+    <div class="st-top">
+      <div class="st-k"><span class="l">RAM</span><span class="v" id="sk-ram">-</span></div>
+      <div class="st-k"><span class="l">CPU</span><span class="v" id="sk-cpu">-</span></div>
+      <div class="st-k"><span class="l">Tabs awake</span><span class="v" id="sk-tabs">-</span></div>
+      <svg id="st-spark" viewBox="0 0 200 40" preserveAspectRatio="none"></svg>
+      <button class="st-x" id="st-close" title="Collapse">&#x2715;</button>
+    </div>
+    <div class="st-list" id="st-list"></div>
+    <div id="st-freed"></div>
+    <p class="st-note" id="st-note"></p>
   </div>
 </div>
 
@@ -426,13 +488,14 @@ document.addEventListener("click",e=>{
   if(c=g("[data-opt]")){setOverlay(null);send({cmd:"extOptions",id:c.dataset.opt});return}
   if(c=g("[data-ext-en]")){send({cmd:"extEnable",id:c.dataset.extEn,on:!c.classList.contains("on")});return}
   if(c=g("[data-ext-rm]")){send({cmd:"extRemove",id:c.dataset.extRm});return}
-  if(c=g(".close")){setOverlay(null);return}
+  if(c=g(".close")){if(document.body.dataset.ov==="settings")pickEngine();setOverlay(null);return}
 });
 document.addEventListener("auxclick",e=>{const t=e.target.closest(".tab");if(t&&e.button===1)send({cmd:"closeTab",id:+t.dataset.id})});
 document.addEventListener("contextmenu",e=>{const t=e.target.closest(".tab");e.preventDefault();if(t)send({cmd:"pin",id:+t.dataset.id})});
 $("radius").oninput=e=>set({radius:+e.target.value});
 $("glass").oninput=e=>set({glass:+e.target.value});
-$("search").onchange=e=>set({search_url:e.target.value});
+const pickEngine=()=>{const v=$("search").value;if(S&&v&&v!==S.settings.search_url)set({search_url:v})};
+$("search").onchange=pickEngine;$("search").oninput=pickEngine;
 document.querySelectorAll("[data-n]").forEach(i=>i.onchange=()=>set({[i.dataset.n]:Math.max(+i.min||0,+i.value||0)}));
 $("p-mode").onchange=e=>setProxy({mode:e.target.value});
 $("p-host").onchange=e=>setProxy({host:e.target.value.trim()||"127.0.0.1"});
@@ -466,6 +529,59 @@ document.addEventListener("keydown",e=>{
   else if(k==="f5"||(e.ctrlKey&&k==="r")){e.preventDefault();send({cmd:"reload"})}
   else if(k==="escape"&&document.body.dataset.ov&&document.body.dataset.ov!=="search")setOverlay(null);
 });
+/* ---- usage card ---- */
+let L=null,statsOpen=false,_lastH=-1;
+const MB=v=>v>=1024?`${(v/1024).toFixed(2)} GB`:`${Math.round(v)} MB`;
+const MBh=v=>v>=1024?`${(v/1024).toFixed(2)}<small>GB</small>`:`${Math.round(v)}<small>MB</small>`;
+function sendStatsH(){
+  const el=$("stats");const h=statsOpen?Math.ceil(el.getBoundingClientRect().height)+7:0;
+  if(h!==_lastH){_lastH=h;send({cmd:"stats",open:statsOpen,h})}
+}
+new ResizeObserver(()=>{if(statsOpen)sendStatsH()}).observe($("stats"));
+function setStats(open){
+  const el=$("stats");statsOpen=open;$("statb").classList.toggle("open",open);
+  if(open){el.classList.add("show");sendStatsH();requestAnimationFrame(()=>el.classList.add("in"));renderLive()}
+  else{el.classList.remove("in");setTimeout(()=>{if(!statsOpen){el.classList.remove("show");sendStatsH()}},230)}
+}
+function renderLive(){
+  if(!L){$("st-note").textContent="Measuring. The first reading takes a few seconds.";return}
+  $("st-ram").textContent=MB(L.total_mb);$("st-cpu").textContent=`${Math.round(L.total_cpu)}%`;
+  if(!statsOpen)return;
+  $("sk-ram").innerHTML=MBh(L.total_mb);$("sk-cpu").innerHTML=`${L.total_cpu}<small>%</small>`;
+  $("sk-tabs").innerHTML=`${L.tabs_live}<small>/ ${L.tabs_open}</small>`;
+  const h=L.hist||[];
+  if(h.length>1){const mx=Math.max(...h.map(p=>p[0]))*1.1||1,mn=Math.min(...h.map(p=>p[0]))*.9;
+    const pts=h.map((p,i)=>`${(i/(h.length-1)*200).toFixed(1)},${(38-(p[0]-mn)/((mx-mn)||1)*34).toFixed(1)}`);
+    $("st-spark").innerHTML=`<defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".4"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs><path d="M${pts.join("L")}L200,40L0,40Z" fill="url(#sg)"/><path d="M${pts.join("L")}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>`}
+  if(L.per_tab&&L.top.length){
+    $("st-list").innerHTML=L.top.map((t,i)=>`<div class="st-row ${i?"":"top"}" data-st="${t.id}">
+      <div class="nm">${esc(t.title||t.host)}<small>${esc(t.host)} · ${t.cpu}% CPU${t.audio?" · playing":""}</small></div>
+      <span class="mb">${MB(t.mb)}</span>
+      <button class="pill ghost" data-stclose="${t.id}" title="Close this tab">Close · frees ~${t.pct}%</button>
+      <div class="bar"><i style="width:${Math.min(100,t.pct)}%"></i></div></div>`).join("");
+    $("st-note").textContent=`The heaviest tab is first. Engine, GPU and network share ${MB(L.shared_mb)} that no single tab owns.`;
+  }else{
+    $("st-list").innerHTML="";
+    $("st-note").textContent=L.per_tab?"No tab is using memory worth showing right now.":"Per-tab numbers need WebView2 runtime 159 or newer; totals are exact. Update Edge WebView2 to see the heaviest tab.";
+  }
+}
+function countUp(el,to,fmt,ms=800){const t0=performance.now();const f=n=>{const k=Math.min(1,(n-t0)/ms),e=1-Math.pow(1-k,3);el.textContent=fmt(to*e);if(k<1)requestAnimationFrame(f)};requestAnimationFrame(f)}
+function freed(f){
+  const mb=f.mb>0?f.mb:f.est;if(!(mb>=1))return;
+  const pct=f.mb>0?f.pct:(L&&L.total_mb?Math.round(f.est/L.total_mb*1000)/10:0);
+  const chip=$("statb"),pill=$("freedpill");
+  pill.innerHTML=`&#x2193; <span id="fp-n">0 MB</span>`;chip.classList.add("freed");
+  countUp($("fp-n"),mb,v=>`${MB(v)} · ${(pct*v/mb).toFixed(1)}%`);
+  clearTimeout(chip._t);chip._t=setTimeout(()=>chip.classList.remove("freed"),3800);
+  if(statsOpen){const b=$("st-freed");b.innerHTML=`Closed <i>${esc(f.title||"tab")}</i>: <span id="sf-n">0 MB</span> freed`;b.classList.remove("on");void b.offsetWidth;b.classList.add("on");
+    countUp($("sf-n"),mb,v=>`${MB(v)} (${(pct*v/mb).toFixed(1)}% of Lemon's memory)`);clearTimeout(b._t);b._t=setTimeout(()=>b.classList.remove("on"),6000)}
+  else toast(`${MB(mb)} freed (${pct}%)`);
+}
+$("statb").onclick=e=>{if(e.target.closest("#freedpill")&&!statsOpen){setStats(true);return}setStats(!statsOpen)};
+$("st-close").onclick=()=>setStats(false);
+document.addEventListener("click",e=>{const c=e.target.closest("[data-stclose]");if(!c)return;e.stopPropagation();const r=c.closest(".st-row");if(r)r.classList.add("gone");setTimeout(()=>send({cmd:"closeTab",id:+c.dataset.stclose}),260)},true);
+window.__live=l=>{L=l;renderLive()};
+window.__freed=freed;
 window.__state=render;
 window.__monitor=renderMonitor;
 window.__toast=toast;
