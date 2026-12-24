@@ -33,6 +33,10 @@ Ctrl+T تب جدید · Ctrl+Shift+A جستجوی تب · Ctrl+Shift+S نمای 
 
 WebView2 Runtime روی ویندوز ۱۱ هست؛ روی ویندوز ۱۰ اگر نبود از سایت مایکروسافت نصب شود.
 
+## اگر باز نشد
+- اگر پیغام WebView2 داد، WebView2 Runtime (Evergreen) را از سایت مایکروسافت نصب کن.
+- هر خطایی در `%LOCALAPPDATA%\Lemon\lemon.log` ثبت می‌شود؛ همان فایل را بفرست.
+
 ## داده‌ها
 `%LOCALAPPDATA%\Lemon` (تنظیمات، نشست، کش فیلترها، پروفایل)
 

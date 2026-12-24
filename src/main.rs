@@ -145,12 +145,47 @@ fn idm_path() -> Option<PathBuf> {
     .find(|p| p.exists())
 }
 
+/// Append a line to %LOCALAPPDATA%\Lemon\lemon.log (kept small).
+pub fn log(line: &str) {
+    use std::io::Write;
+    let path = settings::data_dir().join("lemon.log");
+    if std::fs::metadata(&path).map(|m| m.len() > 512 * 1024).unwrap_or(false) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "[{}] {line}", telemetry::now());
+    }
+}
+
+/// A visible error instead of the window just vanishing.
+fn fatal(msg: &str) {
+    log(&format!("FATAL: {msg}"));
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        let text = windows_core::HSTRING::from(format!(
+            "{msg}\n\nDetails are in %LOCALAPPDATA%\\Lemon\\lemon.log"
+        ));
+        MessageBoxW(None, &text, windows_core::w!("Lemon"), MB_OK | MB_ICONERROR);
+    }
+}
+
 fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        fatal(&format!("Lemon stopped: {info}"));
+    }));
+    log(&format!("start v{}", env!("CARGO_PKG_VERSION")));
     let settings = Settings::load();
     let session = Session::load();
 
     // the proxy bridge has to exist before the engine starts
-    let bridge = proxy::Bridge::start(settings.proxy.clone()).expect("proxy bridge");
+    let bridge = match proxy::Bridge::start(settings.proxy.clone()) {
+        Ok(b) => b,
+        Err(e) => {
+            fatal(&format!("Could not start the proxy bridge: {e}"));
+            return;
+        }
+    };
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -161,42 +196,85 @@ fn main() {
         .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 360.0))
         .with_transparent(true)
         .with_theme(Some(tao::window::Theme::Dark))
+        .with_window_icon(
+            tao::window::Icon::from_rgba(include_bytes!("../assets/icon64.rgba").to_vec(), 64, 64).ok(),
+        )
         .build(&event_loop)
         .expect("window");
     apply_material(&window, &settings);
 
     // ---- the chrome is one transparent WebView under the page views
     let mut ctx = WebContext::new(Some(settings::data_dir().join("profile")));
-    let p = proxy.clone();
-    let p_drop = proxy.clone();
     let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-    let ui_builder = WebViewBuilder::new_with_web_context(&mut ctx)
-        .with_html(UI_HTML)
-        .with_transparent(true)
-        .with_devtools(cfg!(debug_assertions))
-        .with_bounds(rect(0.0, 0.0, size.width, size.height))
-        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-        // .crx files and extension folders dropped on the chrome
-        .with_drag_drop_handler(move |ev| {
-            if let DragDropEvent::Drop { paths, .. } = ev {
-                let _ = p_drop.send_event(UserEvent::Dropped(paths));
+    // Try the full setup first. Older WebView2 runtimes (common on Windows 10
+    // machines that do not get Edge updates) fail when extensions are
+    // switched on, so retry without them, then with no extra flags at all.
+    let mut ui = None;
+    for attempt in 0..3 {
+        let p = proxy.clone();
+        let p_drop = proxy.clone();
+        let ui_builder = WebViewBuilder::new_with_web_context(&mut ctx)
+            .with_html(UI_HTML)
+            .with_transparent(true)
+            .with_devtools(cfg!(debug_assertions))
+            .with_bounds(rect(0.0, 0.0, size.width, size.height))
+            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+            // .crx files and extension folders dropped on the chrome
+            .with_drag_drop_handler(move |ev| {
+                if let DragDropEvent::Drop { paths, .. } = ev {
+                    let _ = p_drop.send_event(UserEvent::Dropped(paths));
+                }
+                true
+            })
+            .with_ipc_handler(move |req| {
+                let _ = p.send_event(UserEvent::Ui(req.body().clone()));
+            });
+        #[cfg(windows)]
+        let ui_builder = {
+            use wry::WebViewBuilderExtWindows;
+            let b = ui_builder
+                .with_browser_accelerator_keys(false)
+                .with_default_context_menus(false);
+            let b = if attempt < 2 {
+                b.with_additional_browser_args(settings.browser_args(bridge.port))
+            } else {
+                b.with_additional_browser_args(format!(
+                    "--proxy-server=socks5://127.0.0.1:{}",
+                    bridge.port
+                ))
+            };
+            if attempt == 0 {
+                b.with_browser_extensions_enabled(true).with_extensions_path(crx::ext_dir())
+            } else {
+                b
             }
-            true
-        })
-        .with_ipc_handler(move |req| {
-            let _ = p.send_event(UserEvent::Ui(req.body().clone()));
-        });
-    #[cfg(windows)]
-    let ui_builder = {
-        use wry::WebViewBuilderExtWindows;
-        ui_builder
-            .with_additional_browser_args(settings.browser_args(bridge.port))
-            .with_browser_accelerator_keys(false)
-            .with_default_context_menus(false)
-            .with_browser_extensions_enabled(true)
-            .with_extensions_path(crx::ext_dir())
+        };
+        match ui_builder.build_as_child(&window) {
+            Ok(v) => {
+                log(&format!("engine started (attempt {attempt})"));
+                ui = Some(v);
+                break;
+            }
+            Err(e) => {
+                log(&format!("engine start failed (attempt {attempt}): {e}"));
+                // a different extensions setting needs a fresh profile folder
+                ctx = WebContext::new(Some(settings::data_dir().join(format!("profile{}", attempt + 1))));
+            }
+        }
+    }
+    let Some(ui) = ui else {
+        fatal(
+            "Microsoft Edge WebView2 Runtime is missing or too old.\n\n\
+             Install the Evergreen Runtime from\n\
+             https://developer.microsoft.com/microsoft-edge/webview2/\n\
+             then open Lemon again.",
+        );
+        #[cfg(windows)]
+        let _ = std::process::Command::new("explorer")
+            .arg("https://developer.microsoft.com/microsoft-edge/webview2/")
+            .spawn();
+        return;
     };
-    let ui = ui_builder.build_as_child(&window).expect("webview2 runtime");
 
     #[cfg(windows)]
     let env = {
