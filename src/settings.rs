@@ -1,0 +1,170 @@
+//! Settings and session, saved as JSON in %LOCALAPPDATA%\Lemon.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Settings {
+    // ---- look (applied live) ----
+    /// mojito | mojito-light | noir | glass-dark | glass-light | royal | custom
+    pub theme: String,
+    /// accent colour, e.g. "#C7F24E"
+    pub accent: String,
+    /// corner radius in px
+    pub radius: u32,
+    /// 0..100, how much the window material shows through the toolbar
+    pub glass: u32,
+    pub compact: bool,
+    /// horizontal | vertical
+    pub tab_layout: String,
+
+    // ---- tab sleeping (applied live) ----
+    /// hidden tab -> frozen (timers stop, memory trimmed) after this many seconds
+    pub sleep_after_secs: u64,
+    /// hidden tab -> discarded (renderer destroyed, only URL kept) after this many seconds
+    pub discard_after_secs: u64,
+    /// at most this many hidden tabs keep a live renderer; older ones are discarded first
+    pub max_live_background: usize,
+    /// never discard pinned tabs (they are still frozen)
+    pub keep_pinned_alive: bool,
+
+    // ---- engine (needs restart) ----
+    /// tabs of the same site share one renderer process
+    pub process_per_site: bool,
+    /// V8 lite mode: less memory for JavaScript, slower heavy pages
+    pub lite_js: bool,
+    pub disable_gpu: bool,
+
+    // ---- content ----
+    pub adblock: bool,
+    pub cosmetic_filtering: bool,
+    pub search_url: String,
+    pub home_url: String,
+    pub filter_lists: Vec<String>,
+
+    // ---- network ----
+    pub proxy: crate::proxy::ProxyConfig,
+
+    // ---- downloads ----
+    /// hand downloads to Internet Download Manager when it is installed
+    pub idm: bool,
+
+    // ---- monitor ----
+    pub telemetry: bool,
+    /// seconds between samples
+    pub telemetry_every: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: "mojito".into(),
+            accent: "#C7F24E".into(),
+            radius: 14,
+            glass: 70,
+            compact: false,
+            tab_layout: "horizontal".into(),
+            sleep_after_secs: 30,
+            discard_after_secs: 300,
+            max_live_background: 3,
+            keep_pinned_alive: true,
+            process_per_site: true,
+            lite_js: false,
+            disable_gpu: false,
+            adblock: true,
+            cosmetic_filtering: true,
+            search_url: "https://duckduckgo.com/?q=%s".into(),
+            home_url: "https://duckduckgo.com/".into(),
+            filter_lists: vec![
+                "https://easylist.to/easylist/easylist.txt".into(),
+                "https://easylist.to/easylist/easyprivacy.txt".into(),
+                "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt"
+                    .into(),
+                "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt"
+                    .into(),
+            ],
+            proxy: crate::proxy::ProxyConfig::default(),
+            idm: true,
+            telemetry: true,
+            telemetry_every: 30,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct SavedTab {
+    pub url: String,
+    pub title: String,
+    pub pinned: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Session {
+    pub tabs: Vec<SavedTab>,
+    pub active: usize,
+}
+
+pub fn data_dir() -> PathBuf {
+    let dir = dirs::data_local_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Lemon");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn load<T: for<'de> Deserialize<'de> + Default>(name: &str) -> T {
+    std::fs::read(data_dir().join(name))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save<T: Serialize>(name: &str, value: &T) {
+    if let Ok(bytes) = serde_json::to_vec_pretty(value) {
+        // write to a temp file first so a crash never leaves a half-written file
+        let path = data_dir().join(name);
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, bytes).is_ok() {
+            let _ = std::fs::rename(tmp, path);
+        }
+    }
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        load("settings.json")
+    }
+    pub fn save(&self) {
+        save("settings.json", self)
+    }
+    /// Extra Chromium switches for the shared WebView2 environment.
+    pub fn browser_args(&self, bridge_port: u16) -> String {
+        // wry's default list also disables SmartScreen; we keep SmartScreen ON
+        // (phishing / malware protection), so only the two UI features are off.
+        let mut args = vec!["--disable-features=msWebOOUI,msPdfOOUI".to_string()];
+        // every connection goes through Lemon's local bridge (see proxy.rs),
+        // which applies the user's proxy and bypass list and can switch
+        // them without restarting the engine
+        args.push(format!("--proxy-server=socks5://127.0.0.1:{bridge_port}"));
+        if self.process_per_site {
+            args.push("--process-per-site".into());
+        }
+        if self.lite_js {
+            args.push("--js-flags=--lite-mode".into());
+        }
+        if self.disable_gpu {
+            args.push("--disable-gpu".into());
+        }
+        args.join(" ")
+    }
+}
+
+impl Session {
+    pub fn load() -> Self {
+        load("session.json")
+    }
+    pub fn save(&self) {
+        save("session.json", self)
+    }
+}

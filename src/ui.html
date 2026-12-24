@@ -1,0 +1,436 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+/* No backdrop-filter anywhere: the blur comes from the Windows window material
+   (Mica on Windows 11, DWM blur on Windows 10), drawn by the system compositor,
+   so the chrome costs almost nothing to repaint. The glass look is translucent
+   fills, a 1px inner highlight and a soft top sheen. */
+:root{
+  --accent:#C7F24E; --on-accent:#0B0B12; --r:14px; --a:.70;
+  --bg:rgba(10,10,16,var(--a)); --surface:rgba(30,28,54,.92); --surface2:rgba(255,255,255,.06);
+  --text:#F2F2F7; --muted:#8B8BA3; --line:rgba(255,255,255,.10); --hi:rgba(255,255,255,.14);
+  --mint:#6EA8FF;--berry:#E84148;--lemon:#ECBA48;
+  --font:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  --side:244px;
+}
+[data-theme="mojito"]{--bg:rgba(10,20,15,calc(.45 + var(--a)*.5));--surface:rgba(22,38,29,.92);--surface2:rgba(199,242,78,.07);--text:#EEF7E8;--muted:#8FAE9A;--line:rgba(127,227,181,.14);--hi:rgba(199,242,78,.12);--mint:#7FE3B5;--berry:#FF5C8A;--lemon:#F5E663}
+[data-theme="mojito-light"]{--bg:rgba(244,250,240,calc(var(--a)*.7));--surface:rgba(255,255,255,.8);--surface2:rgba(107,191,31,.09);--text:#13241A;--muted:#5E7A66;--line:rgba(19,36,26,.09);--hi:rgba(255,255,255,.95);--mint:#1FA672;--berry:#E0335F;--lemon:#B8A600}
+[data-theme="glass-dark"]{--bg:rgba(18,18,26,calc(var(--a)*.55));--surface:rgba(255,255,255,.09);--surface2:rgba(255,255,255,.05);--hi:rgba(255,255,255,.22)}
+[data-theme="glass-light"]{--bg:rgba(246,247,251,calc(var(--a)*.6));--surface:rgba(255,255,255,.72);--surface2:rgba(0,0,0,.05);--text:#14141C;--muted:#6B6B7B;--line:rgba(0,0,0,.08);--hi:rgba(255,255,255,.9)}
+[data-theme="royal"]{--bg:rgba(9,12,26,calc(.55 + var(--a)*.45));--surface:rgba(22,28,56,.95);--surface2:rgba(236,186,72,.08);--muted:#9AA3C7;--line:rgba(236,186,72,.16)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:transparent;color:var(--text);font:13px/1.25 var(--font);overflow:hidden;user-select:none}
+body{background:var(--bg)}
+button{font:inherit;color:inherit;background:none;border:0;cursor:default}
+.glass{background:linear-gradient(180deg,var(--hi),transparent 55%),var(--surface);box-shadow:inset 0 1px 0 var(--hi),inset 0 0 0 1px var(--line)}
+
+/* ---------- chrome layout ---------- */
+#chrome{position:fixed;inset:0;display:grid;grid-template-rows:auto auto 1fr;padding:8px 10px 0;gap:7px}
+.compact #chrome{padding:5px 8px 0;gap:5px}
+body.vertical #chrome{grid-template-columns:var(--side) 1fr;grid-template-rows:auto 1fr;padding:8px 0 0 8px;gap:8px 8px}
+body.vertical #tool{grid-column:2;grid-row:1;padding-right:10px}
+body.vertical #tabs{grid-column:1;grid-row:1 / span 2;flex-direction:column;align-items:stretch;overflow-y:auto;overflow-x:hidden;min-height:0;padding-bottom:10px}
+body.vertical .tab{flex:0 0 34px;max-width:none;width:100%}
+body.vertical .tab.pinned{flex:0 0 34px;padding:0 10px;justify-content:flex-start}
+body.vertical .tab.pinned .t{display:block}
+body.vertical #new{width:100%;flex:0 0 34px;text-align:left;padding-left:14px;font-size:14px}
+body.vertical #new::after{content:"  New tab";font-size:13px;color:var(--muted)}
+
+/* tabs */
+#tabs{display:flex;gap:6px;align-items:center;min-height:32px;overflow-x:auto;scrollbar-width:none}
+.compact #tabs{min-height:26px}
+.tab{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px 0 12px;border-radius:calc(var(--r) - 2px);max-width:220px;min-width:44px;flex:0 1 200px;color:var(--muted);transition:background .12s}
+.compact .tab{height:26px}
+.tab:hover{background:var(--surface2)}
+.tab.active{background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 70%,var(--mint)));color:var(--on-accent);font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+.tab.split{box-shadow:inset 0 0 0 1.5px var(--accent);color:var(--text)}
+.tab.pinned{flex:0 0 44px;padding:0;justify-content:center}
+.tab .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tab.pinned .t,.tab.pinned .x{display:none}
+.dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:var(--accent)}
+.tab.active .dot{background:var(--on-accent)}
+.dot.frozen{background:var(--mint)}.dot.discarded{background:transparent;box-shadow:inset 0 0 0 1.5px var(--muted)}
+.dot.loading{animation:p 1s infinite}@keyframes p{50%{opacity:.25}}
+.snd{font-size:11px}
+.x{width:20px;height:20px;border-radius:7px;opacity:.6}.x:hover{opacity:1;background:rgba(0,0,0,.15)}
+#new{width:32px;height:32px;border-radius:calc(var(--r) - 2px);font-size:18px;flex:0 0 auto}
+#new:hover,.ib:hover{background:var(--surface2)}
+
+/* toolbar */
+#tool{display:flex;gap:6px;align-items:center;min-width:0}
+.ib{width:34px;height:34px;border-radius:calc(var(--r) - 3px);display:grid;place-items:center;font-size:15px;flex:0 0 auto}
+.ib.on{color:var(--accent)}
+.compact .ib{width:28px;height:28px}
+#addr{flex:1;display:flex;align-items:center;gap:8px;height:36px;border-radius:var(--r);padding:0 14px;min-width:120px}
+.compact #addr{height:30px}
+#addr:focus-within{box-shadow:inset 0 0 0 1.5px var(--accent),0 0 0 4px color-mix(in srgb,var(--accent) 18%,transparent)}
+#addr input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--text);font:14px var(--font);user-select:text}
+#lock{font-size:12px;font-weight:600;padding:3px 8px;border-radius:99px;background:var(--surface2);white-space:nowrap}
+#lock.bad{background:var(--berry);color:#fff}
+.chip{display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:calc(var(--r) - 3px);font-weight:600;white-space:nowrap;flex:0 0 auto}
+.chip b{color:var(--accent)}
+[data-theme$="light"] .chip b{color:#3c7a00}
+#pxmode{padding:3px 8px;border-radius:99px;background:var(--surface2);font-size:12px}
+#pxmode.live{background:var(--accent);color:var(--on-accent)}
+#pxport{width:52px;background:none;border:0;outline:0;color:var(--text);font:600 13px var(--font);user-select:text}
+
+/* ---------- overlays (content is hidden while one is open) ---------- */
+.ov{display:none;position:fixed;inset:0;padding:22px;overflow:auto;background:var(--bg)}
+body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="search"] #ov-search,body[data-ov="ext"] #ov-ext{display:block}
+body[data-ov] #chrome{visibility:hidden}
+h1{font-size:34px;font-weight:800;letter-spacing:-.5px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1 .sub{font-size:13px;font-weight:500;color:var(--muted);letter-spacing:0}
+.card{border-radius:calc(var(--r) + 8px);padding:18px;margin-bottom:14px}
+.card h2{font-size:12px;letter-spacing:1.4px;text-transform:uppercase;color:var(--muted);margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.th{height:86px;border-radius:var(--r);padding:12px;display:flex;align-items:flex-end;font-weight:700;box-shadow:inset 0 0 0 1px var(--line)}
+.th.sel{box-shadow:inset 0 0 0 2px var(--accent),0 0 0 3px color-mix(in srgb,var(--lemon) 40%,transparent)}
+.row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--line);gap:16px}
+.row:first-of-type{border-top:0}
+.row small{display:block;color:var(--muted);margin-top:3px}
+input[type=range]{accent-color:var(--accent);width:180px}
+.sw{width:44px;height:26px;border-radius:99px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--line);position:relative;flex:0 0 auto}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--muted);transition:.12s}
+.sw.on{background:var(--accent)}.sw.on::after{left:21px;background:var(--on-accent)}
+.sws{display:flex;gap:8px;align-items:center}.sw8{width:26px;height:26px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line)}
+select,.num,.txt{background:var(--surface2);color:var(--text);border:0;border-radius:10px;padding:7px 10px;font:inherit;box-shadow:inset 0 0 0 1px var(--line);user-select:text;outline:0}
+select option{background:#16261D;color:#EEF7E8}
+.num{width:90px}.txt{width:320px}
+.seg{display:flex;background:var(--surface2);border-radius:12px;padding:3px;box-shadow:inset 0 0 0 1px var(--line)}
+.seg button{padding:6px 12px;border-radius:9px;font-weight:600;font-size:13px;letter-spacing:0;color:var(--muted)}
+.seg button.on{background:var(--accent);color:var(--on-accent)}
+.pill{background:var(--accent);color:var(--on-accent);border-radius:99px;padding:10px 18px;font-weight:700;font-size:15px}
+.pill.ghost{background:var(--surface2);color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
+.note{color:var(--muted);font-size:12px;margin-top:6px}
+
+/* monitor */
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+.kpi{border-radius:calc(var(--r) + 6px);padding:16px}
+.kpi .v{font-size:30px;font-weight:800;letter-spacing:-.5px;margin-top:6px}
+.kpi .v small{font-size:14px;color:var(--muted);font-weight:600;margin-left:3px}
+.kpi .l{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted)}
+.kpi.hero{background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 60%,var(--mint)));color:var(--on-accent)}
+.kpi.hero .l,.kpi.hero small{color:color-mix(in srgb,var(--on-accent) 70%,transparent)!important}
+svg.chart{width:100%;height:170px;display:block}
+.lst .it{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:10px 0;border-top:1px solid var(--line)}
+.lst .it:first-child{border-top:0}
+.lst .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lst .val{font-weight:700;color:var(--accent)}
+[data-theme$="light"] .lst .val{color:#3c7a00}
+.lst .why{grid-column:1 / span 2;color:var(--muted);font-size:12px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);padding:12px 18px;border-radius:99px;font-weight:600;display:none;max-width:80vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toast.on{display:block}
+
+/* search */
+#ov-search{padding-top:12vh}
+.palette{max-width:680px;margin:0 auto;border-radius:calc(var(--r) + 8px);padding:10px}
+#q{width:100%;font-size:18px;padding:14px 16px;border-radius:var(--r)}
+#results{margin-top:8px;max-height:56vh;overflow:auto}
+.res{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:12px}
+.res.sel,.res:hover{background:var(--surface2)}
+.res .u{color:var(--muted);font-size:12px;margin-left:auto;max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* extensions */
+.ext{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.ext:first-child{border-top:0}
+.ext .n{flex:1;font-weight:600}
+.ext .n small{display:block;color:var(--muted);font-weight:400;font-size:11px;margin-top:2px}
+.drop{border:1.5px dashed var(--line);border-radius:var(--r);padding:22px;text-align:center;color:var(--muted);margin-top:12px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div id="chrome">
+  <div id="tabs"></div>
+  <div id="tool">
+    <button class="ib" id="back" title="Back (Alt+Left)">&#x2190;</button>
+    <button class="ib" id="fwd" title="Forward">&#x2192;</button>
+    <button class="ib" id="rel" title="Reload (F5)">&#x21bb;</button>
+    <div id="addr" class="glass"><span id="lock">&#x1f512;</span><input id="url" spellcheck="false" placeholder="Search or enter address"></div>
+    <div class="chip glass" title="Proxy: click the mode to switch, type a port and press Enter">
+      <button id="pxmode">Direct</button><input id="pxport" inputmode="numeric" maxlength="5">
+    </div>
+    <div class="chip glass" title="Ads and trackers blocked">&#x1f6e1; <b id="blocked">0</b></div>
+    <button class="ib" id="splitb" title="Split view (Ctrl+Shift+S)">&#x25eb;</button>
+    <button class="ib" id="srch" title="Search tabs (Ctrl+Shift+A)">&#x2315;</button>
+    <button class="ib" id="extb" title="Extensions">&#x1f9e9;</button>
+    <button class="ib" id="mon" title="Monitor">&#x1f4c8;</button>
+    <button class="ib" id="gear" title="Settings">&#x2699;</button>
+  </div>
+</div>
+
+<!-- tab search -->
+<div class="ov" id="ov-search">
+  <div class="palette glass">
+    <input id="q" class="txt" placeholder="Search open tabs" spellcheck="false">
+    <div id="results"></div>
+  </div>
+</div>
+
+<!-- extensions -->
+<div class="ov" id="ov-ext">
+  <h1><span>Extensions</span><button class="pill close">Done</button></h1>
+  <div class="card glass"><h2>Installed</h2><div id="extlist"></div>
+    <div class="drop">With this panel open, drag a <b>.crx</b> file or an unpacked extension folder anywhere onto the window.</div>
+    <p class="note">Extensions run in the same engine as Edge and Chrome. Their toolbar popup opens in a small panel; some that depend on a desktop program may not work.</p>
+  </div>
+</div>
+
+<!-- monitor -->
+<div class="ov" id="ov-monitor">
+  <h1><span>Monitor <span class="sub" id="mrange"></span></span>
+    <span style="display:flex;gap:10px;align-items:center">
+      <div class="seg" id="ranges"><button data-r="3600">1h</button><button data-r="21600">6h</button><button data-r="86400">24h</button></div>
+      <button class="pill ghost" id="export">Export report</button><button class="pill close">Done</button>
+    </span></h1>
+  <div class="kpis">
+    <div class="kpi hero"><div class="l">RAM now</div><div class="v" id="k-ram">-</div></div>
+    <div class="kpi glass"><div class="l">CPU now</div><div class="v" id="k-cpu">-</div></div>
+    <div class="kpi glass"><div class="l">Tabs open / awake</div><div class="v" id="k-tabs">-</div></div>
+    <div class="kpi glass"><div class="l">Peak RAM</div><div class="v" id="k-peak">-</div></div>
+  </div>
+  <div class="card glass"><h2>RAM and tabs over time</h2><svg class="chart" id="chart" viewBox="0 0 1000 170" preserveAspectRatio="none"></svg>
+    <p class="note" id="chartnote"></p></div>
+  <div class="two">
+    <div class="card glass"><h2>Most RAM</h2><div class="lst" id="topram"></div></div>
+    <div class="card glass"><h2>Most CPU</h2><div class="lst" id="topcpu"></div></div>
+  </div>
+  <p class="note">Everything here stays on this PC. Tabs of the same site share one process, so they share its memory.</p>
+</div>
+
+<!-- settings -->
+<div class="ov" id="ov-settings">
+  <h1><span>Lemon<span style="color:var(--accent)">.</span></span><button class="pill close">Done</button></h1>
+
+  <div class="card glass"><h2>Look</h2>
+    <div class="grid" id="themes"></div>
+    <div class="row"><div>Tabs</div><div class="seg" id="layout"><button data-l="horizontal">Horizontal</button><button data-l="vertical">Vertical</button></div></div>
+    <div class="row"><div>Accent</div><div class="sws" id="accents"></div></div>
+    <div class="row"><div>Corner radius</div><input type="range" min="4" max="24" id="radius"></div>
+    <div class="row"><div>Glass<small>How much the window material shows through</small></div><input type="range" min="0" max="100" id="glass"></div>
+    <div class="row"><div>Compact toolbar</div><button class="sw" data-k="compact"></button></div>
+  </div>
+
+  <div class="card glass"><h2>Proxy</h2>
+    <div class="row"><div>Mode<small>Applies at once, no restart</small></div>
+      <select id="p-mode"><option value="direct">Direct</option><option value="system">System proxy</option><option value="socks5">SOCKS5</option><option value="http">HTTP</option></select></div>
+    <div class="row"><div>Server</div><span><input class="txt" style="width:200px" id="p-host"> : <input class="num" id="p-port" inputmode="numeric"></span></div>
+    <div class="row"><div>Direct for<small>Comma separated. *.ir for a whole domain, 192.168.8.0 for the whole network</small></div><input class="txt" id="p-bypass"></div>
+    <p class="note" id="p-stats"></p>
+  </div>
+
+  <div class="card glass"><h2>Tab sleeping</h2>
+    <div class="row"><div>Freeze hidden tabs after<small>Timers and scripts stop, memory is trimmed</small></div><span><input class="num" type="number" min="5" data-n="sleep_after_secs"> s</span></div>
+    <div class="row"><div>Discard hidden tabs after<small>Renderer is closed, only the address is kept</small></div><span><input class="num" type="number" min="30" data-n="discard_after_secs"> s</span></div>
+    <div class="row"><div>Live background tabs at most<small>Older ones are discarded first</small></div><input class="num" type="number" min="0" max="20" data-n="max_live_background"></div>
+    <div class="row"><div>Keep pinned tabs in memory<small>They are still frozen</small></div><button class="sw" data-k="keep_pinned_alive"></button></div>
+    <p class="note">Tabs playing audio and the tabs in split view are never frozen or discarded.</p>
+  </div>
+
+  <div class="card glass"><h2>Downloads</h2>
+    <div class="row"><div>Send downloads to IDM<small id="idmnote"></small></div><button class="sw" data-k="idm"></button></div>
+  </div>
+
+  <div class="card glass"><h2>Privacy</h2>
+    <div class="row"><div>Block ads and trackers<small>Brave's adblock engine</small></div><button class="sw" data-k="adblock"></button></div>
+    <div class="row"><div>Hide ad leftovers on pages</div><button class="sw" data-k="cosmetic_filtering"></button></div>
+    <div class="row"><div>Usage monitor<small>Samples RAM and CPU every 30 s, kept 24 h on this PC</small></div><button class="sw" data-k="telemetry"></button></div>
+    <div class="row"><div>Search engine</div>
+      <select id="search">
+        <option value="https://duckduckgo.com/?q=%s">DuckDuckGo</option>
+        <option value="https://www.google.com/search?q=%s">Google</option>
+        <option value="https://search.brave.com/search?q=%s">Brave Search</option>
+        <option value="https://www.bing.com/search?q=%s">Bing</option>
+      </select></div>
+  </div>
+
+  <div class="card glass"><h2>Engine</h2>
+    <div class="row"><div>One process per site<small>Tabs of the same site share memory</small></div><button class="sw" data-k="process_per_site"></button></div>
+    <div class="row"><div>Lite JavaScript<small>Less memory, heavy web apps get slower</small></div><button class="sw" data-k="lite_js"></button></div>
+    <div class="row"><div>Disable GPU<small>Only for very old graphics drivers</small></div><button class="sw" data-k="disable_gpu"></button></div>
+    <p class="note">Engine changes apply after restarting Lemon.</p>
+  </div>
+</div>
+
+<div class="toast glass" id="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const send=m=>window.ipc.postMessage(JSON.stringify(m));
+const THEMES=[["mojito","Mojito","#0E1A13","#C7F24E"],["mojito-light","Mojito Light","#F1F8EC","#6BBF1F"],["noir","Noir","#0B0B12","#C7F24E"],["glass-dark","Glass Dark","#22222e","#9AD1FF"],["glass-light","Glass Light","#eef0f6","#5B5BFF"],["royal","Royal","#090C1A","#ECBA48"]];
+const ACCENTS=["#C7F24E","#7FE3B5","#F5E663","#9AD1FF","#B892FF","#FF8FB1","#ECBA48","#2ECC71"];
+const PXMODES=["direct","socks5","http","system"],PXNAME={direct:"Direct",socks5:"SOCKS5",http:"HTTP",system:"System"};
+let S=null,editing=false,range=3600,sel=0;
+
+function esc(s){return String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+function luminance(h){const n=parseInt(h.slice(1),16);return(0.299*(n>>16)+0.587*(n>>8&255)+0.114*(n&255))/255}
+function fmtMB(mb){return mb>=1024?`${(mb/1024).toFixed(2)}<small>GB</small>`:`${Math.round(mb)}<small>MB</small>`}
+function toast(t){const e=$("toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("on"),4000)}
+function applyLook(st){
+  const r=document.documentElement;
+  r.dataset.theme=st.theme;
+  r.style.setProperty("--accent",st.accent);
+  r.style.setProperty("--on-accent",luminance(st.accent)>.55?"#0B0B12":"#FFFFFF");
+  r.style.setProperty("--r",st.radius+"px");
+  r.style.setProperty("--a",(st.glass/100).toFixed(2));
+  document.body.classList.toggle("compact",!!st.compact);
+  document.body.classList.toggle("vertical",st.tab_layout==="vertical");
+}
+function setOverlay(name){
+  if(name)document.body.dataset.ov=name;else delete document.body.dataset.ov;
+  send({cmd:"overlay",on:!!name,name:name||""});
+  if(name==="search"){$("q").value="";sel=0;renderSearch();setTimeout(()=>$("q").focus(),0)}
+  if(name==="monitor")send({cmd:"monitor",range});
+}
+function render(s){
+  S=s; applyLook(s.settings);
+  $("tabs").innerHTML=s.tabs.map(t=>`<div class="tab ${t.active?"active":""} ${t.split?"split":""} ${t.pinned?"pinned":""}" data-id="${t.id}" title="${esc(t.title||t.url)}">
+    <span class="dot ${t.loading?"loading":t.state}"></span>${t.audio?'<span class="snd">&#x1f50a;</span>':""}<span class="t">${esc(t.title||t.url||"New tab")}</span>
+    <button class="x" data-close="${t.id}">&#x2715;</button></div>`).join("")+`<button id="new" title="New tab (Ctrl+T)">+</button>`;
+  $("new").onclick=()=>send({cmd:"newTab"});
+  const a=s.tabs.find(t=>t.active);
+  if(a&&!editing){$("url").value=a.url.startsWith("about:")?"":a.url}
+  const lk=$("lock");
+  if(a&&a.url.startsWith("http://")){lk.textContent="Not secure";lk.className="bad"}else{lk.innerHTML="&#x1f512;";lk.className=""}
+  $("blocked").textContent=s.blocked.toLocaleString();
+  const px=s.settings.proxy;
+  $("pxmode").textContent=PXNAME[px.mode]||px.mode;$("pxmode").className=px.mode==="direct"?"":"live";
+  if(document.activeElement!==$("pxport"))$("pxport").value=px.port;
+  $("pxport").style.display=(px.mode==="socks5"||px.mode==="http")?"":"none";
+  $("splitb").classList.toggle("on",!!s.split);
+  fillSettings(s.settings);
+  renderExt(s.extensions||[]);
+  $("idmnote").textContent=s.idm_found?"Internet Download Manager found":"IDM is not installed on this PC";
+  $("p-stats").textContent=`Bridge on 127.0.0.1:${s.bridge.port} · ${s.bridge.conns.toLocaleString()} connections · ${(s.bridge.down/1048576).toFixed(1)} MB down · ${s.bridge.failures} failed`;
+  if(document.body.dataset.ov==="search")renderSearch();
+}
+function fillSettings(st){
+  $("themes").innerHTML=THEMES.map(([k,n,b,a])=>`<button class="th ${st.theme===k?"sel":""}" data-theme-k="${k}" style="background:linear-gradient(135deg,${b} 55%,${a})"><span style="color:${luminance(b)>.5?"#111":"#fff"}">${n}</span></button>`).join("");
+  $("accents").innerHTML=ACCENTS.map(c=>`<button class="sw8" data-acc="${c}" style="background:${c};${st.accent===c?"box-shadow:0 0 0 2px var(--text)":""}"></button>`).join("")+`<input type="color" id="acc" value="${st.accent}">`;
+  $("acc").oninput=e=>set({accent:e.target.value});
+  $("radius").value=st.radius;$("glass").value=st.glass;$("search").value=st.search_url;
+  document.querySelectorAll("#layout button").forEach(b=>b.classList.toggle("on",b.dataset.l===st.tab_layout));
+  document.querySelectorAll(".sw[data-k]").forEach(b=>b.classList.toggle("on",!!st[b.dataset.k]));
+  document.querySelectorAll("[data-n]").forEach(i=>{if(document.activeElement!==i)i.value=st[i.dataset.n]});
+  const px=st.proxy;
+  if(document.activeElement!==$("p-mode"))$("p-mode").value=px.mode;
+  if(document.activeElement!==$("p-host"))$("p-host").value=px.host;
+  if(document.activeElement!==$("p-port"))$("p-port").value=px.port;
+  if(document.activeElement!==$("p-bypass"))$("p-bypass").value=px.bypass;
+}
+function set(p){Object.assign(S.settings,p);applyLook(S.settings);fillSettings(S.settings);send({cmd:"settings",patch:p})}
+function setProxy(p){set({proxy:Object.assign({},S.settings.proxy,p)});render(S)}
+
+/* ---- extensions ---- */
+function renderExt(list){
+  $("extlist").innerHTML=list.length?list.map(e=>`<div class="ext"><div class="n">${esc(e.name)}<small>${esc(e.id)}</small></div>
+    ${e.popup?`<button class="pill ghost" data-pop="${esc(e.id)}">Open</button>`:""}
+    ${e.options?`<button class="pill ghost" data-opt="${esc(e.id)}">Options</button>`:""}
+    <button class="sw ${e.enabled?"on":""}" data-ext-en="${esc(e.id)}"></button>
+    <button class="pill ghost" data-ext-rm="${esc(e.id)}">Remove</button></div>`).join(""):`<p class="note">No extensions yet.</p>`;
+}
+
+/* ---- tab search ---- */
+function matches(){const q=$("q").value.trim().toLowerCase();return(S?S.tabs:[]).filter(t=>!q||(t.title+" "+t.url).toLowerCase().includes(q))}
+function renderSearch(){
+  const m=matches();sel=Math.min(sel,Math.max(0,m.length-1));
+  $("results").innerHTML=m.map((t,i)=>`<div class="res ${i===sel?"sel":""}" data-id="${t.id}"><span class="dot ${t.state}"></span><span>${esc(t.title||t.url)}</span><span class="u">${esc(t.url)}</span></div>`).join("")||`<p class="note" style="padding:12px">Nothing open matches. Press Enter to search the web.</p>`;
+}
+$("q").oninput=()=>{sel=0;renderSearch()};
+$("q").onkeydown=e=>{
+  const m=matches();
+  if(e.key==="ArrowDown"){sel=Math.min(sel+1,m.length-1);renderSearch();e.preventDefault()}
+  else if(e.key==="ArrowUp"){sel=Math.max(sel-1,0);renderSearch();e.preventDefault()}
+  else if(e.key==="Enter"){if(m[sel])send({cmd:"selectTab",id:m[sel].id});else send({cmd:"navigateNew",url:$("q").value});setOverlay(null)}
+  else if(e.key==="Escape")setOverlay(null);
+};
+
+/* ---- monitor ---- */
+function renderMonitor(m){
+  $("mrange").textContent=({3600:"last hour",21600:"last 6 hours",86400:"last 24 hours"})[m.range_secs]||"";
+  document.querySelectorAll("#ranges button").forEach(b=>b.classList.toggle("on",+b.dataset.r===m.range_secs));
+  const n=m.now||{};
+  $("k-ram").innerHTML=n.total_mb!=null?fmtMB(n.total_mb):"-";
+  $("k-cpu").innerHTML=n.total_cpu!=null?`${n.total_cpu}<small>%</small>`:"-";
+  $("k-tabs").innerHTML=n.tabs_open!=null?`${n.tabs_open}<small>/ ${n.tabs_live}</small>`:"-";
+  $("k-peak").innerHTML=m.peak_mb?fmtMB(m.peak_mb):"-";
+  const s=m.series||[];
+  if(s.length>1){
+    const t0=s[0][0],t1=s[s.length-1][0]||t0+1,maxMB=Math.max(...s.map(p=>p[1]))*1.15||1,maxT=Math.max(...s.map(p=>p[3]),1)*1.2;
+    const X=t=>((t-t0)/(t1-t0||1))*1000,Y=(v,mx)=>165-(v/mx)*150;
+    const line=s.map((p,i)=>`${i?"L":"M"}${X(p[0]).toFixed(1)},${Y(p[1],maxMB).toFixed(1)}`).join("");
+    const tabs=s.map((p,i)=>`${i?"L":"M"}${X(p[0]).toFixed(1)},${Y(p[3],maxT).toFixed(1)}`).join("");
+    $("chart").innerHTML=`<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".45"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
+      <path d="${line}L1000,170L0,170Z" fill="url(#g)"/><path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+      <path d="${tabs}" fill="none" stroke="var(--mint)" stroke-width="1.5" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>`;
+    $("chartnote").textContent=`Solid: RAM (average ${Math.round(m.avg_mb)} MB, peak ${Math.round(m.peak_mb)} MB). Dashed: open tabs (up to ${m.max_tabs}, ${m.avg_live} awake on average). CPU averaged ${m.avg_cpu}%.`;
+  }else{$("chart").innerHTML="";$("chartnote").textContent="Collecting data. The first points appear within a minute."}
+  const item=(t,v)=>`<div class="it"><div class="nm">${esc(t.title||t.host)}</div><div class="val">${v}</div><div class="why">${esc(t.host)} · ${esc(t.why)}</div></div>`;
+  $("topram").innerHTML=(m.top_ram||[]).map(t=>item(t,`${t.avg_mb} MB<span style="color:var(--muted);font-weight:500"> · peak ${t.max_mb}</span>`)).join("")||`<p class="note">No data yet.</p>`;
+  $("topcpu").innerHTML=(m.top_cpu||[]).map(t=>item(t,`${t.avg_cpu}%`)).join("")||`<p class="note">No data yet.</p>`;
+}
+
+/* ---- events ---- */
+document.addEventListener("click",e=>{
+  const g=k=>e.target.closest(k);
+  let c;
+  if(c=g("[data-close]")){send({cmd:"closeTab",id:+c.dataset.close});return}
+  if(c=g(".tab")){send({cmd:"selectTab",id:+c.dataset.id});return}
+  if(c=g(".res")){send({cmd:"selectTab",id:+c.dataset.id});setOverlay(null);return}
+  if(c=g("[data-theme-k]")){const k=c.dataset.themeK;const p={theme:k};const d=THEMES.find(x=>x[0]===k);if(d)p.accent=d[3];set(p);return}
+  if(c=g("[data-acc]")){set({accent:c.dataset.acc});return}
+  if(c=g("[data-l]")){set({tab_layout:c.dataset.l});return}
+  if(c=g(".sw[data-k]")){set({[c.dataset.k]:!S.settings[c.dataset.k]});return}
+  if(c=g("[data-r]")){range=+c.dataset.r;send({cmd:"monitor",range});return}
+  if(c=g("[data-pop]")){setOverlay(null);send({cmd:"extPopup",id:c.dataset.pop});return}
+  if(c=g("[data-opt]")){setOverlay(null);send({cmd:"extOptions",id:c.dataset.opt});return}
+  if(c=g("[data-ext-en]")){send({cmd:"extEnable",id:c.dataset.extEn,on:!c.classList.contains("on")});return}
+  if(c=g("[data-ext-rm]")){send({cmd:"extRemove",id:c.dataset.extRm});return}
+  if(c=g(".close")){setOverlay(null);return}
+});
+document.addEventListener("auxclick",e=>{const t=e.target.closest(".tab");if(t&&e.button===1)send({cmd:"closeTab",id:+t.dataset.id})});
+document.addEventListener("contextmenu",e=>{const t=e.target.closest(".tab");e.preventDefault();if(t)send({cmd:"pin",id:+t.dataset.id})});
+$("radius").oninput=e=>set({radius:+e.target.value});
+$("glass").oninput=e=>set({glass:+e.target.value});
+$("search").onchange=e=>set({search_url:e.target.value});
+document.querySelectorAll("[data-n]").forEach(i=>i.onchange=()=>set({[i.dataset.n]:Math.max(+i.min||0,+i.value||0)}));
+$("p-mode").onchange=e=>setProxy({mode:e.target.value});
+$("p-host").onchange=e=>setProxy({host:e.target.value.trim()||"127.0.0.1"});
+$("p-port").onchange=e=>{const v=+e.target.value;if(v>0&&v<65536)setProxy({port:v})};
+$("p-bypass").onchange=e=>setProxy({bypass:e.target.value});
+$("pxmode").onclick=()=>{const m=S.settings.proxy.mode;setProxy({mode:PXMODES[(PXMODES.indexOf(m)+1)%PXMODES.length]});toast(`Proxy: ${PXNAME[S.settings.proxy.mode]}`)};
+$("pxport").onkeydown=e=>{if(e.key==="Enter"){const v=+e.target.value;if(v>0&&v<65536){setProxy({port:v});toast(`Proxy port ${v}`)}e.target.blur()}};
+$("back").onclick=()=>send({cmd:"back"});$("fwd").onclick=()=>send({cmd:"forward"});$("rel").onclick=()=>send({cmd:"reload"});
+$("gear").onclick=()=>setOverlay("settings");
+$("mon").onclick=()=>setOverlay("monitor");
+$("srch").onclick=()=>setOverlay("search");
+$("extb").onclick=()=>setOverlay("ext");
+$("splitb").onclick=()=>send({cmd:"split"});
+$("export").onclick=()=>send({cmd:"exportReport"});
+const u=$("url");
+u.onfocus=()=>{editing=true;setTimeout(()=>u.select(),0)};
+u.onblur=()=>{editing=false};
+u.onkeydown=e=>{if(e.key==="Enter"){send({cmd:"navigate",url:u.value});u.blur()}else if(e.key==="Escape"){u.blur();if(S)render(S)}};
+document.addEventListener("keydown",e=>{
+  const k=e.key.toLowerCase();
+  if(e.ctrlKey&&e.shiftKey&&k==="a"){e.preventDefault();setOverlay("search")}
+  else if(e.ctrlKey&&e.shiftKey&&k==="s"){e.preventDefault();send({cmd:"split"})}
+  else if(e.ctrlKey&&k==="t"){e.preventDefault();send({cmd:"newTab"})}
+  else if(e.ctrlKey&&k==="w"){e.preventDefault();send({cmd:"closeActive"})}
+  else if(e.ctrlKey&&k==="l"){e.preventDefault();u.focus()}
+  else if(e.ctrlKey&&k==="tab"){e.preventDefault();send({cmd:"cycle",dir:e.shiftKey?-1:1})}
+  else if(k==="f5"||(e.ctrlKey&&k==="r")){e.preventDefault();send({cmd:"reload"})}
+  else if(k==="escape"&&document.body.dataset.ov&&document.body.dataset.ov!=="search")setOverlay(null);
+});
+window.__state=render;
+window.__monitor=renderMonitor;
+window.__toast=toast;
+window.__focusUrl=()=>u.focus();
+window.__open=name=>setOverlay(name);
+send({cmd:"ready"});
+</script>
+</body>
+</html>
