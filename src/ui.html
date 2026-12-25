@@ -916,7 +916,7 @@ function renderPickCard(s){
   $("sh-pick-hosts").innerHTML=hosts.length?`<p class="note" style="margin:8px 0 2px">Hidden. It came from these other sites. Block them too so it cannot load at all:</p>`+
     hosts.map(h=>`<button class="pill sm" data-bh="${esc(h)}">Block ${esc(h)} here</button><button class="pill sm ghost" data-bha="${esc(h)}">everywhere</button>`).join("")+`<button class="pill sm ghost" id="sh-pickdone">No thanks</button>`:"";
   const rules=s.custom_rules||[];
-  $("sh-rules").innerHTML=rules.length?`<p class="note" style="margin:10px 0 2px">Your rules for this site</p>`+rules.map(r=>`<div class="rule"><span>${esc(r.replace("##","  hide  ").replace("|","  block  "))}</span><button class="pill sm ghost" data-rmrule="${esc(r)}">Remove</button></div>`).join(""):"";
+  $("sh-rules").innerHTML=rules.length?`<p class="note" style="margin:10px 0 2px">Your rules for this site</p>`+rules.map(r=>`<div class="rule"><span>${esc((s.auto_rules||[]).includes(r)?r.replace("|","  learned, blocked  "):r.replace("##","  hide  ").replace("|","  block  "))}</span><button class="pill sm ghost" data-rmrule="${esc(r)}">Remove</button></div>`).join(""):"";
 }
 $("sh-pick").onclick=()=>send({cmd:"pickStart"});
 $("sh-diag").onclick=()=>setOverlay("diag");
@@ -928,7 +928,7 @@ $("ov-shield").addEventListener("click",e=>{const g=k=>e.target.closest(k);let c
 
 /* ---- diagnostics ---- */
 let diagTimer=0;
-const BAD=/^(NET_BLOCK|NET_USER|NET_STANDIN|POP_(?!ALLOW)|TAB_AD|NAV_)/,OKC=/^(POP_ALLOW|SCRIPTLET|GUARD_FRAME|COSMETIC|PICK)/;
+const BAD=/^(NET_BLOCK|NET_USER|NET_STANDIN|POP_(?!ALLOW)|TAB_AD|NAV_|SRC_BLOCKED)/,OKC=/^(POP_ALLOW|SCRIPTLET|GUARD_FRAME|COSMETIC|PICK|LEARNED)/;
 window.__diag=d=>{
   if(document.body.dataset.ov!=="diag")return;
   $("dg-site").textContent=d.site||"";

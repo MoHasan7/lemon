@@ -70,7 +70,8 @@ addEventListener('click', bg, true); addEventListener('auxclick', bg, true);
 // pop-ups stopped inside frames are counted here
 addEventListener('message', e => { const d = e.data; if (!d) return;
   if (d.__lemonPop === 1) send({t:'pop', u:String(d.u || '').slice(0, 300), r:String(d.r || ''), h:String(d.h || ''), s:String(d.s || '')});
-  else if (d.__lemonPop === 2) send({t:'guard', h:String(d.h || '')}); });
+  else if (d.__lemonPop === 2) send({t:'guard', h:String(d.h || '')});
+  else if (d.__lemonPop === 3) send({t:'badsrc', u:String(d.u || ''), h:String(d.h || '')}); });
 // element picker: hover shows what would be hidden, click hides it on this site
 window.__lemonPick = () => {
   if (window.__lpOn) return; window.__lpOn = 1;
@@ -124,6 +125,7 @@ document.addEventListener('DOMContentLoaded', () => { send({t:'cos'}); scan(docu
 const POPUP_JS: &str = r#"(()=>{
 try { if (window.__lpg) return; Object.defineProperty(window, '__lpg', {value:1}); } catch (e) { return; }
 const OFF = __OFF__;
+const BADMAP = __BAD__;
 const site = h => { h = String(h || '').toLowerCase().replace(/^www\./, ''); const p = h.split('.'); if (p.length <= 2 || /^\d+$/.test(p[p.length - 1])) return h;
   const sl = p[p.length - 2]; return (sl.length <= 3 && ['co','com','net','org','ac','gov','edu','or','ne','go'].includes(sl)) ? p.slice(-3).join('.') : p.slice(-2).join('.'); };
 let topHost = location.hostname;
@@ -140,7 +142,8 @@ const cover = el => { try { const cs = getComputedStyle(el); if (+cs.opacity < 0
   return w * h > 0.5 * vw * vh; } catch (e) { return false; } };
 // which script asked: the first address in the call stack (for diagnostics)
 const caller = () => { try { for (const l of String(new Error().stack || '').split('\n').slice(2)) { const m = l.match(/(https?:\/\/[^\s)]+?):\d+:\d+/); if (m) return m[1].slice(0, 200); } } catch (e) {} return ''; };
-const report = (u, r) => { try { (window.top || window).postMessage({__lemonPop:1, u:String(u), r:r || '', h:location.hostname, s:caller()}, '*'); } catch (e) {} };
+let lastBlocked = 0;
+const report = (u, r) => { lastBlocked = Date.now(); try { (window.top || window).postMessage({__lemonPop:1, u:String(u), r:r || '', h:location.hostname, s:caller()}, '*'); } catch (e) {} };
 try { (window.top || window).postMessage({__lemonPop:2, h:location.hostname}, '*'); } catch (e) {}
 // An invisible layer over a player that opens an ad on every click is made
 // click-through, and the click goes on to what is under it (play, seek...).
@@ -197,6 +200,30 @@ const guarded = function (url) {
 mask(guarded, realOpen);
 const patch = w => { try { if (w && w.open !== guarded) Object.defineProperty(w, 'open', {get() { return guarded; }, set(v) {}, configurable:false}); } catch (e) {} };
 patch(window);
+// Ad sources the user blocked or Lemon learned: their scripts and frames are
+// not created at all, inside any frame (this also removes the ads they draw
+// over the player, and stops them pulling the player out of full screen).
+const BAD = [...(BADMAP[TOP] || []), ...(BADMAP['*'] || [])];
+const badHost = u => { if (!BAD.length) return false; try { const h = new URL(String(u), location.href).hostname.replace(/^www\./, '');
+  return BAD.some(d => h === d || h.endsWith('.' + d)); } catch (e) { return false; } };
+const noteBad = u => { try { (window.top || window).postMessage({__lemonPop:3, u:String(u).slice(0, 300), h:location.hostname}, '*'); } catch (e) {} };
+for (const [C, prop] of [[HTMLScriptElement, 'src'], [HTMLIFrameElement, 'src']]) {
+  const d = Object.getOwnPropertyDescriptor(C.prototype, prop); if (!d || !d.set) continue;
+  const set = function (v) { if (badHost(v)) { noteBad(v); return; } return d.set.call(this, v); };
+  Object.defineProperty(C.prototype, prop, {configurable:true, enumerable:d.enumerable, get:d.get, set:mask(set, d.set)});
+}
+{ const sa = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = mask(function (n, v) { if ((this instanceof HTMLScriptElement || this instanceof HTMLIFrameElement) && String(n).toLowerCase() === 'src' && badHost(v)) { noteBad(v); return; } return sa.call(this, n, v); }, sa); }
+// Leaving full screen: only the page's own scripts (or Esc, which never comes
+// through here). An ad script asking for it is ignored.
+for (const name of ['exitFullscreen', 'webkitExitFullscreen']) {
+  const orig = Document.prototype[name]; if (typeof orig !== 'function') continue;
+  Document.prototype[name] = mask(function () {
+    const c = caller(); let ch = ''; try { ch = c ? new URL(c).hostname : ''; } catch (e) {}
+    const foreign = ch && !mine(ch);
+    if (foreign || Date.now() - lastBlocked < 1500) { report('exitFullscreen', 'ad tried to leave full screen'); return Promise.resolve(); }
+    return orig.apply(this, arguments); }, orig);
+}
 // frames added by script get the guard at once, so frames[0].open() is covered too
 const patchFrames = n => { try { if (!n || n.nodeType !== 1) return; const list = n.tagName === 'IFRAME' || n.tagName === 'FRAME' ? [n] : n.querySelectorAll ? n.querySelectorAll('iframe,frame') : [];
   for (const f of list) { try { patch(f.contentWindow); } catch (e) {} } } catch (e) {} };
@@ -374,6 +401,7 @@ struct App {
     diag_open: bool,
     /// the tab being opened now was asked for by a page
     opening_popup: bool,
+    learn_counts: std::collections::HashMap<String, u32>,
 }
 
 struct FreedProbe {
@@ -708,8 +736,9 @@ fn main() {
         pick_hosts: vec![],
         diag_open: false,
         opening_popup: false,
+        learn_counts: std::collections::HashMap::new(),
     };
-    app.adblock_on.set_custom(&app.settings.custom_hide, &app.settings.custom_block);
+    app.adblock_on.set_custom_all(&app.settings.custom_hide, &app.settings.custom_block, &app.settings.auto_block);
     *app.diag.engine.borrow_mut() = engine_note;
 
     // ---- restore the session lazily: only the active tab gets a renderer.
@@ -959,7 +988,11 @@ impl App {
         #[cfg(windows)]
         let page_url_nav = page_url.clone();
         let guard = (self.settings.adblock && self.settings.block_popups && !self.adblock_on.paused())
-            .then(|| POPUP_JS.replace("__OFF__", &self.adblock_on.guard_off_json()));
+            .then(|| {
+                POPUP_JS
+                    .replace("__OFF__", &self.adblock_on.guard_off_json())
+                    .replace("__BAD__", &self.adblock_on.blocked_hosts_json())
+            });
         let builder = WebViewBuilder::new()
             .with_url(url)
             .with_bounds(self.content_rects().0)
@@ -1993,6 +2026,12 @@ impl App {
                 );
                 self.diag.ev(id, "POP_GUARD", &u, &why);
                 self.pop_blocked(&u);
+                self.learn_ad_source(id, i, src, v["h"].as_str().unwrap_or(""));
+            }
+            "badsrc" => {
+                let u = v["u"].as_str().unwrap_or("").to_string();
+                let h = v["h"].as_str().unwrap_or("").to_string();
+                self.diag.ev(id, "SRC_BLOCKED", &u, &format!("script or frame not created, in {h}"));
             }
             "guard" => {
                 let h = v["h"].as_str().unwrap_or("").chars().take(200).collect::<String>();
@@ -2012,7 +2051,7 @@ impl App {
                     list.push(line);
                 }
                 self.patch_settings(&serde_json::json!({ "custom_hide": list }));
-                self.adblock_on.set_custom(&self.settings.custom_hide, &self.settings.custom_block);
+                self.adblock_on.set_custom_all(&self.settings.custom_hide, &self.settings.custom_block, &self.settings.auto_block);
                 if let Ok(css) = serde_json::to_string(&format!("{sel}{{display:none!important}}")) {
                     if let Some(view) = &self.tabs[i].view {
                         let _ = view.evaluate_script(&format!(
@@ -2255,9 +2294,10 @@ impl App {
             },
             "material": self.material,
             "pick_hosts": self.pick_hosts,
+            "auto_rules": self.settings.auto_block,
             "custom_rules": self.tabs.get(self.active).map(|t| {
                 let site = blocker::site_key(&t.page_url.borrow());
-                self.settings.custom_hide.iter().chain(self.settings.custom_block.iter())
+                self.settings.custom_hide.iter().chain(self.settings.custom_block.iter()).chain(self.settings.auto_block.iter())
                     .filter(|l| l.starts_with(&format!("{site}##")) || l.starts_with(&format!("{site}|")) || l.starts_with("*|"))
                     .cloned().collect::<Vec<_>>()
             }).unwrap_or_default(),
@@ -2388,6 +2428,41 @@ impl App {
         self.blocked.set(self.blocked.get() + 1);
         log(&format!("pop-up blocked: {}", url.chars().take(120).collect::<String>()));
         self.pop_toast();
+    }
+
+    /// A script that keeps trying to open pop-ups from inside a frame, and is
+    /// from neither that frame's site nor the page's, is an ad source: after
+    /// it has been caught twice, it is blocked on this site from the next load.
+    fn learn_ad_source(&mut self, tab: u64, idx: usize, script: &str, frame_host: &str) {
+        if script.is_empty() || !self.settings.block_popups {
+            return;
+        }
+        let host = blocker::host_of(script);
+        let page = self.tabs[idx].page_url.borrow().clone();
+        let site = blocker::site_key(&page);
+        let ss = blocker::site_key(script);
+        if host.is_empty() || site.is_empty() || ss == site || ss == blocker::site_key(frame_host) {
+            return;
+        }
+        let line = format!("{site}|{host}");
+        if self.settings.auto_block.contains(&line) {
+            return;
+        }
+        let n = self.learn_counts.entry(line.clone()).or_insert(0);
+        *n += 1;
+        if *n < 2 {
+            return;
+        }
+        let mut list = self.settings.auto_block.clone();
+        list.push(line);
+        if list.len() > 500 {
+            list.remove(0);
+        }
+        self.patch_settings(&serde_json::json!({ "auto_block": list }));
+        self.adblock_on.set_custom_all(&self.settings.custom_hide, &self.settings.custom_block, &self.settings.auto_block);
+        self.diag.ev(tab, "LEARNED", &host, &format!("ad source for {site}: blocked from the next page load"));
+        self.toast(&format!("Learned an ad source ({host}). Blocked from the next page load"));
+        self.push_state();
     }
 
     fn pop_toast(&mut self) {
@@ -2629,7 +2704,7 @@ impl App {
                     "settings": {
                         "adblock": s.adblock, "cosmetic_filtering": s.cosmetic_filtering, "block_popups": s.block_popups,
                         "adblock_allow": s.adblock_allow, "popup_allow": s.popup_allow,
-                        "custom_hide": s.custom_hide, "custom_block": s.custom_block,
+                        "custom_hide": s.custom_hide, "custom_block": s.custom_block, "auto_block": s.auto_block,
                         "low_memory": s.low_memory, "process_per_site": s.process_per_site, "lite_js": s.lite_js,
                         "disable_gpu": s.disable_gpu, "proxy_mode": s.proxy.mode, "filter_lists": s.filter_lists,
                     },
@@ -2661,10 +2736,12 @@ impl App {
                 let line = str_of("line");
                 let mut h = self.settings.custom_hide.clone();
                 let mut b = self.settings.custom_block.clone();
+                let mut au = self.settings.auto_block.clone();
                 h.retain(|l| *l != line);
                 b.retain(|l| *l != line);
-                self.patch_settings(&serde_json::json!({ "custom_hide": h, "custom_block": b }));
-                self.adblock_on.set_custom(&self.settings.custom_hide, &self.settings.custom_block);
+                au.retain(|l| *l != line);
+                self.patch_settings(&serde_json::json!({ "custom_hide": h, "custom_block": b, "auto_block": au }));
+                self.adblock_on.set_custom_all(&self.settings.custom_hide, &self.settings.custom_block, &self.settings.auto_block);
                 self.rebuild_active();
                 self.push_state();
             }
@@ -2681,7 +2758,7 @@ impl App {
                     b.push(line);
                 }
                 self.patch_settings(&serde_json::json!({ "custom_block": b }));
-                self.adblock_on.set_custom(&self.settings.custom_hide, &self.settings.custom_block);
+                self.adblock_on.set_custom_all(&self.settings.custom_hide, &self.settings.custom_block, &self.settings.auto_block);
                 self.pick_hosts.retain(|h| *h != host);
                 self.rebuild_active();
                 self.toast(&format!("{host} blocked"));

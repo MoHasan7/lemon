@@ -63,7 +63,9 @@ impl Gate {
     pub fn popups_for(&self, page_url: &str) -> bool {
         self.popups.get() && self.applies_to(page_url) && !self.popup_allow.borrow().contains(&site_key(page_url))
     }
-    pub fn set_custom(&self, hide: &[String], block: &[String]) {
+    pub fn set_custom_all(&self, hide: &[String], block: &[String], auto: &[String]) {
+        let block: Vec<String> = block.iter().chain(auto.iter()).cloned().collect();
+        let block = &block[..];
         let mut h: std::collections::HashMap<String, Vec<String>> = Default::default();
         for l in hide {
             if let Some((site, sel)) = l.split_once("##") {
@@ -86,11 +88,15 @@ impl Gate {
     }
     /// a domain the user blocked with the picker, for this page
     pub fn user_blocked(&self, url: &str, page_url: &str) -> bool {
-        let host = site_key(url);
+        let host = host_of(url);
         let b = self.block.borrow();
         [site_key(page_url), "*".to_string()].iter().any(|k| {
             b.get(k).is_some_and(|ds| ds.iter().any(|d| host == *d || host.ends_with(&format!(".{d}"))))
         })
+    }
+    /// {"site": ["host", ...], "*": [...]} for the in-page guard
+    pub fn blocked_hosts_json(&self) -> String {
+        serde_json::to_string(&*self.block.borrow()).unwrap_or_else(|_| "{}".into())
     }
     /// sites where the in-page pop-up guard stays out (JSON array)
     pub fn guard_off_json(&self) -> String {
@@ -108,6 +114,15 @@ impl Gate {
 }
 
 /// "https://www.as.com/x" -> "as.com"
+/// the full host name, lower case, without www.
+pub fn host_of(url: &str) -> String {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = host.split(':').next().unwrap_or(host);
+    host.trim_start_matches("www.").to_ascii_lowercase()
+}
+
 pub fn site_key(url_or_host: &str) -> String {
     let h = url_or_host.split("://").nth(1).unwrap_or(url_or_host);
     let h = h.split(['/', '?', '#', ':']).next().unwrap_or("").to_ascii_lowercase();

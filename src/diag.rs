@@ -20,6 +20,8 @@
 //!   COSMETIC          hiding rules applied (info = kind and count)
 //!   GUARD_FRAME       the in-page guard runs in this frame
 //!   PICK              element hidden with the picker
+//!   SRC_BLOCKED       an ad script or frame was not created (blocked source)
+//!   LEARNED           a script caught opening pop-ups twice is now blocked on that site
 
 use serde::Serialize;
 use std::cell::RefCell;
@@ -104,7 +106,7 @@ impl Diag {
         let mut t = self.tabs.borrow_mut();
         let d = t.entry(tab).or_default();
         match code {
-            "NET_BLOCK" | "NET_USER" => d.blocked += 1,
+            "NET_BLOCK" | "NET_USER" | "SRC_BLOCKED" => d.blocked += 1,
             "NET_STANDIN" => d.standins += 1,
             "POP_ALLOW" => d.popups_allowed += 1,
             c if c.starts_with("POP_") => d.popups_blocked += 1,

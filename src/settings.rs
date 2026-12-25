@@ -89,6 +89,8 @@ pub struct Settings {
     pub custom_hide: Vec<String>,
     /// blocked from the picker: "site|domain" (site "*" = everywhere)
     pub custom_block: Vec<String>,
+    /// ad sources Lemon learned from blocked pop-ups: "site|exact.host"
+    pub auto_block: Vec<String>,
 
     // ---- tabs ----
     /// tabs opened from links (middle click, Ctrl+click, "Open link in new
@@ -147,6 +149,7 @@ impl Default for Settings {
             lists_rev: 4,
             custom_hide: vec![],
             custom_block: vec![],
+            auto_block: vec![],
             block_popups: true,
             popup_allow: vec![],
             switch_to_new_tabs: false,
