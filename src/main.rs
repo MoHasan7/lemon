@@ -175,7 +175,12 @@ const CSS = `
 .wing.l{position:absolute;right:calc(50% + 24px);transform:translateX(30px) scale(.9);transform-origin:right center;max-width:calc(50vw - 40px)}
 .wing.rt{position:absolute;left:calc(50% + 24px);transform:translateX(-30px) scale(.9);transform-origin:left center}
 .open .wing{opacity:1;visibility:visible;pointer-events:auto;transform:none;transition:opacity .2s,transform .38s cubic-bezier(.25,1.25,.35,1),visibility 0s}
-.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;min-width:0}
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;min-width:0;--fl:1;--fr:1;
+ -webkit-mask-image:linear-gradient(90deg,rgba(0,0,0,var(--fl)),#000 26px,#000 calc(100% - 26px),rgba(0,0,0,var(--fr)));mask-image:linear-gradient(90deg,rgba(0,0,0,var(--fl)),#000 26px,#000 calc(100% - 26px),rgba(0,0,0,var(--fr)))}
+.sb{position:absolute;left:20px;right:20px;bottom:3px;height:3px;border-radius:3px;background:rgba(255,255,255,.09);opacity:0;cursor:pointer;transition:opacity .2s,height .18s,bottom .18s}
+.sb::before{content:"";position:absolute;inset:-5px 0}
+.wing.l.ov{align-items:flex-start}.wing.l.ov .tabs .seg{height:31px}.wing.l.ov .sb{opacity:.55}.wing.l.ov:hover .sb{opacity:1;height:4px;bottom:2.5px}
+.sb i{position:absolute;top:0;bottom:0;left:0;width:30%;border-radius:3px;background:linear-gradient(90deg,#FFF7A0,#F3E23A 60%,#D9C61C);box-shadow:0 0 6px rgba(243,226,58,.45),inset 0 .5px 0 rgba(255,255,255,.7)}
 .seg{flex:0 0 auto;display:flex;align-items:center;gap:7px;height:34px;max-width:168px;padding:0 13px 0 8px;border-radius:17px;cursor:pointer;color:rgba(244,247,242,.66);white-space:nowrap;overflow:hidden;
  opacity:0;transform:scale(.8);transition:opacity .22s,transform .3s cubic-bezier(.3,1.4,.4,1),background .15s,color .15s;transition-delay:calc(var(--i,0)*24ms)}
 .open .seg{opacity:1;transform:none}
@@ -197,7 +202,7 @@ function build() {
   host.setAttribute('popover', 'manual');
   host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;inset:0 0 auto 0;margin:0;padding:0;border:0;background:transparent;overflow:visible;width:100vw;height:64px;pointer-events:none;color-scheme:dark';
   const root = host.attachShadow({mode:'closed'});
-  root.innerHTML = `<style>${CSS}</style><div class="r"><div class="wing l"><div class="tabs"></div></div>
+  root.innerHTML = `<style>${CSS}</style><div class="r"><div class="wing l"><div class="tabs"></div><div class="sb"><i></i></div></div>
 <div class="core" title="Lemon">${LEMON}<i class="half l">${SLICE}</i><i class="half rr">${SLICE}</i></div>
 <div class="wing rt"><div class="seg st" style="--i:0" title="Lemon RAM and CPU"><svg class="ring" viewBox="0 0 22 22"><circle class="b" cx="11" cy="11" r="8.5"/><circle class="f" cx="11" cy="11" r="8.5" stroke-dasharray="53.4" stroke-dashoffset="53.4" transform="rotate(-90 11 11)"/></svg><b class="ram">-</b><small class="cpu"></small></div>
 <div class="seg st" style="--i:1" title="Blocked"><svg viewBox="0 0 24 24" width="17" height="17"><path d="M12 3l7.5 2.8v5.6c0 4.6-3.2 8-7.5 9.6-4.3-1.6-7.5-5-7.5-9.6V5.8z" fill="none" stroke="#F3E23A" stroke-width="2.1" stroke-linejoin="round"/></svg><b class="sh">0</b></div>
@@ -211,12 +216,26 @@ function build() {
   r.addEventListener('mouseenter', () => clearTimeout(closeT));
   q('.ex').addEventListener('click', () => up({a:'exit'}));
   q('.nt').addEventListener('click', () => up({a:'newtab'}));
-  q('.tabs').addEventListener('wheel', e => { q('.tabs').scrollLeft += e.deltaY + e.deltaX; e.preventDefault(); }, {passive:false});
+  const tb = q('.tabs'), sb = q('.sb'), th = q('.sb i'), wl = q('.wing.l');
+  // a thin lemon scroll bar under the tabs, only when they do not fit
+  const sync = () => {
+    const max = tb.scrollWidth - tb.clientWidth, ov = max > 1;
+    wl.classList.toggle('ov', ov);
+    if (!ov) { tb.style.setProperty('--fl', 1); tb.style.setProperty('--fr', 1); return; }
+    const W = sb.clientWidth, tw = Math.max(22, W * tb.clientWidth / tb.scrollWidth);
+    th.style.width = tw + 'px'; th.style.transform = `translateX(${(W - tw) * tb.scrollLeft / max}px)`;
+    tb.style.setProperty('--fl', tb.scrollLeft > 2 ? 0 : 1); tb.style.setProperty('--fr', tb.scrollLeft < max - 2 ? 0 : 1);
+  };
+  tb.addEventListener('scroll', sync, {passive:true});
+  tb.addEventListener('wheel', e => { tb.scrollLeft += e.deltaY + e.deltaX; e.preventDefault(); }, {passive:false});
+  const seek = e => { const b = sb.getBoundingClientRect(), tw = th.offsetWidth; tb.scrollLeft = (e.clientX - b.left - tw / 2) / Math.max(1, b.width - tw) * (tb.scrollWidth - tb.clientWidth); };
+  sb.addEventListener('pointerdown', e => { sb.setPointerCapture(e.pointerId); seek(e); e.preventDefault(); });
+  sb.addEventListener('pointermove', e => { if (sb.hasPointerCapture(e.pointerId)) seek(e); });
   // out of the way: the lemon fades out when the pointer rests
   const wake = () => { r.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => { if (!open) r.classList.add('idle'); }, 2500); };
   addEventListener('mousemove', wake, {passive:true, capture:true});
   wake();
-  return {host, r, q, setOpen};
+  return {host, r, q, setOpen, sync};
 }
 
 const mb = v => v >= 1024 ? (v / 1024).toFixed(2) + ' GB' : Math.round(v) + ' MB';
@@ -249,7 +268,9 @@ function render() {
     const sp = document.createElement('span'); sp.textContent = x.title || 'New tab'; el.appendChild(sp); el.title = x.title || '';
     el.addEventListener('click', () => { if (!x.active) up({a:'tab', id:x.id}); });
     return el; }));
-  const act = q('.seg.on'); if (act) act.scrollIntoView({inline:'nearest', block:'nearest'});
+  const act = q('.seg.on'), tb = q('.tabs');
+  if (act) tb.scrollLeft = Math.max(0, act.offsetLeft - tb.offsetLeft - (tb.clientWidth - act.offsetWidth) / 2);
+  requestAnimationFrame(built.sync);
 }
 if (window === window.top) setTimeout(() => up({a:'ready'}), 0);
 })()"##;
@@ -417,6 +438,10 @@ enum UserEvent {
     Toast(String),
     /// a page entered or left HTML full screen: (tab, on)
     PageFs(u64, bool),
+    /// a tab's own page metrics from the engine: (tab, Performance.getMetrics json)
+    TabPerf(u64, String),
+    /// do something a moment later
+    Later(&'static str),
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -547,6 +572,12 @@ struct App {
     fs: Option<bool>,
     fs_exit_at: Option<Instant>,
     fs_last: RefCell<String>,
+    /// the right page of a split being closed stays over its half until the
+    /// left page has painted there: (tab, its rect)
+    split_closing: Option<(u64, Rect)>,
+    /// per tab: (main-thread task seconds, timestamp seconds, JS heap MB, CPU %)
+    perf: std::collections::HashMap<u64, (f64, f64, f64, f64)>,
+    perf_on: std::collections::HashSet<u64>,
 }
 
 struct FreedProbe {
@@ -619,6 +650,31 @@ mod win_crash {
     }
 }
 
+/// A WebView2 Fixed Version runtime in a "webview2" folder next to
+/// lemon.exe is used instead of the one installed in Windows. The path is
+/// found from lemon.exe itself, so the whole Lemon folder can move to any
+/// drive. Without the folder Lemon uses the installed runtime as before.
+fn use_bundled_runtime() {
+    let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("webview2"))) else { return };
+    let has = |d: &std::path::Path| d.join("msedgewebview2.exe").is_file();
+    let found = if has(&dir) {
+        Some(dir.clone())
+    } else {
+        std::fs::read_dir(&dir).ok().and_then(|rd| {
+            rd.flatten().map(|e| e.path()).filter(|p| has(p)).max()
+        })
+    };
+    match found {
+        Some(f) => {
+            // SAFETY: called at start-up before any other thread reads the environment
+            unsafe { std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &f) };
+            log(&format!("using WebView2 from {}", f.display()));
+        }
+        None if dir.exists() => log(&format!("{} has no msedgewebview2.exe; using the installed WebView2", dir.display())),
+        None => {}
+    }
+}
+
 fn main() {
     #[cfg(windows)]
     win_crash::install();
@@ -634,6 +690,7 @@ fn main() {
         .unwrap_or_else(|| profiles[0].clone());
     settings::set_profile(&profile.id);
     log(&format!("start v{} profile {}", env!("CARGO_PKG_VERSION"), profile.id));
+    use_bundled_runtime();
     let settings = Settings::load();
     let session = Session::load();
     let new_window_url = arg("--new-window");
@@ -885,6 +942,9 @@ fn main() {
         fs: None,
         fs_exit_at: None,
         fs_last: RefCell::new(String::new()),
+        split_closing: None,
+        perf: Default::default(),
+        perf_on: Default::default(),
     };
     app.adblock_on.set_custom_all(&app.settings.custom_hide, &app.settings.custom_block, &app.settings.auto_block);
     *app.diag.engine.borrow_mut() = engine_note;
@@ -1052,6 +1112,37 @@ fn percent_encode(s: &str) -> String {
 }
 
 impl App {
+    fn later(&self, what: &'static str, ms: u64) {
+        let p = self.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(ms));
+            let _ = p.send_event(UserEvent::Later(what));
+        });
+    }
+
+    fn on_later(&mut self, what: &'static str) {
+        if what == "unsplit" && self.split_closing.take().is_some() {
+            self.layout();
+        }
+    }
+
+    /// Chrome's own per-page numbers (Performance.getMetrics): main-thread
+    /// busy time and JS heap. They work on every WebView2 runtime.
+    fn on_tab_perf(&mut self, id: u64, json: &str) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return };
+        let get = |n: &str| {
+            v["metrics"].as_array().and_then(|a| a.iter().find(|m| m["name"] == n)).and_then(|m| m["value"].as_f64())
+        };
+        let (Some(task), Some(ts)) = (get("TaskDuration"), get("Timestamp")) else { return };
+        let heap = get("JSHeapTotalSize").unwrap_or(0.0) / 1_048_576.0;
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f64;
+        let cpu = match self.perf.get(&id) {
+            Some(&(t0, s0, _, _)) if ts > s0 && task >= t0 => ((task - t0) / (ts - s0) * 100.0 / cores).clamp(0.0, 100.0),
+            _ => 0.0,
+        };
+        self.perf.insert(id, (task, ts, heap, cpu));
+    }
+
     fn alloc_id(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
@@ -1109,11 +1200,27 @@ impl App {
         let _ = self.ui.set_bounds(rect(0.0, 0.0, w, h));
         let (left, right) = self.content_rects();
         let split_idx = self.split.and_then(|id| self.index_of(id));
+        let closing = self.split_closing.filter(|(id, _)| self.index_of(*id).is_some_and(|i| i != self.active));
         for (i, t) in self.tabs.iter().enumerate() {
             if let Some(v) = &t.view {
-                let r = if Some(i) == split_idx { right.unwrap_or(left) } else { left };
+                let mut r = if Some(i) == split_idx { right.unwrap_or(left) } else { left };
+                let mut visible = i == self.active || (Some(i) == split_idx && self.fs.is_none());
+                if let Some((cid, cr)) = closing {
+                    if cid == t.id {
+                        r = cr;
+                        visible = true;
+                    }
+                }
+                // While a panel (tab search, settings...) covers the page, the
+                // page moves off screen instead of being hidden: a hidden page
+                // drops its picture and shows black for a moment when it comes
+                // back; a moved one comes back already painted.
+                if self.overlay && visible {
+                    if let wry::dpi::Position::Logical(p) = r.position {
+                        r.position = LogicalPosition::new(p.x - 40000.0, p.y).into();
+                    }
+                }
                 let _ = v.set_bounds(r);
-                let visible = !self.overlay && (i == self.active || (Some(i) == split_idx && self.fs.is_none()));
                 let _ = v.set_visible(visible);
             }
         }
@@ -1399,7 +1506,23 @@ impl App {
     }
 
     fn toggle_split(&mut self) {
-        if self.split.take().is_some() {
+        if let Some(rid) = self.split.take() {
+            let (_, right) = {
+                self.split = Some(rid);
+                let r = self.content_rects();
+                self.split = None;
+                r
+            };
+            if let (Some(rr), Some(i)) = (right, self.index_of(rid)) {
+                if i != self.active {
+                    #[cfg(windows)]
+                    if let Some(v) = &self.tabs[i].view {
+                        win::raise(v);
+                    }
+                    self.split_closing = Some((rid, rr));
+                    self.later("unsplit", 220);
+                }
+            }
             self.layout();
             self.push_state();
             return;
@@ -1532,7 +1655,16 @@ impl App {
                 }
             }
             #[cfg(windows)]
-            win::query_processes(&self.env, self.proxy.clone());
+            {
+                win::query_processes(&self.env, self.proxy.clone());
+                let live: Vec<u64> = self.tabs.iter().filter(|t| t.view.is_some() && !t.frozen).map(|t| t.id).collect();
+                for t in self.tabs.iter().filter(|t| live.contains(&t.id)) {
+                    let first = self.perf_on.insert(t.id);
+                    win::page_metrics(t.view.as_ref().unwrap(), t.id, first, self.proxy.clone());
+                }
+                self.perf_on.retain(|id| live.contains(id));
+                self.perf.retain(|id, _| live.contains(id));
+            }
         }
         if self.freed.as_ref().is_some_and(|p| now.duration_since(p.at) > Duration::from_secs(30)) {
             self.freed = None;
@@ -1589,6 +1721,30 @@ impl App {
                 }
             }
             self.cpu.forget_except(&pids);
+
+            // Runtimes that cannot say which page lives in which process: the
+            // page processes' memory is shared out by each page's own JS heap,
+            // and each page's CPU is its own main-thread time.
+            if per_tab.iter().all(|p| p.0 == 0.0) {
+                let pool: f64 = all
+                    .iter()
+                    .filter(|p| p.1)
+                    .filter_map(|p| proc::read(p.0).map(|r| r.0))
+                    .sum();
+                let heaps: Vec<f64> = self.tabs.iter().map(|t| self.perf.get(&t.id).map(|p| p.2).unwrap_or(0.0)).collect();
+                let hsum: f64 = heaps.iter().sum();
+                if hsum > 0.0 && pool > 0.0 {
+                    for (i, h) in heaps.iter().enumerate() {
+                        per_tab[i].0 = pool * h / hsum;
+                    }
+                    shared_mb = (shared_mb - pool).max(0.0);
+                }
+                for (i, t) in self.tabs.iter().enumerate() {
+                    if let Some(p) = self.perf.get(&t.id) {
+                        per_tab[i].1 = p.3;
+                    }
+                }
+            }
 
             let tabs: Vec<TabSample> = self
                 .tabs
@@ -1649,7 +1805,7 @@ impl App {
     fn push_live(&self) {
         let Some(last) = self.store.samples.last() else { return };
         #[cfg(windows)]
-        let per_tab = win::frame_infos_safe();
+        let per_tab = win::frame_infos_safe() || last.tabs.iter().any(|t| t.mb > 0.0);
         #[cfg(not(windows))]
         let per_tab = false;
         let mut tabs: Vec<_> = last
@@ -1922,6 +2078,8 @@ impl App {
             }
             UserEvent::Toast(t) => self.toast(&t),
             UserEvent::PageFs(id, on) => self.on_page_fs(id, on),
+            UserEvent::TabPerf(id, json) => self.on_tab_perf(id, &json),
+            UserEvent::Later(what) => self.on_later(what),
         }
     }
 
@@ -3350,6 +3508,7 @@ mod win {
         CustomItemSelectedEventHandler, FaviconChangedEventHandler,
         NavigationStartingEventHandler, NewWindowRequestedEventHandler,
         BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
+        CallDevToolsProtocolMethodCompletedHandler,
         GetProcessExtendedInfosCompletedHandler, ProfileAddBrowserExtensionCompletedHandler,
         ProfileGetBrowserExtensionsCompletedHandler, TrySuspendCompletedHandler,
         WebResourceRequestedEventHandler,
@@ -3394,6 +3553,36 @@ mod win {
             }
         }
         false
+    }
+
+    /// Put a page above its sibling pages.
+    pub fn raise(view: &WebView) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE};
+        unsafe {
+            let mut h = HWND::default();
+            if view.controller().ParentWindow(&mut h).is_ok() {
+                let _ = SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
+
+    /// Chrome's per-page metrics for one tab, sent back as UserEvent::TabPerf.
+    pub fn page_metrics(view: &WebView, id: u64, first: bool, proxy: EventLoopProxy<UserEvent>) {
+        unsafe {
+            let wv = view.webview();
+            if first {
+                let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+                let _ = wv.CallDevToolsProtocolMethod(w!("Performance.enable"), w!("{}"), &h);
+            }
+            let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, json| {
+                if hr.is_ok() {
+                    let _ = proxy.send_event(UserEvent::TabPerf(id, json));
+                }
+                Ok(())
+            }));
+            let _ = wv.CallDevToolsProtocolMethod(w!("Performance.getMetrics"), w!("{}"), &h);
+        }
     }
 
     fn pwstr<F: FnOnce(&mut PWSTR) -> windows_core::Result<()>>(f: F) -> String {

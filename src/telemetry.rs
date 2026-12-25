@@ -283,7 +283,10 @@ pub mod proc {
                 Some((prev, t)) if cpu_100ns >= *prev => {
                     let wall = now.duration_since(*t).as_secs_f64();
                     if wall > 0.0 {
-                        (cpu_100ns - prev) as f64 / 1e7 / wall * 100.0
+                        // share of the whole machine, like Task Manager: one
+                        // busy core of four is 25 %, never above 100 %
+                        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f64;
+                        ((cpu_100ns - prev) as f64 / 1e7 / wall * 100.0 / cores).min(100.0)
                     } else {
                         0.0
                     }

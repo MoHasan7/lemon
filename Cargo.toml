@@ -1,6 +1,6 @@
 [package]
 name = "lemon"
-version = "0.3.8"
+version = "0.3.10"
 edition = "2024"
 
 [dependencies]
