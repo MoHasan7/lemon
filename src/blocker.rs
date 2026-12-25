@@ -186,8 +186,11 @@ pub fn lists_changed(lists: &[String]) -> bool {
     a != b
 }
 
-/// GitHub copies of the AdGuard lists, for networks where adtidy.org fails
+/// GitHub copies, for networks where the list's own site fails
 fn mirror(url: &str) -> Option<String> {
+    if let Some(f) = url.strip_prefix("https://easylist.to/easylist/") {
+        return Some(format!("https://ublockorigin.github.io/uAssets/thirdparties/{f}"));
+    }
     url.strip_prefix("https://filters.adtidy.org/extension/ublock/filters/").map(|f| {
         format!("https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/{f}")
     })
@@ -198,10 +201,12 @@ fn mirror(url: &str) -> Option<String> {
 /// Downloads go through Lemon's proxy bridge, so they follow the user's
 /// proxy like every page does, and use the Windows TLS stack.
 pub fn build_serialized(lists: &[String], bridge_port: u16) -> Option<Vec<u8>> {
-    use ureq::tls::{TlsConfig, TlsProvider};
+    use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let proxy = ureq::Proxy::new(&format!("socks5://127.0.0.1:{bridge_port}")).ok();
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(TlsConfig::builder().provider(TlsProvider::NativeTls).build())
+        // the Windows certificate store: the built-in root set lacked the CA
+        // of easylist.to, so EasyList and EasyPrivacy failed to download
+        .tls_config(TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build())
         .proxy(proxy)
         .timeout_global(Some(std::time::Duration::from_secs(60)))
         .build()

@@ -69,7 +69,7 @@ const bg = e => {
 addEventListener('click', bg, true); addEventListener('auxclick', bg, true);
 // pop-ups stopped inside frames are counted here
 addEventListener('message', e => { const d = e.data; if (!d) return;
-  if (d.__lemonPop === 1) send({t:'pop', u:String(d.u || '').slice(0, 300), r:String(d.r || ''), h:String(d.h || '')});
+  if (d.__lemonPop === 1) send({t:'pop', u:String(d.u || '').slice(0, 300), r:String(d.r || ''), h:String(d.h || ''), s:String(d.s || '')});
   else if (d.__lemonPop === 2) send({t:'guard', h:String(d.h || '')}); });
 // element picker: hover shows what would be hidden, click hides it on this site
 window.__lemonPick = () => {
@@ -138,12 +138,35 @@ const cover = el => { try { const cs = getComputedStyle(el); if (+cs.opacity < 0
   const r = el.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
   const w = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0)), h = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
   return w * h > 0.5 * vw * vh; } catch (e) { return false; } };
-const report = (u, r) => { try { (window.top || window).postMessage({__lemonPop:1, u:String(u), r:r || '', h:location.hostname}, '*'); } catch (e) {} };
+// which script asked: the first address in the call stack (for diagnostics)
+const caller = () => { try { for (const l of String(new Error().stack || '').split('\n').slice(2)) { const m = l.match(/(https?:\/\/[^\s)]+?):\d+:\d+/); if (m) return m[1].slice(0, 200); } } catch (e) {} return ''; };
+const report = (u, r) => { try { (window.top || window).postMessage({__lemonPop:1, u:String(u), r:r || '', h:location.hostname, s:caller()}, '*'); } catch (e) {} };
 try { (window.top || window).postMessage({__lemonPop:2, h:location.hostname}, '*'); } catch (e) {}
 // An invisible layer over a player that opens an ad on every click is made
 // click-through, and the click goes on to what is under it (play, seek...).
+// Overridden functions still look native to the page's own checks.
+const natives = new WeakMap(), fts = Function.prototype.toString;
+const mask = (fn, orig) => { try { natives.set(fn, fts.call(orig)); } catch (e) {} return fn; };
+Function.prototype.toString = mask(function () { return natives.has(this) ? natives.get(this) : fts.call(this); }, fts);
+// Only an empty, see-through layer is made click-through. A player, its
+// poster or its controls never are (that stopped videos in 0.3.1).
+const emptyLayer = el => { try {
+  if (!el || el === document.body || el === document.documentElement) return false;
+  if (el.closest('video,audio,canvas') || el.querySelector('video,audio,canvas,img,svg,picture,button,input')) return false;
+  if ((el.innerText || '').trim().length > 0) return false;
+  const cs = getComputedStyle(el);
+  const clearBg = cs.backgroundImage === 'none' && (/rgba\(.*,\s*0\)$/.test(cs.backgroundColor) || cs.backgroundColor === 'transparent');
+  return +cs.opacity < 0.15 || clearBg; } catch (e) { return false; } };
+// a stand-in window for blocked pop-ups: scripts that use what window.open
+// returned keep running, so the player's own click handler finishes (uBO does the same)
+const decoy = () => { const noop = () => {}; const loc = {href:'about:blank', assign:noop, replace:noop, reload:noop, toString:() => 'about:blank'};
+  const d = {closed:false, opener:null, name:'', document:document.implementation.createHTMLDocument(''), location:loc,
+    close() { this.closed = true; }, focus:noop, blur:noop, postMessage:noop, moveTo:noop, resizeTo:noop, addEventListener:noop, removeEventListener:noop};
+  d.window = d; d.self = d; return d; };
+let passing = false;
 const passThrough = (el, x, y) => {
-  if (!el || el === document.body || el === document.documentElement || el.tagName === 'VIDEO') return;
+  if (passing || !emptyLayer(el)) return;
+  passing = true; setTimeout(() => { passing = false; }, 0);
   try { el.style.setProperty('pointer-events', 'none', 'important'); } catch (e) { return; }
   const under = document.elementFromPoint(x, y);
   if (under && under !== el) { for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
@@ -170,24 +193,19 @@ const guarded = function (url) {
   const recent = Date.now() - last.t < 1200;
   report(url || 'about:blank', !recent ? 'no click' : (last.el && cover(last.el) && !last.a && !last.b) ? 'click on an invisible layer' : 'click opened another site');
   if (recent && last.el && !last.a && !last.b && cover(last.el)) passThrough(last.el, last.x, last.y);
-  return null; };
+  return decoy(); };
+mask(guarded, realOpen);
 const patch = w => { try { if (w && w.open !== guarded) Object.defineProperty(w, 'open', {get() { return guarded; }, set(v) {}, configurable:false}); } catch (e) {} };
 patch(window);
 // frames added by script get the guard at once, so frames[0].open() is covered too
 const patchFrames = n => { try { if (!n || n.nodeType !== 1) return; const list = n.tagName === 'IFRAME' || n.tagName === 'FRAME' ? [n] : n.querySelectorAll ? n.querySelectorAll('iframe,frame') : [];
   for (const f of list) { try { patch(f.contentWindow); } catch (e) {} } } catch (e) {} };
-for (const [proto, names] of [[Node.prototype, ['appendChild', 'insertBefore', 'replaceChild']], [Element.prototype, ['append', 'prepend', 'after', 'before', 'replaceWith', 'insertAdjacentElement']]]) {
-  for (const name of names) { const orig = proto[name]; if (typeof orig !== 'function') continue;
-    Object.defineProperty(proto, name, {configurable:true, writable:true, value:function (...a) { const r = orig.apply(this, a); for (const x of a) patchFrames(x); return r; }}); }
-}
-for (const name of ['innerHTML', 'outerHTML']) { const d = Object.getOwnPropertyDescriptor(Element.prototype, name); if (!d || !d.set) continue;
-  Object.defineProperty(Element.prototype, name, {configurable:true, enumerable:d.enumerable, get:d.get, set(v) { const p = this.parentNode; d.set.call(this, v); patchFrames(name === 'innerHTML' ? this : p); }}); }
-{ const ia = Element.prototype.insertAdjacentHTML; Element.prototype.insertAdjacentHTML = function (pos, html) { const r = ia.call(this, pos, html); patchFrames(this.parentNode || this); return r; }; }
+// (frames[n].open right after adding a frame is caught by the engine-level check)
 new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) patchFrames(n); }).observe(document, {childList:true, subtree:true});
 for (const prop of ['contentWindow', 'contentDocument']) {
   const d = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, prop);
-  if (d && d.get) Object.defineProperty(HTMLIFrameElement.prototype, prop, {configurable:true, enumerable:d.enumerable, get() {
-    const v = d.get.call(this); try { patch(prop === 'contentWindow' ? v : v && v.defaultView); } catch (e) {} return v; }});
+  if (d && d.get) { const g = function () { const v = d.get.call(this); try { patch(prop === 'contentWindow' ? v : v && v.defaultView); } catch (e) {} return v; };
+    Object.defineProperty(HTMLIFrameElement.prototype, prop, {configurable:true, enumerable:d.enumerable, get:mask(g, d.get)}); }
 }
 const crossLink = a => { try { if (a.hasAttribute('download')) return null; const u = new URL(a.href, location.href); return httpish(u) && !mine(u.hostname) ? u : null; } catch (e) { return null; } };
 const newWin = a => { const t = (a.target || '').toLowerCase(); return !!t && t !== '_self' && t !== '_top' && t !== '_parent'; };
@@ -199,11 +217,11 @@ addEventListener('click', e => {
     if (e.isTrusted) passThrough(a, e.clientX, e.clientY); }
 }, true);
 const aclick = HTMLAnchorElement.prototype.click;
-HTMLAnchorElement.prototype.click = function () { if (!this.isConnected || (newWin(this) && Date.now() - last.t > 1200)) { const u = crossLink(this); if (u) { report(u.href, 'link clicked by a script'); return; } } return aclick.call(this); };
+HTMLAnchorElement.prototype.click = mask(function () { if (!this.isConnected || (newWin(this) && Date.now() - last.t > 1200)) { const u = crossLink(this); if (u) { report(u.href, 'link clicked by a script'); return; } } return aclick.call(this); }, aclick);
 const disp = EventTarget.prototype.dispatchEvent;
-EventTarget.prototype.dispatchEvent = function (ev) { try { if (ev && ev.type === 'click' && this instanceof HTMLAnchorElement && !this.isConnected) { const u = crossLink(this); if (u) { report(u.href, 'link clicked by a script'); return false; } } } catch (e) {} return disp.call(this, ev); };
+EventTarget.prototype.dispatchEvent = mask(function (ev) { try { if (ev && ev.type === 'click' && this instanceof HTMLAnchorElement && !this.isConnected) { const u = crossLink(this); if (u) { report(u.href, 'link clicked by a script'); return false; } } } catch (e) {} return disp.call(this, ev); }, disp);
 const fsubmit = HTMLFormElement.prototype.submit;
-HTMLFormElement.prototype.submit = function () { try { if (newWin(this) && Date.now() - last.t > 1200) { const u = new URL(this.action || location.href, location.href); if (httpish(u) && !mine(u.hostname)) { report(u.href, 'form sent to another site'); return; } } } catch (e) {} return fsubmit.call(this); };
+HTMLFormElement.prototype.submit = mask(function () { try { if (newWin(this) && Date.now() - last.t > 1200) { const u = new URL(this.action || location.href, location.href); if (httpish(u) && !mine(u.hostname)) { report(u.href, 'form sent to another site'); return; } } } catch (e) {} return fsubmit.call(this); }, fsubmit);
 })();"#;
 
 #[derive(Debug)]
@@ -592,7 +610,10 @@ fn main() {
 
     // ---- ad blocker: cached engine now, refresh in the background if stale
     let engine: Rc<RefCell<Option<adblock::Engine>>> = Rc::new(RefCell::new(None));
-    let lists_changed = blocker::lists_changed(&settings.filter_lists);
+    // also rebuild when a list failed last time (0.3.1 lost EasyList to a
+    // certificate problem)
+    let lists_changed = blocker::lists_changed(&settings.filter_lists)
+        || blocker::last_status().lists.iter().any(|l| !l.ok);
     let (needs_build, engine_note) = match blocker::load_cached() {
         Some((e, stale)) => {
             *engine.borrow_mut() = Some(e);
@@ -1963,7 +1984,13 @@ impl App {
             }
             "pop" => {
                 let u = v["u"].as_str().unwrap_or("").to_string();
-                let why = format!("{} in {}", v["r"].as_str().unwrap_or("?"), v["h"].as_str().unwrap_or("?"));
+                let src = v["s"].as_str().unwrap_or("");
+                let why = format!(
+                    "{} in {}{}",
+                    v["r"].as_str().unwrap_or("?"),
+                    v["h"].as_str().unwrap_or("?"),
+                    if src.is_empty() { String::new() } else { format!(" · script {}", src.chars().take(200).collect::<String>()) }
+                );
                 self.diag.ev(id, "POP_GUARD", &u, &why);
                 self.pop_blocked(&u);
             }

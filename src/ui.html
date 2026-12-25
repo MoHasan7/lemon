@@ -103,7 +103,20 @@ html.mat-blur{background:var(--solid)}
 #bmbar .empty{color:var(--muted);font-size:12px;padding:0 8px}
 #star{font-size:16px;width:26px;height:26px;border-radius:8px;flex:0 0 auto;color:var(--muted)}
 #star.on{color:var(--accent)}#star:hover{background:var(--surface2)}
-#profb{width:30px;height:30px;border-radius:50%;font-weight:800;font-size:13px;flex:0 0 auto;display:grid;place-items:center;color:#0B0B12;box-shadow:inset 0 0 0 2px rgba(255,255,255,.25)}
+/* profile pill: avatar in a slowly turning colour ring, name beside it */
+#profb{--pc:var(--accent);flex:0 0 auto;display:flex;align-items:center;gap:8px;height:34px;padding:2px 12px 2px 2px;border-radius:99px;
+  background:linear-gradient(135deg,color-mix(in srgb,var(--pc) 22%,transparent),color-mix(in srgb,var(--pc) 6%,transparent));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pc) 45%,transparent),0 4px 18px -6px color-mix(in srgb,var(--pc) 60%,transparent);
+  backdrop-filter:blur(12px);transition:box-shadow .25s,transform .2s;max-width:180px}
+#profb:hover{transform:translateY(-1px);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pc) 70%,transparent),0 8px 26px -6px color-mix(in srgb,var(--pc) 75%,transparent)}
+#profb .ring{position:relative;width:30px;height:30px;border-radius:50%;flex:0 0 auto;padding:2px;
+  background:conic-gradient(from var(--ang,0deg),var(--pc),color-mix(in srgb,var(--pc) 30%,#fff),var(--mint),var(--pc));animation:ring 9s linear infinite}
+@property --ang{syntax:'<angle>';inherits:false;initial-value:0deg}
+@keyframes ring{to{--ang:360deg}}
+#profb .av{width:100%;height:100%;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:12.5px;letter-spacing:.3px;outline:1.5px solid var(--solid)}
+#profb .nm{font-weight:700;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+#profb .lk{font-size:10px;opacity:.75}
+.compact #profb{padding-right:2px}.compact #profb .nm,.compact #profb .lk{display:none}
 #new:hover,.ib:hover{background:var(--surface2)}
 
 /* toolbar */
@@ -321,7 +334,7 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <button class="ib" id="extb" title="Extensions">&#x1f9e9;</button>
     <button class="ib" id="mon" title="Monitor">&#x1f4c8;</button>
     <button class="ib" id="gear" title="Settings">&#x2699;</button>
-    <button id="profb" title="Profiles">L</button>
+    <button id="profb" title="Profiles"><span class="ring"><span class="av"></span></span><span class="nm"></span><span class="lk"></span></button>
   </div>
   <div id="bmbar"></div>
   <div id="stats" class="glass">
@@ -601,7 +614,8 @@ function render(s){
   else if(s.locked&&document.body.dataset.ov!=="lock")setOverlay("lock");
   if(s.locked){const p=s.profile;paintAv($("lk-av"),p);$("lk-name").textContent=p.name}
   $("star").classList.toggle("on",!!s.bm_on);$("star").innerHTML=s.bm_on?"&#x2605;":"&#x2606;";
-  const pr=s.profile;paintAv($("profb"),pr);$("profb").title=`Profile: ${pr.name}`;
+  const pr=s.profile;const pb=$("profb");paintAv(pb.querySelector(".av"),pr);pb.querySelector(".nm").textContent=pr.name;
+  pb.querySelector(".lk").textContent=pr.has_pw?"\u{1F512}":"";pb.style.setProperty("--pc",/^#[0-9a-f]{6}$/i.test(pr.color||"")?pr.color:"var(--accent)");pb.title=`Profile: ${pr.name}`;
   renderBar();
   const a=s.tabs.find(t=>t.active);
   if(!editing){$("url").value=a&&!a.url.startsWith("about:")?a.url:""}
@@ -861,6 +875,7 @@ $("proflist").addEventListener("click",e=>{const o=e.target.closest("[data-pfope
     const pw=document.querySelector(`[data-pfpw="${CSS.escape(id)}"]`);send({cmd:"profileDelete",id,pw:pw?pw.value:""})}});
 $("pf-create").onclick=()=>{const n=$("pf-new").value.trim();if(n){send({cmd:"profileNew",name:n});$("pf-new").value=""}};
 $("pf-rename").onclick=()=>send({cmd:"profileRename",name:$("pf-name").value});
+$("pf-name").onkeydown=e=>{if(e.key==="Enter")$("pf-rename").click()};$("pf-name").onchange=()=>$("pf-rename").click();
 $("pf-colors").addEventListener("click",e=>{const c=e.target.closest("[data-pfc]");if(c)send({cmd:"profileColor",color:c.dataset.pfc})});
 $("pf-pwsave").onclick=()=>{const a=$("pf-new1").value,b=$("pf-new2").value;if(!a){toast("Type the new password");return}if(a!==b){toast("The two new passwords are not the same");return}send({cmd:"profilePassword",old:$("pf-old").value,new:a})};
 $("pf-pwdel").onclick=()=>send({cmd:"profilePassword",old:$("pf-old").value,new:""});
