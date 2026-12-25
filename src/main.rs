@@ -50,6 +50,7 @@ addEventListener('keydown', e => {
   if (!e.isTrusted) return;
   const k = e.key.toLowerCase();
   if (k === 'escape') { send({t:'key', k}); return; }
+  if (k === 'f11') { e.preventDefault(); send({t:'key', k}); return; }
   if (!e.ctrlKey) return;
   if (['t','w','l','tab','n','d','h'].includes(k) || (e.shiftKey && (k === 'a' || k === 's' || k === 'b'))) {
     e.preventDefault(); e.stopPropagation();
@@ -116,6 +117,62 @@ new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) i
 document.addEventListener('DOMContentLoaded', () => { send({t:'cos'}); scan(document.documentElement); }, {once:true});
 })();"#;
 
+
+/// The glass bar of full screen: its own small window over the page, so it
+/// takes clicks even while a video holds full screen. Windows blurs what is
+/// behind it.
+const FSBAR_HTML: &str = r#"<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;font:500 12.5px/1.2 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:#EAF2EE;user-select:none}
+*{box-sizing:border-box}
+.h{position:fixed;inset:0;display:grid;place-items:center;cursor:pointer}
+.h i{display:block;width:56px;height:6px;border-radius:9px;background:rgba(255,255,255,.55);box-shadow:0 0 0 1px rgba(0,0,0,.45),0 2px 12px rgba(0,0,0,.6);transition:all .2s}
+.h:hover i,.h.hint i{width:72px;background:#C6FF5E}
+.bar{position:fixed;inset:0;display:none;align-items:center;gap:8px;padding:0 12px;background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.02));box-shadow:inset 0 -1px 0 rgba(255,255,255,.14)}
+.open .bar{display:flex;animation:in .28s cubic-bezier(.2,.9,.25,1.1)}.open .h{display:none}
+@keyframes in{from{transform:translateY(-100%);opacity:0}}
+.tabs{flex:1;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;min-width:0}
+.t{flex:0 1 200px;min-width:70px;display:flex;align-items:center;gap:7px;height:34px;padding:0 12px;border-radius:12px;cursor:pointer;background:rgba(255,255,255,.07);white-space:nowrap;overflow:hidden;transition:background .15s}
+.t:hover{background:rgba(255,255,255,.14)}
+.t.on{background:rgba(198,255,94,.18);box-shadow:inset 0 0 0 1px rgba(198,255,94,.6)}
+.t img{width:16px;height:16px;border-radius:4px;flex:0 0 auto}
+.t span{overflow:hidden;text-overflow:ellipsis}
+.chip{display:flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:12px;background:rgba(255,255,255,.09);font-weight:700;white-space:nowrap}
+.chip b{color:#C6FF5E}
+.meter{width:46px;height:5px;border-radius:9px;background:rgba(255,255,255,.15);overflow:hidden}.meter i{display:block;height:100%;background:#C6FF5E;border-radius:9px}
+button{height:34px;padding:0 14px;border-radius:12px;border:0;cursor:pointer;font:inherit;font-weight:700;color:#0B0F0D;background:#C6FF5E;white-space:nowrap}
+button.g{background:rgba(255,255,255,.11);color:#EAF2EE}
+button:hover{filter:brightness(1.12)}
+</style></head><body><div class="w">
+<div class="h" title="Tabs"><i></i></div>
+<div class="bar"><div class="tabs"></div><div class="chip">&#x26a1; <b class="ram">-</b><span class="meter"><i></i></span></div><div class="chip">&#x1F6E1; <b class="sh">0</b></div><button class="g nt" title="New tab">+</button><button class="ex">Exit full screen</button></div>
+</div><script>
+const send = m => window.ipc.postMessage(JSON.stringify(m));
+const $ = s => document.querySelector(s), w = $('.w');
+let t = 0;
+$('.h').onmouseenter = () => send({a:'open'});
+$('.bar').onmouseleave = () => { clearTimeout(t); t = setTimeout(() => send({a:'close'}), 1400); };
+$('.bar').onmouseenter = () => clearTimeout(t);
+$('.ex').onclick = () => send({a:'exit'});
+$('.nt').onclick = () => send({a:'newtab'});
+addEventListener('keydown', e => { if (e.key === 'Escape') send({a:'close'}); if (e.key === 'F11') send({a:'exit'}); });
+const mb = v => v >= 1024 ? (v / 1024).toFixed(2) + ' GB' : Math.round(v) + ' MB';
+let first = true;
+window.__set = d => {
+  w.classList.toggle('open', !!d.open);
+  if (d.open) { clearTimeout(t); t = setTimeout(() => { if (!document.querySelector('.bar:hover')) send({a:'close'}); }, 5000); }
+  if (first) { first = false; $('.h').classList.add('hint'); setTimeout(() => $('.h').classList.remove('hint'), 2500); }
+  $('.ram').textContent = d.ram ? mb(d.ram) : '-';
+  $('.meter i').style.width = Math.min(100, (d.ram || 0) / 40) + '%';
+  $('.sh').textContent = String(d.blocked || 0);
+  $('.tabs').replaceChildren(...d.tabs.map(x => { const el = document.createElement('div'); el.className = 't' + (x.active ? ' on' : '');
+    if (x.icon) { const i = document.createElement('img'); i.src = x.icon; i.onerror = () => i.remove(); el.appendChild(i); }
+    const sp = document.createElement('span'); sp.textContent = x.title || 'New tab'; el.appendChild(sp); el.title = x.title || '';
+    el.onclick = () => send(x.active ? {a:'close'} : {a:'tab', id:x.id}); return el; }));
+};
+send({a:'ready'});
+</script></body></html>"#;
+
+
 /// Runs at document start in every frame, before the page's own scripts.
 /// A new window or tab may only open right after a real click on a link or
 /// a button of the site; pop-unders (a click anywhere on the page or on the
@@ -142,8 +199,7 @@ const cover = el => { try { const cs = getComputedStyle(el); if (+cs.opacity < 0
   return w * h > 0.5 * vw * vh; } catch (e) { return false; } };
 // which script asked: the first address in the call stack (for diagnostics)
 const caller = () => { try { for (const l of String(new Error().stack || '').split('\n').slice(2)) { const m = l.match(/(https?:\/\/[^\s)]+?):\d+:\d+/); if (m) return m[1].slice(0, 200); } } catch (e) {} return ''; };
-let lastBlocked = 0;
-const report = (u, r) => { lastBlocked = Date.now(); try { (window.top || window).postMessage({__lemonPop:1, u:String(u), r:r || '', h:location.hostname, s:caller()}, '*'); } catch (e) {} };
+const report = (u, r) => { try { (window.top || window).postMessage({__lemonPop:1, u:String(u), r:r || '', h:location.hostname, s:caller()}, '*'); } catch (e) {} };
 try { (window.top || window).postMessage({__lemonPop:2, h:location.hostname}, '*'); } catch (e) {}
 // An invisible layer over a player that opens an ad on every click is made
 // click-through, and the click goes on to what is under it (play, seek...).
@@ -203,27 +259,28 @@ patch(window);
 // Ad sources the user blocked or Lemon learned: their scripts and frames are
 // not created at all, inside any frame (this also removes the ads they draw
 // over the player, and stops them pulling the player out of full screen).
-const BAD = [...(BADMAP[TOP] || []), ...(BADMAP['*'] || [])];
-const badHost = u => { if (!BAD.length) return false; try { const h = new URL(String(u), location.href).hostname.replace(/^www\./, '');
-  return BAD.some(d => h === d || h.endsWith('.' + d)); } catch (e) { return false; } };
+// the newest list wins: Lemon adds one to open tabs when it learns a source
+const curBad = () => { const m = window.__lemonBadMap || BADMAP; return [...(m[TOP] || []), ...(m['*'] || [])]; };
+const isBad = (h, B) => B.some(d => h === d || h.endsWith('.' + d));
+const badHost = u => { const B = curBad(); if (!B.length) return false; try { return isBad(new URL(String(u), location.href).hostname.replace(/^www\./, ''), B); } catch (e) { return false; } };
+// was this call made by a blocked script (anywhere in the call stack)?
+const badCaller = () => { const B = curBad(); if (!B.length) return false; try {
+  for (const m of String(new Error().stack || '').matchAll(/https?:\/\/([^\/\s):]+)/g)) if (isBad(m[1].replace(/^www\./, ''), B)) return true; } catch (e) {} return false; };
 const noteBad = u => { try { (window.top || window).postMessage({__lemonPop:3, u:String(u).slice(0, 300), h:location.hostname}, '*'); } catch (e) {} };
 for (const [C, prop] of [[HTMLScriptElement, 'src'], [HTMLIFrameElement, 'src']]) {
   const d = Object.getOwnPropertyDescriptor(C.prototype, prop); if (!d || !d.set) continue;
   const set = function (v) { if (badHost(v)) { noteBad(v); return; } return d.set.call(this, v); };
   Object.defineProperty(C.prototype, prop, {configurable:true, enumerable:d.enumerable, get:d.get, set:mask(set, d.set)});
 }
+// Whatever a blocked script still manages to run (loaded before Lemon knew
+// it) cannot put anything on the page: its banners and "Free VPN" cards
+// are simply not inserted.
+for (const [P, name] of [[Node.prototype, 'appendChild'], [Node.prototype, 'insertBefore'], [Element.prototype, 'append'], [Element.prototype, 'prepend'], [Element.prototype, 'insertAdjacentElement'], [Element.prototype, 'after'], [Element.prototype, 'before']]) {
+  const orig = P[name]; if (typeof orig !== 'function') continue;
+  P[name] = mask(function () { if (badCaller()) { noteBad('dom:' + name); return name === 'appendChild' || name === 'insertBefore' ? arguments[0] : (name === 'insertAdjacentElement' ? null : undefined); } return orig.apply(this, arguments); }, orig);
+}
 { const sa = Element.prototype.setAttribute;
   Element.prototype.setAttribute = mask(function (n, v) { if ((this instanceof HTMLScriptElement || this instanceof HTMLIFrameElement) && String(n).toLowerCase() === 'src' && badHost(v)) { noteBad(v); return; } return sa.call(this, n, v); }, sa); }
-// Leaving full screen: only the page's own scripts (or Esc, which never comes
-// through here). An ad script asking for it is ignored.
-for (const name of ['exitFullscreen', 'webkitExitFullscreen']) {
-  const orig = Document.prototype[name]; if (typeof orig !== 'function') continue;
-  Document.prototype[name] = mask(function () {
-    const c = caller(); let ch = ''; try { ch = c ? new URL(c).hostname : ''; } catch (e) {}
-    const foreign = ch && !mine(ch);
-    if (foreign || Date.now() - lastBlocked < 1500) { report('exitFullscreen', 'ad tried to leave full screen'); return Promise.resolve(); }
-    return orig.apply(this, arguments); }, orig);
-}
 // frames added by script get the guard at once, so frames[0].open() is covered too
 const patchFrames = n => { try { if (!n || n.nodeType !== 1) return; const list = n.tagName === 'IFRAME' || n.tagName === 'FRAME' ? [n] : n.querySelectorAll ? n.querySelectorAll('iframe,frame') : [];
   for (const f of list) { try { patch(f.contentWindow); } catch (e) {} } } catch (e) {} };
@@ -276,6 +333,10 @@ enum UserEvent {
     ExtList(Vec<(String, String, bool)>),
     Dropped(Vec<PathBuf>),
     Toast(String),
+    /// a page entered or left HTML full screen: (tab, on)
+    PageFs(u64, bool),
+    /// a message from the full-screen glass bar
+    FsBar(String),
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -402,6 +463,11 @@ struct App {
     /// the tab being opened now was asked for by a page
     opening_popup: bool,
     learn_counts: std::collections::HashMap<String, u32>,
+    /// full screen: Some(true) for a video's own full screen, Some(false) for F11
+    fs: Option<bool>,
+    /// the glass bar window shown in full screen, and whether it is open
+    fsbar: Option<(WebView, Window)>,
+    fsbar_open: bool,
 }
 
 struct FreedProbe {
@@ -737,6 +803,9 @@ fn main() {
         diag_open: false,
         opening_popup: false,
         learn_counts: std::collections::HashMap::new(),
+        fs: None,
+        fsbar: None,
+        fsbar_open: false,
     };
     app.adblock_on.set_custom_all(&app.settings.custom_hide, &app.settings.custom_block, &app.settings.auto_block);
     *app.diag.engine.borrow_mut() = engine_note;
@@ -764,7 +833,7 @@ fn main() {
     app.layout();
     app.refresh_extensions();
 
-    event_loop.run(move |event, _, control_flow| {
+    event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + TICK);
         match event {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
@@ -788,7 +857,10 @@ fn main() {
                 WindowEvent::ScaleFactorChanged { .. } => app.layout(),
                 _ => {}
             },
-            Event::UserEvent(ev) => app.on_user_event(ev),
+            Event::UserEvent(ev) => {
+                app.on_user_event(ev);
+                app.sync_fsbar(target);
+            }
             _ => {}
         }
     });
@@ -925,6 +997,9 @@ impl App {
     /// Where pages are drawn; must match the chrome's CSS in ui.html.
     fn content_area(&self) -> (f64, f64, f64, f64) {
         let (w, h) = self.logical_size();
+        if self.fs.is_some() {
+            return (0.0, 0.0, w, h);
+        }
         let compact = self.settings.compact;
         let (x, y) = if self.settings.tab_layout == "vertical" {
             (8.0 + 244.0 + 8.0, if compact { 44.0 } else { 52.0 })
@@ -944,7 +1019,7 @@ impl App {
     /// (left, right) rects; right only in split view
     fn content_rects(&self) -> (Rect, Option<Rect>) {
         let (x, y, w, h) = self.content_area();
-        if self.split.is_some() {
+        if self.split.is_some() && self.fs.is_none() {
             let half = (w - 6.0) / 2.0;
             (rect(x, y, half, h), Some(rect(x + half + 6.0, y, half, h)))
         } else {
@@ -961,7 +1036,7 @@ impl App {
             if let Some(v) = &t.view {
                 let r = if Some(i) == split_idx { right.unwrap_or(left) } else { left };
                 let _ = v.set_bounds(r);
-                let visible = !self.overlay && (i == self.active || Some(i) == split_idx);
+                let visible = !self.overlay && (i == self.active || (Some(i) == split_idx && self.fs.is_none()));
                 let _ = v.set_visible(visible);
             }
         }
@@ -1536,6 +1611,7 @@ impl App {
             "hist": hist,
         });
         let _ = self.ui.evaluate_script(&format!("window.__live&&window.__live({live})"));
+        self.fs_sync();
     }
 
     fn push_monitor(&self) {
@@ -1767,6 +1843,8 @@ impl App {
                 self.push_state();
             }
             UserEvent::Toast(t) => self.toast(&t),
+            UserEvent::PageFs(id, on) => self.on_page_fs(id, on),
+            UserEvent::FsBar(m) => self.on_fsbar(&m),
         }
     }
 
@@ -2084,6 +2162,7 @@ impl App {
                 let shift = v["shift"].as_bool() == Some(true);
                 match v["k"].as_str().unwrap_or("") {
                     "escape" => self.close_popup(),
+                    "f11" => self.toggle_fullscreen(),
                     "t" => self.on_ui(r#"{"cmd":"newTab"}"#),
                     "w" => self.close(self.active),
                     "l" => {
@@ -2231,6 +2310,7 @@ impl App {
     }
 
     fn push_state(&self) {
+        self.fs_sync();
         let split_idx = self.split.and_then(|id| self.index_of(id));
         let tabs: Vec<_> = self
             .tabs
@@ -2434,10 +2514,13 @@ impl App {
     /// from neither that frame's site nor the page's, is an ad source: after
     /// it has been caught twice, it is blocked on this site from the next load.
     fn learn_ad_source(&mut self, tab: u64, idx: usize, script: &str, frame_host: &str) {
-        if script.is_empty() || !self.settings.block_popups {
+        if script.is_empty() || !self.settings.block_popups || !script.contains("://") {
             return;
         }
         let host = blocker::host_of(script);
+        if blocker::shared_cdn(&host) {
+            return;
+        }
         let page = self.tabs[idx].page_url.borrow().clone();
         let site = blocker::site_key(&page);
         let ss = blocker::site_key(script);
@@ -2461,8 +2544,203 @@ impl App {
         self.patch_settings(&serde_json::json!({ "auto_block": list }));
         self.adblock_on.set_custom_all(&self.settings.custom_hide, &self.settings.custom_block, &self.settings.auto_block);
         self.diag.ev(tab, "LEARNED", &host, &format!("ad source for {site}: blocked from the next page load"));
+        self.push_bad_map();
         self.toast(&format!("Learned an ad source ({host}). Blocked from the next page load"));
         self.push_state();
+    }
+
+    // ---------------------------------------------------------- full screen
+
+    fn on_page_fs(&mut self, id: u64, on: bool) {
+        let active = self.tabs.get(self.active).map(|t| t.id) == Some(id);
+        if on {
+            if active && self.fs.is_none() && self.settings.video_full_screen {
+                self.enter_fs(true);
+            }
+        } else if self.fs == Some(true) && active {
+            self.exit_fs();
+        }
+    }
+
+    fn toggle_fullscreen(&mut self) {
+        if self.fs.is_some() {
+            self.exit_fs();
+        } else {
+            self.enter_fs(false);
+        }
+    }
+
+    fn enter_fs(&mut self, video: bool) {
+        self.close_popup();
+        self.fs = Some(video);
+        self.window.set_fullscreen(Some(tao::window::Fullscreen::Borderless(None)));
+        self.layout();
+        self.fs_sync();
+    }
+
+    fn exit_fs(&mut self) {
+        let video = self.fs == Some(true);
+        self.fs = None;
+        self.window.set_fullscreen(None);
+        if !video {
+            // leave a video's own full screen too
+            if let Some(v) = self.tabs.get(self.active).and_then(|t| t.view.as_ref()) {
+                let _ = v.evaluate_script("document.fullscreenElement&&document.exitFullscreen().catch(()=>{})");
+            }
+        }
+        self.layout();
+    }
+
+    /// Fill the glass bar with the tabs, RAM and blocked count.
+    fn fs_sync(&self) {
+        let Some((bar, _)) = &self.fsbar else { return };
+        let tabs: Vec<_> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, t)| serde_json::json!({"id": t.id, "title": t.title, "icon": t.favicon, "active": i == self.active}))
+            .collect();
+        let ram = self.store.samples.last().map(|s| s.total_mb).unwrap_or(0.0);
+        let data = serde_json::json!({
+            "tabs": tabs,
+            "ram": ram.round(),
+            "blocked": self.blocked.get(),
+            "video": self.fs == Some(true),
+            "open": self.fsbar_open,
+        });
+        let _ = bar.evaluate_script(&format!("window.__set&&window.__set({data})"));
+    }
+
+    /// Where the bar sits: a small handle at the top centre, or a strip
+    /// across the top of the screen when open (logical px, screen coords).
+    fn fsbar_rect(&self) -> (f64, f64, f64, f64) {
+        let sf = self.window.scale_factor();
+        let (mx, my, mw) = self
+            .window
+            .current_monitor()
+            .map(|m| {
+                let p = m.position().to_logical::<f64>(sf);
+                (p.x, p.y, m.size().to_logical::<f64>(sf).width)
+            })
+            .unwrap_or((0.0, 0.0, self.logical_size().0));
+        if self.fsbar_open {
+            (mx, my, mw, 58.0)
+        } else {
+            (mx + mw / 2.0 - 80.0, my, 160.0, 22.0)
+        }
+    }
+
+    fn fsbar_place(&self) {
+        let Some((bar, w)) = &self.fsbar else { return };
+        let (x, y, bw, bh) = self.fsbar_rect();
+        w.set_outer_position(tao::dpi::LogicalPosition::new(x, y));
+        w.set_inner_size(tao::dpi::LogicalSize::new(bw, bh));
+        let _ = bar.set_bounds(rect(0.0, 0.0, bw, bh));
+        #[cfg(windows)]
+        {
+            if self.fsbar_open {
+                let _ = window_vibrancy::apply_blur(w, Some((10, 16, 13, 110)));
+            } else {
+                let _ = window_vibrancy::clear_blur(w);
+            }
+        }
+    }
+
+    /// Create or remove the bar window; called from the event loop, which
+    /// is the only place a window can be made.
+    fn sync_fsbar(&mut self, target: &tao::event_loop::EventLoopWindowTarget<UserEvent>) {
+        if self.fs.is_none() {
+            if let Some((bar, w)) = self.fsbar.take() {
+                drop(bar);
+                drop(w);
+            }
+            self.fsbar_open = false;
+            return;
+        }
+        if self.fsbar.is_some() {
+            return;
+        }
+        let (x, y, bw, bh) = self.fsbar_rect();
+        let mut wb = WindowBuilder::new()
+            .with_title("Lemon full screen bar")
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_resizable(false)
+            .with_always_on_top(true)
+            .with_position(tao::dpi::LogicalPosition::new(x, y))
+            .with_inner_size(tao::dpi::LogicalSize::new(bw, bh));
+        #[cfg(windows)]
+        {
+            use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
+            wb = wb.with_skip_taskbar(true).with_owner_window(self.window.hwnd() as _);
+        }
+        let Ok(w) = wb.build(target) else { return };
+        let p = self.proxy.clone();
+        let bar = WebViewBuilder::new()
+            .with_html(FSBAR_HTML)
+            .with_transparent(true)
+            .with_bounds(rect(0.0, 0.0, bw, bh))
+            .with_ipc_handler(move |req| {
+                let _ = p.send_event(UserEvent::FsBar(req.body().clone()));
+            })
+            .build_as_child(&w);
+        match bar {
+            Ok(bar) => {
+                self.fsbar = Some((bar, w));
+                self.fs_sync();
+            }
+            Err(_) => drop(w),
+        }
+    }
+
+    fn on_fsbar(&mut self, msg: &str) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(msg) else { return };
+        match v["a"].as_str().unwrap_or("") {
+            "ready" => self.fs_sync(),
+            "open" | "close" => {
+                let open = v["a"] == "open";
+                if open != self.fsbar_open {
+                    self.fsbar_open = open;
+                    self.fsbar_place();
+                    self.fs_sync();
+                }
+            }
+            "exit" => self.exit_fs(),
+            "newtab" => {
+                self.exit_fs();
+                self.on_ui(r#"{"cmd":"newTab"}"#);
+            }
+            "tab" => {
+                let want = v["id"].as_u64().unwrap_or(0);
+                if let Some(j) = self.index_of(want) {
+                    if self.fs == Some(true) {
+                        // a video's full screen belongs to its tab: carry on as F11
+                        if let Some(view) = self.tabs.get(self.active).and_then(|t| t.view.as_ref()) {
+                            let _ = view.evaluate_script("document.fullscreenElement&&document.exitFullscreen().catch(()=>{})");
+                        }
+                        self.fs = Some(false);
+                    }
+                    self.select(j);
+                    self.layout();
+                    self.fs_sync();
+                }
+                self.window.set_focus();
+            }
+            _ => {}
+        }
+    }
+
+    /// Hand the newest blocked-source list to every open tab: frames loaded
+    /// from now on (F5 included) use it.
+    fn push_bad_map(&self) {
+        let js = format!("window.__lemonBadMap={};", self.adblock_on.blocked_hosts_json());
+        for t in &self.tabs {
+            if let Some(v) = &t.view {
+                #[cfg(windows)]
+                win::add_doc_script(v, &js);
+                let _ = v.evaluate_script(&js);
+            }
+        }
     }
 
     fn pop_toast(&mut self) {
@@ -2593,6 +2871,7 @@ impl App {
     fn on_ui_v3(&mut self, cmd: &str, v: &serde_json::Value) -> bool {
         let str_of = |k: &str| v[k].as_str().unwrap_or("").to_string();
         match cmd {
+            "fullscreen" => self.toggle_fullscreen(),
             // where the chrome ends; pages start below it
             "chromeH" => {
                 let y = v["y"].as_f64().unwrap_or(0.0);
@@ -2741,6 +3020,8 @@ impl App {
                 b.retain(|l| *l != line);
                 au.retain(|l| *l != line);
                 self.patch_settings(&serde_json::json!({ "custom_hide": h, "custom_block": b, "auto_block": au }));
+                self.adblock_on.set_custom_all(&self.settings.custom_hide, &self.settings.custom_block, &self.settings.auto_block);
+                self.push_bad_map();
                 self.adblock_on.set_custom_all(&self.settings.custom_hide, &self.settings.custom_block, &self.settings.auto_block);
                 self.rebuild_active();
                 self.push_state();
@@ -3047,7 +3328,8 @@ mod win {
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
     use webview2_com::{
         take_pwstr, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-        ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler, FaviconChangedEventHandler,
+        ContainsFullScreenElementChangedEventHandler, ContextMenuRequestedEventHandler,
+        CustomItemSelectedEventHandler, FaviconChangedEventHandler,
         NavigationStartingEventHandler, NewWindowRequestedEventHandler,
         BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
         GetProcessExtendedInfosCompletedHandler, ProfileAddBrowserExtensionCompletedHandler,
@@ -3058,6 +3340,13 @@ mod win {
     use wry::{MemoryUsageLevel, WebView, WebViewExtWindows};
 
     /// Stop timers and scripts and ask the renderer to drop what it can.
+    pub fn add_doc_script(view: &WebView, js: &str) {
+        unsafe {
+            let h = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+            let _ = view.webview().AddScriptToExecuteOnDocumentCreated(&HSTRING::from(js), &h);
+        }
+    }
+
     pub fn freeze(view: &WebView) {
         let _ = view.set_memory_usage_level(MemoryUsageLevel::Low);
         unsafe {
@@ -3316,6 +3605,19 @@ mod win {
             }));
             let mut token = 0i64;
             let _ = webview.add_NewWindowRequested(&nw, &mut token);
+
+            // ---- a video asked for full screen (or left it)
+            let pfs = proxy.clone();
+            let fsh = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(w) = sender {
+                    let mut on = BOOL::default();
+                    let _ = w.ContainsFullScreenElement(&mut on);
+                    let _ = pfs.send_event(crate::UserEvent::PageFs(id, on.as_bool()));
+                }
+                Ok(())
+            }));
+            let mut t2 = 0i64;
+            let _ = webview.add_ContainsFullScreenElementChanged(&fsh, &mut t2);
 
             // ---- scriptlets + hiding rules, registered once per site
             let done: Rc<RefCell<std::collections::HashSet<String>>> = Rc::default();

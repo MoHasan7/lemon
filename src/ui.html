@@ -509,6 +509,7 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <div class="row"><div>Corner radius</div><input type="range" min="4" max="24" id="radius"></div>
     <div class="row"><div>Glass<small>How much the window material shows through</small></div><input type="range" min="0" max="100" id="glass"></div>
     <div class="row"><div>Compact toolbar</div><button class="sw" data-k="compact"></button></div>
+    <div class="row"><div>Videos go truly full screen<small>On: a video's full-screen button fills the whole screen and hides Lemon. Off: it fills only the window, like Firefox. F11 puts the whole browser in full screen</small></div><button class="sw" data-k="video_full_screen"></button></div>
   </div>
 
   <div class="card glass"><h2>Tabs and windows</h2>
@@ -1043,6 +1044,7 @@ document.addEventListener("keydown",e=>{
   else if(e.ctrlKey&&k==="l"){e.preventDefault();u.focus()}
   else if(e.ctrlKey&&k==="tab"){e.preventDefault();send({cmd:"cycle",dir:e.shiftKey?-1:1})}
   else if(k==="f5"||(e.ctrlKey&&k==="r")){e.preventDefault();send({cmd:"reload"})}
+  else if(k==="f11"){e.preventDefault();send({cmd:"fullscreen"})}
   else if(k==="escape"&&tsOpen&&!document.body.dataset.ov)toggleTS(false);
   else if(k==="escape"&&document.body.dataset.ov&&document.body.dataset.ov!=="lock")setOverlay(null);
 });

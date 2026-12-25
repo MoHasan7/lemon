@@ -114,6 +114,17 @@ impl Gate {
 }
 
 /// "https://www.as.com/x" -> "as.com"
+/// Shared libraries that many sites load (a player library, jQuery): never
+/// learned as an ad source, whatever calls them.
+pub fn shared_cdn(host: &str) -> bool {
+    const CDNS: [&str; 12] = [
+        "cdnjs.cloudflare.com", "cdn.jsdelivr.net", "unpkg.com", "ajax.googleapis.com", "code.jquery.com",
+        "gstatic.com", "googleapis.com", "challenges.cloudflare.com", "jwpcdn.com", "vjs.zencdn.net",
+        "cdn.plyr.io", "ssl.p.jwpcdn.com",
+    ];
+    CDNS.iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
+}
+
 /// the full host name, lower case, without www.
 pub fn host_of(url: &str) -> String {
     let rest = url.split("://").nth(1).unwrap_or(url);

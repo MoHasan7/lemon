@@ -48,6 +48,10 @@ pub struct Settings {
     /// 0..100, how much the window material shows through the toolbar
     pub glass: u32,
     pub compact: bool,
+    /// a video's full-screen button fills the whole screen (off: only the
+    /// window, like Firefox's full-screen-api.ignore-widgets)
+    #[serde(default = "yes")]
+    pub video_full_screen: bool,
     /// horizontal | vertical
     pub tab_layout: String,
 
@@ -119,6 +123,7 @@ impl Default for Settings {
             radius: 14,
             glass: 70,
             compact: false,
+            video_full_screen: true,
             tab_layout: "horizontal".into(),
             sleep_after_secs: 30,
             discard_after_secs: 300,
@@ -278,6 +283,8 @@ impl Settings {
             }
             s.lists_rev = 4;
         }
+        // 0.3.4 could learn a shared player library (video.js on cdnjs) as an ad
+        s.auto_block.retain(|l| !crate::blocker::shared_cdn(l.split('|').nth(1).unwrap_or("")));
         s
     }
     pub fn save(&self) {
@@ -323,4 +330,8 @@ impl Session {
     pub fn save(&self) {
         save("session.json", self)
     }
+}
+
+fn yes() -> bool {
+    true
 }
