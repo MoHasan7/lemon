@@ -24,6 +24,10 @@ const LISTS_V3: &[&str] = &[
     "resource-abuse.txt",
     "https://filters.adtidy.org/extension/ublock/filters/19.txt",
 ];
+/// Added in 0.3.1: AdGuard Base in uBlock syntax. It carries the site rules
+/// for many video hosts and their players (DoodStream mirrors and others)
+/// that uBlock's own lists leave to it.
+const LISTS_V4: &[&str] = &["https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt"];
 fn list_url(l: &str) -> String {
     if l.starts_with("https://") { l.to_string() } else { format!("{UBO}{l}") }
 }
@@ -81,6 +85,10 @@ pub struct Settings {
     pub block_popups: bool,
     /// sites allowed to open pop-ups
     pub popup_allow: Vec<String>,
+    /// hidden by the element picker: "site##css selector"
+    pub custom_hide: Vec<String>,
+    /// blocked from the picker: "site|domain" (site "*" = everywhere)
+    pub custom_block: Vec<String>,
 
     // ---- tabs ----
     /// tabs opened from links (middle click, Ctrl+click, "Open link in new
@@ -134,9 +142,11 @@ impl Default for Settings {
                 QUICK_FIXES.into(),
             ]
             .into_iter()
-            .chain(LISTS_V3.iter().map(|l| list_url(l)))
+            .chain(LISTS_V3.iter().chain(LISTS_V4).map(|l| list_url(l)))
             .collect(),
-            lists_rev: 3,
+            lists_rev: 4,
+            custom_hide: vec![],
+            custom_block: vec![],
             block_popups: true,
             popup_allow: vec![],
             switch_to_new_tabs: false,
@@ -154,6 +164,9 @@ pub struct SavedTab {
     pub url: String,
     pub title: String,
     pub pinned: bool,
+    /// site icon, so sleeping tabs still show it after a restart
+    #[serde(default)]
+    pub icon: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -253,14 +266,14 @@ impl Settings {
                 s.filter_lists.push(l.into());
             }
         }
-        if s.lists_rev < 3 {
-            for l in LISTS_V3 {
+        if s.lists_rev < 4 {
+            for l in LISTS_V3.iter().chain(LISTS_V4) {
                 let u = list_url(l);
                 if !s.filter_lists.contains(&u) {
                     s.filter_lists.push(u);
                 }
             }
-            s.lists_rev = 3;
+            s.lists_rev = 4;
         }
         s
     }

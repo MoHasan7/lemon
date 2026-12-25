@@ -8,6 +8,7 @@
    so the chrome costs almost nothing to repaint. The glass look is translucent
    fills, a 1px inner highlight and a soft top sheen. */
 :root{
+  --solid:#0B0B12;
   --accent:#C7F24E; --on-accent:#0B0B12; --r:14px; --a:.70;
   --bg:rgba(10,10,16,var(--a)); --surface:rgba(30,28,54,.92); --surface2:rgba(255,255,255,.06);
   --text:#F2F2F7; --muted:#8B8BA3; --line:rgba(255,255,255,.10); --hi:rgba(255,255,255,.14);
@@ -15,11 +16,11 @@
   --font:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
   --side:244px;
 }
-[data-theme="mojito"]{--bg:rgba(10,20,15,calc(.45 + var(--a)*.5));--surface:rgba(22,38,29,.92);--surface2:rgba(199,242,78,.07);--text:#EEF7E8;--muted:#8FAE9A;--line:rgba(127,227,181,.14);--hi:rgba(199,242,78,.12);--mint:#7FE3B5;--berry:#FF5C8A;--lemon:#F5E663}
-[data-theme="mojito-light"]{--bg:rgba(244,250,240,calc(var(--a)*.7));--surface:rgba(255,255,255,.8);--surface2:rgba(107,191,31,.09);--text:#13241A;--muted:#5E7A66;--line:rgba(19,36,26,.09);--hi:rgba(255,255,255,.95);--mint:#1FA672;--berry:#E0335F;--lemon:#B8A600}
-[data-theme="glass-dark"]{--bg:rgba(18,18,26,calc(var(--a)*.55));--surface:rgba(255,255,255,.09);--surface2:rgba(255,255,255,.05);--hi:rgba(255,255,255,.22)}
-[data-theme="glass-light"]{--bg:rgba(246,247,251,calc(var(--a)*.6));--surface:rgba(255,255,255,.72);--surface2:rgba(0,0,0,.05);--text:#14141C;--muted:#6B6B7B;--line:rgba(0,0,0,.08);--hi:rgba(255,255,255,.9)}
-[data-theme="royal"]{--bg:rgba(9,12,26,calc(.55 + var(--a)*.45));--surface:rgba(22,28,56,.95);--surface2:rgba(236,186,72,.08);--muted:#9AA3C7;--line:rgba(236,186,72,.16)}
+[data-theme="mojito"]{--solid:#0E1A13;--bg:rgba(10,20,15,calc(.45 + var(--a)*.5));--surface:rgba(22,38,29,.92);--surface2:rgba(199,242,78,.07);--text:#EEF7E8;--muted:#8FAE9A;--line:rgba(127,227,181,.14);--hi:rgba(199,242,78,.12);--mint:#7FE3B5;--berry:#FF5C8A;--lemon:#F5E663}
+[data-theme="mojito-light"]{--solid:#F1F8EC;--bg:rgba(244,250,240,calc(var(--a)*.7));--surface:rgba(255,255,255,.8);--surface2:rgba(107,191,31,.09);--text:#13241A;--muted:#5E7A66;--line:rgba(19,36,26,.09);--hi:rgba(255,255,255,.95);--mint:#1FA672;--berry:#E0335F;--lemon:#B8A600}
+[data-theme="glass-dark"]{--solid:#1C1C26;--bg:rgba(18,18,26,calc(var(--a)*.55));--surface:rgba(255,255,255,.09);--surface2:rgba(255,255,255,.05);--hi:rgba(255,255,255,.22)}
+[data-theme="glass-light"]{--solid:#EEF0F6;--bg:rgba(246,247,251,calc(var(--a)*.6));--surface:rgba(255,255,255,.72);--surface2:rgba(0,0,0,.05);--text:#14141C;--muted:#6B6B7B;--line:rgba(0,0,0,.08);--hi:rgba(255,255,255,.9)}
+[data-theme="royal"]{--solid:#090C1A;--bg:rgba(9,12,26,calc(.55 + var(--a)*.45));--surface:rgba(22,28,56,.95);--surface2:rgba(236,186,72,.08);--muted:#9AA3C7;--line:rgba(236,186,72,.16)}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;background:transparent;color:var(--text);font:13px/1.25 var(--font);overflow:hidden;user-select:none}
 body{background:var(--bg)}
@@ -27,13 +28,17 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:default}
 .glass{background:linear-gradient(180deg,var(--hi),transparent 55%),var(--surface);box-shadow:inset 0 1px 0 var(--hi),inset 0 0 0 1px var(--line)}
 
 /* ---------- chrome layout ---------- */
-#chrome{position:fixed;inset:0;display:grid;grid-template-rows:auto auto auto auto 1fr;grid-template-columns:minmax(0,1fr);padding:8px 10px 0;gap:7px}
+#chrome{position:fixed;inset:0;display:grid;grid-template-rows:auto auto auto auto auto 1fr;grid-template-columns:minmax(0,1fr);padding:8px 10px 0;gap:7px}
 .compact #chrome{padding:5px 8px 0;gap:5px}
-body.vertical #chrome{grid-template-columns:var(--side) minmax(0,1fr);grid-template-rows:auto auto auto 1fr;padding:8px 0 0 8px;gap:8px 8px}
+body.vertical #chrome{grid-template-columns:var(--side) minmax(0,1fr);grid-template-rows:auto auto auto auto 1fr;padding:8px 0 0 8px;gap:8px 8px}
 body.vertical #stats{grid-column:2;grid-row:3;margin-right:10px}
+body.vertical #tsearch{grid-column:2;grid-row:4;margin-right:10px}
+body.vertical #tabrow{grid-column:1;grid-row:1 / span 5;flex-direction:column-reverse;align-items:stretch;min-height:0}
+body.vertical #tsb{width:100%;justify-content:flex-start;padding-left:12px}
+body.vertical #tsb::after{content:"Search tabs";font-size:13px;color:var(--muted);margin-left:8px}
 body.vertical #bmbar{grid-column:2;grid-row:2;margin-right:10px}
 body.vertical #tool{grid-column:2;grid-row:1;padding-right:10px}
-body.vertical #tabs{grid-column:1;grid-row:1 / span 4;flex-direction:column;align-items:stretch;overflow-y:auto;overflow-x:hidden;min-height:0;padding-bottom:10px}
+body.vertical #tabs{flex:1;flex-direction:column;align-items:stretch;overflow-y:auto;overflow-x:hidden;min-height:0;padding-bottom:10px}
 body.vertical .tab{flex:0 0 34px;max-width:none;width:100%}
 body.vertical .tab.pinned{flex:0 0 34px;padding:0 10px;justify-content:flex-start}
 body.vertical .tab.pinned .t{display:block}
@@ -41,7 +46,17 @@ body.vertical #new{width:100%;flex:0 0 34px;text-align:left;padding-left:14px;fo
 body.vertical #new::after{content:"  New tab";font-size:13px;color:var(--muted)}
 
 /* tabs */
-#tabs{display:flex;gap:6px;align-items:center;min-height:32px;overflow-x:auto;scrollbar-width:none}
+#tabrow{display:flex;gap:6px;align-items:center;min-width:0}
+#tabs{display:flex;gap:6px;align-items:center;min-height:32px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0}
+/* Chrome's tab search button, at the end of the tab strip */
+#tsb{flex:0 0 auto;height:30px;min-width:30px;border-radius:10px;display:flex;align-items:center;justify-content:center;gap:4px;color:var(--muted);box-shadow:inset 0 0 0 1px var(--line);background:var(--surface2)}
+#tsb:hover{color:var(--text)}#tsb.open{background:var(--accent);color:var(--on-accent);box-shadow:none}
+#tsb svg{transition:transform .2s}#tsb.open svg{transform:rotate(180deg)}
+#tsearch{display:none;border-radius:calc(var(--r) + 6px);padding:10px 12px;min-width:0;overflow:hidden;opacity:0;transform:translateY(-8px);transition:opacity .2s,transform .25s cubic-bezier(.2,.9,.3,1.1)}
+#tsearch.show{display:block}#tsearch.in{opacity:1;transform:none}
+#tsearch .tsh{display:flex;gap:8px;align-items:center}
+#tsearch #q{flex:1;font-size:15px;padding:10px 14px;width:auto}
+html.mat-blur{background:var(--solid)}
 .compact #tabs{min-height:26px}
 .tab{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px 0 12px;border-radius:calc(var(--r) - 2px);max-width:220px;min-width:44px;flex:0 1 200px;color:var(--muted);transition:background .12s}
 .compact .tab{height:26px}
@@ -114,7 +129,7 @@ body.vertical #new::after{content:"  New tab";font-size:13px;color:var(--muted)}
 /* ---------- overlays (content is hidden while one is open) ---------- */
 .ov{display:none;position:fixed;inset:0;padding:22px clamp(14px,3vw,34px);overflow:auto;overflow-x:hidden;background:var(--bg)}
 .ov>*{max-width:980px;margin-left:auto;margin-right:auto}
-body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="search"] #ov-search,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield,body[data-ov="library"] #ov-library,body[data-ov="profiles"] #ov-profiles,body[data-ov="lock"] #ov-lock{display:block}
+body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="diag"] #ov-diag,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield,body[data-ov="library"] #ov-library,body[data-ov="profiles"] #ov-profiles,body[data-ov="lock"] #ov-lock{display:block}
 body[data-ov] #chrome{visibility:hidden}
 h1{font-size:clamp(24px,3.2vw,34px);font-weight:800;letter-spacing:-.5px;margin-bottom:18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;min-width:0}
 h1>span{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-width:0}
@@ -208,9 +223,7 @@ body[data-ov] .toast.on{transform:translate(-50%,0)}
 #st-freed.on{display:block;animation:pop .5s cubic-bezier(.2,.9,.3,1.3)}@keyframes pop{from{opacity:0;transform:scale(.9)}}
 
 /* tab search */
-#ov-search{padding-top:8vh}
-.palette{max-width:820px;margin:0 auto;border-radius:calc(var(--r) + 8px);padding:12px}
-#q{width:100%;font-size:18px;padding:14px 16px;border-radius:var(--r)}
+#q{border-radius:var(--r)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;max-height:96px;overflow:auto}
 .chipb{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:99px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--line);font-size:12.5px;font-weight:600;color:var(--muted);max-width:260px}
 .chipb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -222,7 +235,7 @@ body[data-ov] .toast.on{transform:translate(-50%,0)}
 .sw.sm{width:36px;height:22px}.sw.sm::after{width:16px;height:16px}.sw.sm.on::after{left:17px}
 .pill.sm{height:28px;padding:0 12px;font-size:12px}
 .pill.warn{background:var(--berry);color:#fff}
-#results{margin-top:8px;max-height:54vh;overflow:auto}
+#results{margin-top:8px;max-height:min(46vh,440px);overflow:auto}
 .grp{display:flex;align-items:center;gap:8px;padding:12px 12px 4px;font-size:11px;letter-spacing:1.1px;text-transform:uppercase;color:var(--muted);font-weight:700}
 .res{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:8px 10px 8px 12px;border-radius:12px}
 .res.sel,.res:hover{background:var(--surface2)}
@@ -231,6 +244,23 @@ body[data-ov] .toast.on{transform:translate(-50%,0)}
 .res .snip{grid-column:2;font-size:12px;color:var(--text);opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .res .x{grid-row:1 / span 3;grid-column:3}
 mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;border-radius:3px;padding:0 1px}
+
+/* diagnostics */
+.dkp{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:12px}
+.dkp div{border-radius:14px;padding:10px 12px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--line)}
+.dkp b{display:block;font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}.dkp span{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.evt{display:grid;grid-template-columns:62px 130px minmax(0,1fr);gap:2px 10px;padding:6px 4px;border-top:1px solid var(--line);font-size:12px;align-items:baseline}
+.evt:first-child{border-top:0}.evt .c{font:700 11px ui-monospace,Consolas,monospace;padding:2px 6px;border-radius:6px;background:var(--surface2);text-align:center}
+.evt .c.bad{background:color-mix(in srgb,var(--berry) 35%,transparent)}.evt .c.ok{background:color-mix(in srgb,var(--accent) 30%,transparent)}
+.evt .u{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,Consolas,monospace}.evt .i{grid-column:3;color:var(--muted)}
+.evt .tm{color:var(--muted);font-variant-numeric:tabular-nums}
+.tp{display:flex;justify-content:space-between;gap:10px;padding:6px 2px;border-top:1px solid var(--line);font-size:12.5px;align-items:center}.tp:first-child{border-top:0}
+.tp span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,Consolas,monospace}
+.rule{display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font:12px ui-monospace,Consolas,monospace}.rule:first-child{border-top:0}.rule span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sh-pick-hosts .pill{margin:4px 6px 0 0}
+/* profile picture */
+.avedit{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.avprev{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;font-size:22px;font-weight:800;background-size:cover;background-position:center;box-shadow:inset 0 0 0 2px rgba(255,255,255,.25)}
 
 /* library */
 .lib{display:grid;grid-template-columns:220px minmax(0,1fr);gap:14px;align-items:start}
@@ -274,7 +304,7 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
 </head>
 <body>
 <div id="chrome">
-  <div id="tabs"></div>
+  <div id="tabrow"><div id="tabs"></div><button id="tsb" title="Search tabs (Ctrl+Shift+A)"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
   <div id="tool">
     <button class="ib" id="back" title="Back (Alt+Left)">&#x2190;</button>
     <button class="ib" id="fwd" title="Forward">&#x2192;</button>
@@ -306,12 +336,8 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <div id="st-freed"></div>
     <p class="st-note" id="st-note"></p>
   </div>
-</div>
-
-<!-- tab search -->
-<div class="ov" id="ov-search">
-  <div class="palette glass">
-    <input id="q" class="txt" placeholder='Search open tabs: words, or a "whole phrase"' spellcheck="false">
+  <div id="tsearch" class="glass">
+    <div class="tsh"><input id="q" class="txt" placeholder='Search open tabs: words, or a "whole phrase"' spellcheck="false"><button class="st-x" id="ts-close" title="Close (Esc)">&#x2715;</button></div>
     <div class="chips" id="sitechips"></div>
     <div class="srow">
       <button class="sw sm" id="q-text"></button><span>Also look inside pages <small>(open, awake tabs)</small></span>
@@ -365,6 +391,13 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
   <div class="card glass"><h2 id="pf-cur">This profile</h2>
     <div class="row"><div>Name</div><span><input class="txt" style="width:200px" id="pf-name"><button class="pill sm ghost" id="pf-rename">Rename</button></span></div>
     <div class="row"><div>Colour</div><div class="sws" id="pf-colors"></div></div>
+    <div class="row"><div>Picture<small>Letters, font and colour, or a JPEG / PNG photo</small></div>
+      <div class="avedit"><div class="avprev" id="av-prev"></div>
+        <input class="txt" style="width:70px" id="av-init" maxlength="2" placeholder="Aa">
+        <select id="av-font"><option value="">Segoe UI</option><option>Georgia</option><option>Consolas</option><option>Impact</option><option>Comic Sans MS</option><option>Segoe Script</option><option>Tahoma</option><option>Times New Roman</option></select>
+        <input type="color" id="av-fg" title="Letter colour"><input type="color" id="av-bg" title="Background colour">
+        <label class="pill sm ghost" style="cursor:pointer">Photo<input type="file" id="av-file" accept="image/jpeg,image/png" style="display:none"></label>
+        <button class="pill sm ghost" id="av-noimg">Remove photo</button></div></div>
     <div class="row"><div>Password<small id="pf-pwnote"></small></div>
       <span><input class="txt" type="password" style="width:150px" id="pf-old" placeholder="Current"><input class="txt" type="password" style="width:150px" id="pf-new1" placeholder="New"><input class="txt" type="password" style="width:150px" id="pf-new2" placeholder="Repeat new">
       <button class="pill sm" id="pf-pwsave">Save</button><button class="pill sm ghost" id="pf-pwdel">Remove</button></span></div>
@@ -398,6 +431,14 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <div class="row"><div>Block ads on this site<small>Off keeps the site exactly as its owner made it</small></div><button class="sw" id="sh-sitesw"></button></div>
     <div class="row"><div>Block pop-ups on this site<small>Turn off only for a site whose real windows (a player, a sign-in) get stopped</small></div><button class="sw" id="sh-popsw"></button></div>
   </div>
+  <div class="card glass" id="sh-pickcard"><h2>Hide something on this page</h2>
+    <div class="row"><div>Pick an element<small>Click an ad on the page and it stays hidden on this site, even when the page brings it back. Scroll to pick a bigger or smaller part</small></div><button class="pill" id="sh-pick">Pick</button></div>
+    <div id="sh-pick-hosts"></div>
+    <div id="sh-rules"></div>
+  </div>
+  <div class="card glass"><h2>Something still gets through?</h2>
+    <div class="row"><div>Diagnostics<small>What was blocked, what was not and why, for this tab. Export a report and send it</small></div><button class="pill ghost" id="sh-diag">Open diagnostics</button></div>
+  </div>
   <div class="card glass"><h2>Pause everywhere</h2>
     <div class="row"><div id="sh-pstate">Blocking is on</div>
       <div class="seg" id="sh-pause"><button data-m="15">15 min</button><button data-m="60">1 hour</button><button data-m="-1">Until restart</button><button data-m="0">Resume</button></div></div>
@@ -407,6 +448,19 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <div class="row"><div><small>Saved when you leave the box</small></div></div>
     <p class="note">Blocked scripts are swapped for harmless stand-ins, so most "disable your ad blocker" walls never notice. If one still does, turn blocking off for that site here.</p>
   </div>
+</div>
+
+<!-- diagnostics -->
+<div class="ov" id="ov-diag">
+  <h1><span>Diagnostics <span class="sub" id="dg-site"></span></span>
+    <span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="pill ghost" id="dg-clear">Clear and start over</button><button class="pill" id="dg-export">Export report</button><button class="pill close">Done</button></span></h1>
+  <div class="card glass"><h2>This tab</h2><div class="dkp" id="dg-kpi"></div><p class="note" id="dg-env"></p></div>
+  <div class="two">
+    <div class="card glass"><h2>Other sites this page loads from (not blocked)</h2><div id="dg-tp"></div><p class="note">An ad that still shows almost always comes from one of the top rows.</p></div>
+    <div class="card glass"><h2>Filter lists</h2><div id="dg-lists"></div></div>
+  </div>
+  <div class="card glass"><h2>Events, newest first</h2><div id="dg-ev"></div></div>
+  <p class="note">How to report: press "Clear and start over", reload the page, do what goes wrong (play the video, close the ad), then "Export report". The file has the addresses this tab loaded and Lemon's settings; no cookies, passwords, bookmarks or history.</p>
 </div>
 
 <!-- monitor -->
@@ -518,13 +572,16 @@ function applyLook(st){
   document.body.classList.toggle("vertical",st.tab_layout==="vertical");
 }
 function setOverlay(name,sub){
+  if(name==="search"){toggleTS(true);return}
   if(!name&&S&&S.locked)name="lock";
+  if(document.body.dataset.ov==="diag"&&name!=="diag"){clearInterval(diagTimer);send({cmd:"diagClose"})}
+  if(name==="diag"){clearInterval(diagTimer);send({cmd:"diagLive"});diagTimer=setInterval(()=>send({cmd:"diagLive"}),1500)}
   if(name)document.body.dataset.ov=name;else delete document.body.dataset.ov;
   send({cmd:"overlay",on:!!name,name:name||""});
-  if(name==="search"){$("q").value="";sel=0;siteSel.clear();textHits=new Map();renderSearch();setTimeout(()=>$("q").focus(),0)}
   if(name==="library")openLibrary(sub||libTab);
   if(name==="profiles"){send({cmd:"profiles"});fillProfile()}
   if(name==="lock")setTimeout(()=>$("lk-pw").focus(),0);
+  if(name==="shield"&&S){renderShield(S);renderPickCard(S)}
   if(name==="monitor")send({cmd:"monitor",range});
   if(name==="settings"&&S)fillSettings(S.settings);
 }
@@ -542,9 +599,9 @@ function render(s){
   fitTabs();}
   if(document.body.dataset.ov==="lock"&&!s.locked)setOverlay(null);
   else if(s.locked&&document.body.dataset.ov!=="lock")setOverlay("lock");
-  if(s.locked){const p=s.profile;$("lk-av").textContent=(p.name||"L")[0].toUpperCase();$("lk-av").style.background=p.color;$("lk-name").textContent=p.name}
+  if(s.locked){const p=s.profile;paintAv($("lk-av"),p);$("lk-name").textContent=p.name}
   $("star").classList.toggle("on",!!s.bm_on);$("star").innerHTML=s.bm_on?"&#x2605;":"&#x2606;";
-  const pr=s.profile;$("profb").textContent=(pr.name||"L")[0].toUpperCase();$("profb").style.background=pr.color;$("profb").title=`Profile: ${pr.name}`;
+  const pr=s.profile;paintAv($("profb"),pr);$("profb").title=`Profile: ${pr.name}`;
   renderBar();
   const a=s.tabs.find(t=>t.active);
   if(!editing){$("url").value=a&&!a.url.startsWith("about:")?a.url:""}
@@ -561,7 +618,9 @@ function render(s){
   renderShield(s);
   $("idmnote").textContent=s.idm_found?"Internet Download Manager found":"IDM is not installed on this PC";
   $("p-stats").textContent=`Bridge on 127.0.0.1:${s.bridge.port} · ${s.bridge.conns.toLocaleString()} connections · ${(s.bridge.down/1048576).toFixed(1)} MB down · ${s.bridge.failures} failed`;
-  if(document.body.dataset.ov==="search")renderSearch();
+  if(tsOpen)renderSearch();
+  document.documentElement.classList.toggle("mat-blur",s.material==="blur");
+  renderPickCard(s);
 }
 function renderShield(s){
   const a=s.adblock||{};const on=s.settings.adblock;
@@ -642,18 +701,18 @@ function askText(){
   textTimer=setTimeout(()=>{textSeq++;const ids=(S?S.tabs:[]).filter(inSites).map(t=>t.id);send({cmd:"searchText",q:$("q").value.replace(/"/g," "),seq:textSeq,ids})},280);
   renderSearch();
 }
-window.__textHit=m=>{if(m.seq!==textSeq)return;if(m.snip)textHits.set(m.id,m.snip);else textHits.delete(m.id);if(document.body.dataset.ov==="search")renderSearch()};
+window.__textHit=m=>{if(m.seq!==textSeq)return;if(m.snip)textHits.set(m.id,m.snip);else textHits.delete(m.id);if(tsOpen)renderSearch()};
 $("q").oninput=()=>{sel=0;closeArm=0;askText()};
 $("q").onkeydown=e=>{
   const m=flat;
   if(e.key==="ArrowDown"){sel=Math.min(sel+1,m.length-1);renderSearch();e.preventDefault()}
   else if(e.key==="ArrowUp"){sel=Math.max(sel-1,0);renderSearch();e.preventDefault()}
-  else if(e.key==="Enter"){if(m[sel])send({cmd:"selectTab",id:m[sel].id});else send({cmd:"navigateNew",url:$("q").value});setOverlay(null)}
-  else if(e.key==="Escape")setOverlay(null);
+  else if(e.key==="Enter"){if(m[sel])send({cmd:"selectTab",id:m[sel].id});else send({cmd:"navigateNew",url:$("q").value});toggleTS(false)}
+  else if(e.key==="Escape")toggleTS(false);
 };
 $("q-text").onclick=()=>{textOn=!textOn;$("q-text").classList.toggle("on",textOn);askText();$("q").focus()};
 $("q-closeall").onclick=()=>{
-  if(!closeArm||Date.now()-closeArm>3000){closeArm=Date.now();renderSearch();setTimeout(()=>{if(document.body.dataset.ov==="search")renderSearch()},3100);return}
+  if(!closeArm||Date.now()-closeArm>3000){closeArm=Date.now();renderSearch();setTimeout(()=>{if(tsOpen)renderSearch()},3100);return}
   closeArm=0;send({cmd:"closeTabs",ids:flat.map(t=>t.id)});
 };
 $("sitechips").addEventListener("click",e=>{const c=e.target.closest("[data-site]");if(!c)return;const k=c.dataset.site;
@@ -782,7 +841,7 @@ $("hlist").addEventListener("click",e=>{const row=e.target.closest("[data-hu]");
 /* ---- profiles ---- */
 let PF=[];
 const PCOLORS=["#C7F24E","#7FE3B5","#9AD1FF","#B892FF","#FF8FB1","#ECBA48","#F5E663","#FF8A5B"];
-window.__profiles=list=>{PF=list;$("proflist").innerHTML=list.map(p=>`<div class="prof"><span class="av" style="background:${esc(p.color)}">${letter(p.name)}</span>
+window.__profiles=list=>{PF=list;$("proflist").innerHTML=list.map(p=>`<div class="prof"><span class="av" style="${avStyle(p)}">${p.image?"":esc(avText(p))}</span>
   <div class="n">${esc(p.name)}${p.has_pw?" &#x1f512;":""}<small>${p.current?"This window":p.running?"Open in another window":"Closed"}</small></div>
   <button class="pill sm ${p.current?"ghost":""}" data-pfopen="${esc(p.id)}">${p.current?"New window":"Open"}</button>
   ${p.current||p.id==="default"?"":`<input type="password" class="txt" style="width:130px;display:${p.has_pw?"":"none"}" placeholder="Its password" data-pfpw="${esc(p.id)}"><button class="pill sm ghost" data-pfdel="${esc(p.id)}" style="color:var(--berry)">Delete</button>`}</div>`).join("")};
@@ -791,7 +850,9 @@ function fillProfile(){if(!S)return;const p=S.profile;
   $("pf-colors").innerHTML=PCOLORS.map(c=>`<button class="sw8" data-pfc="${c}" style="background:${c};${p.color===c?"box-shadow:0 0 0 2px var(--text)":""}"></button>`).join("");
   $("pf-old").style.display=p.has_pw?"":"none";$("pf-pwdel").style.display=p.has_pw?"":"none";
   $("pf-pwnote").textContent=p.has_pw?"Set. Type the current one to change or remove it":"None. Anyone using this PC can open this profile";
-  $("pf-lockpriv").classList.toggle("on",!!p.lock_private);$("pf-locknow").disabled=!p.has_pw;$("pf-locknow").style.opacity=p.has_pw?1:.5;}
+  $("pf-lockpriv").classList.toggle("on",!!p.lock_private);
+  paintAv($("av-prev"),p);if(document.activeElement!==$("av-init"))$("av-init").value=p.initials||"";$("av-font").value=p.font||"";
+  $("av-fg").value=/^#[0-9a-f]{6}$/i.test(p.fg||"")?p.fg:(luminance(p.color||"#C7F24E")>.55?"#0b0b12":"#ffffff");$("av-bg").value=/^#[0-9a-f]{6}$/i.test(p.color||"")?p.color:"#c7f24e";$("av-noimg").style.display=p.image?"":"none";$("pf-locknow").disabled=!p.has_pw;$("pf-locknow").style.opacity=p.has_pw?1:.5;}
 window.__pwSaved=()=>{["pf-old","pf-new1","pf-new2"].forEach(i=>$(i).value="")};
 window.__lockFail=()=>{for(const id of ["lockbox","lib-locked"]){const b=$(id);b.classList.remove("shake");void b.offsetWidth;b.classList.add("shake")}};
 $("proflist").addEventListener("click",e=>{const o=e.target.closest("[data-pfopen]"),d=e.target.closest("[data-pfdel]");
@@ -808,14 +869,72 @@ $("pf-locknow").onclick=()=>{if(S.profile.has_pw)send({cmd:"lockProfile"})};
 $("lk-go").onclick=()=>{send({cmd:"unlock",pw:$("lk-pw").value});$("lk-pw").value=""};
 $("lk-pw").onkeydown=e=>{if(e.key==="Enter")$("lk-go").click()};
 
+/* ---- profile picture ---- */
+const avText=p=>(p.initials||(p.name||"L").trim().slice(0,1)).toUpperCase();
+function avStyle(p){const fg=p.fg||(luminance(/^#[0-9a-f]{6}$/i.test(p.color||"")?p.color:"#C7F24E")>.55?"#0B0B12":"#FFFFFF");
+  return p.image?`background:url('${p.image}') center/cover`:`background:${esc(p.color)};color:${esc(fg)};font-family:${p.font?`'${esc(p.font)}',`:""}'Segoe UI',sans-serif`}
+function paintAv(el,p){el.setAttribute("style",avStyle(p));el.textContent=p.image?"":avText(p)}
+const avSend=extra=>{const p=S.profile;send(Object.assign({cmd:"profileAvatar",initials:$("av-init").value,font:$("av-font").value,fg:$("av-fg").value,image:p.image||""},extra||{}))};
+$("av-init").onchange=()=>avSend();$("av-font").onchange=()=>avSend();$("av-fg").onchange=()=>avSend();
+$("av-bg").onchange=e=>send({cmd:"profileColor",color:e.target.value});
+$("av-noimg").onclick=()=>avSend({image:""});
+$("av-file").onchange=e=>{const f=e.target.files[0];e.target.value="";if(!f)return;const img=new Image();const url=URL.createObjectURL(f);
+  img.onload=()=>{const c=document.createElement("canvas");c.width=c.height=96;const x=c.getContext("2d");const m=Math.min(img.width,img.height);
+    x.drawImage(img,(img.width-m)/2,(img.height-m)/2,m,m,0,0,96,96);URL.revokeObjectURL(url);avSend({image:c.toDataURL("image/jpeg",.85)})};
+  img.onerror=()=>toast("That file is not a picture Lemon can read");img.src=url};
+
+/* ---- tab search card ---- */
+let tsOpen=false;
+function toggleTS(open){
+  if(open===undefined)open=!tsOpen;
+  if(document.body.dataset.ov&&open)setOverlay(null);
+  tsOpen=open;const el=$("tsearch");$("tsb").classList.toggle("open",open);$("srch").classList.toggle("on",open);
+  if(open){$("q").value="";sel=0;siteSel.clear();textHits=new Map();closeArm=0;el.classList.add("show");renderSearch();requestAnimationFrame(()=>el.classList.add("in"));setTimeout(()=>$("q").focus(),0)}
+  else{el.classList.remove("in");setTimeout(()=>{if(!tsOpen){el.classList.remove("show");reportChrome()}},200)}
+  reportChrome();
+}
+
+/* ---- shield: picker and own rules ---- */
+function renderPickCard(s){
+  if(document.body.dataset.ov!=="shield")return;
+  const hosts=s.pick_hosts||[];
+  $("sh-pick-hosts").innerHTML=hosts.length?`<p class="note" style="margin:8px 0 2px">Hidden. It came from these other sites. Block them too so it cannot load at all:</p>`+
+    hosts.map(h=>`<button class="pill sm" data-bh="${esc(h)}">Block ${esc(h)} here</button><button class="pill sm ghost" data-bha="${esc(h)}">everywhere</button>`).join("")+`<button class="pill sm ghost" id="sh-pickdone">No thanks</button>`:"";
+  const rules=s.custom_rules||[];
+  $("sh-rules").innerHTML=rules.length?`<p class="note" style="margin:10px 0 2px">Your rules for this site</p>`+rules.map(r=>`<div class="rule"><span>${esc(r.replace("##","  hide  ").replace("|","  block  "))}</span><button class="pill sm ghost" data-rmrule="${esc(r)}">Remove</button></div>`).join(""):"";
+}
+$("sh-pick").onclick=()=>send({cmd:"pickStart"});
+$("sh-diag").onclick=()=>setOverlay("diag");
+$("ov-shield").addEventListener("click",e=>{const g=k=>e.target.closest(k);let c;
+  if(c=g("[data-bh]")){send({cmd:"blockHost",host:c.dataset.bh});return}
+  if(c=g("[data-bha]")){send({cmd:"blockHost",host:c.dataset.bha,all:true});return}
+  if(c=g("[data-rmrule]")){send({cmd:"customRemove",line:c.dataset.rmrule});return}
+  if(g("#sh-pickdone"))send({cmd:"pickDone"});});
+
+/* ---- diagnostics ---- */
+let diagTimer=0;
+const BAD=/^(NET_BLOCK|NET_USER|NET_STANDIN|POP_(?!ALLOW)|TAB_AD|NAV_)/,OKC=/^(POP_ALLOW|SCRIPTLET|GUARD_FRAME|COSMETIC|PICK)/;
+window.__diag=d=>{
+  if(document.body.dataset.ov!=="diag")return;
+  $("dg-site").textContent=d.site||"";
+  $("dg-kpi").innerHTML=[["Requests",d.requests],["Blocked",d.blocked],["Stand-ins",d.standins],["Windows blocked",d.popups_blocked],["Windows allowed",d.popups_allowed],["Frames guarded",(d.frames_with_guard||[]).length]].map(([l,v])=>`<div><b>${(v||0).toLocaleString()}</b><span>${l}</span></div>`).join("");
+  $("dg-env").textContent=`Engine: ${d.engine} · Requests seen: ${d.interceptor}`;
+  $("dg-tp").innerHTML=(d.third_party||[]).map(t=>`<div class="tp"><span>${esc(t.site)}</span><small style="color:var(--muted)">${Object.entries(t.kinds).map(([k,n])=>`${k} ${n}`).join(" · ")}</small><b>${t.n}</b></div>`).join("")||`<p class="note">Nothing yet. Reload the page.</p>`;
+  const L=(d.lists&&d.lists.lists)||[];
+  $("dg-lists").innerHTML=L.length?L.map(l=>`<div class="tp"><span title="${esc(l.url)}">${esc(l.url.split("/").pop())}</span><small style="color:${l.ok?"var(--muted)":"var(--berry)"}">${l.ok?`${l.lines.toLocaleString()} lines${l.from&&l.from!==l.url?" (mirror)":""}`:esc(l.error||"failed")}</small></div>`).join(""):`<p class="note">No compile recorded yet. The lists download in the background after the first start.</p>`;
+  $("dg-ev").innerHTML=(d.events||[]).map(e=>`<div class="evt"><span class="tm">${(e.ms/1000).toFixed(1)}s</span><span class="c ${BAD.test(e.code)?"bad":OKC.test(e.code)?"ok":""}">${esc(e.code)}</span><span class="u" title="${esc(e.url)}">${esc(e.url)}</span>${e.info?`<span class="i">${esc(e.info)}</span>`:""}</div>`).join("")||`<p class="note">No events for this tab yet.</p>`;
+};
+$("dg-export").onclick=()=>send({cmd:"diagExport"});
+$("dg-clear").onclick=()=>send({cmd:"diagClear"});
+
 /* ---- where the page area starts ---- */
 let _cy=-1;
 function reportChrome(){
-  let y=0;for(const id of ["tool","bmbar","stats"]){const el=$(id);if(!el||getComputedStyle(el).display==="none")continue;y=Math.max(y,el.getBoundingClientRect().bottom)}
+  let y=0;for(const id of ["tool","bmbar","stats","tsearch"]){const el=$(id);if(!el||getComputedStyle(el).display==="none")continue;y=Math.max(y,el.getBoundingClientRect().bottom)}
   y=Math.ceil(y+7);if(y>20&&y!==_cy){_cy=y;send({cmd:"chromeH",y})}
 }
 new ResizeObserver(()=>reportChrome()).observe($("chrome"));
-for(const id of ["tool","bmbar","stats"])new ResizeObserver(()=>reportChrome()).observe($(id));
+for(const id of ["tool","bmbar","stats","tsearch"])new ResizeObserver(()=>reportChrome()).observe($(id));
 
 /* ---- monitor ---- */
 function renderMonitor(m){
@@ -851,7 +970,7 @@ document.addEventListener("click",e=>{
     if(c.closest("#tabs")&&Date.now()-lastClose<450)return;
     lastClose=Date.now();send({cmd:"closeTab",id:+c.dataset.close});return}
   if(c=g(".tab")){send({cmd:"selectTab",id:+c.dataset.id});return}
-  if(c=g(".res")){send({cmd:"selectTab",id:+c.dataset.id});setOverlay(null);return}
+  if(c=g(".res")){send({cmd:"selectTab",id:+c.dataset.id});toggleTS(false);return}
   if(c=g("[data-theme-k]")){const k=c.dataset.themeK;const p={theme:k};const d=THEMES.find(x=>x[0]===k);if(d)p.accent=d[3];set(p);return}
   if(c=g("[data-acc]")){set({accent:c.dataset.acc});return}
   if(c=g("[data-l]")){set({tab_layout:c.dataset.l});return}
@@ -887,7 +1006,7 @@ $("pxport").onkeydown=e=>{if(e.key==="Enter"){const v=+e.target.value;if(v>0&&v<
 $("back").onclick=()=>send({cmd:"back"});$("fwd").onclick=()=>send({cmd:"forward"});$("rel").onclick=()=>send({cmd:"reload"});
 $("gear").onclick=()=>setOverlay("settings");
 $("mon").onclick=()=>setOverlay("monitor");
-$("srch").onclick=()=>setOverlay("search");
+$("srch").onclick=()=>toggleTS();$("tsb").onclick=()=>toggleTS();$("ts-close").onclick=()=>toggleTS(false);
 $("extb").onclick=()=>setOverlay("ext");
 $("splitb").onclick=()=>send({cmd:"split"});
 $("export").onclick=()=>send({cmd:"exportReport"});
@@ -897,7 +1016,7 @@ u.onblur=()=>{editing=false};
 u.onkeydown=e=>{if(e.key==="Enter"){send({cmd:"navigate",url:u.value});u.blur()}else if(e.key==="Escape"){u.blur();if(S)render(S)}};
 document.addEventListener("keydown",e=>{
   const k=e.key.toLowerCase();
-  if(e.ctrlKey&&e.shiftKey&&k==="a"){e.preventDefault();setOverlay("search")}
+  if(e.ctrlKey&&e.shiftKey&&k==="a"){e.preventDefault();toggleTS()}
   else if(e.ctrlKey&&e.shiftKey&&k==="s"){e.preventDefault();send({cmd:"split"})}
   else if(e.ctrlKey&&e.shiftKey&&k==="b"){e.preventDefault();if(S)set({show_bookmarks_bar:!S.settings.show_bookmarks_bar})}
   else if(e.ctrlKey&&e.shiftKey&&k==="o"){e.preventDefault();setOverlay("library","bookmarks")}
@@ -909,7 +1028,8 @@ document.addEventListener("keydown",e=>{
   else if(e.ctrlKey&&k==="l"){e.preventDefault();u.focus()}
   else if(e.ctrlKey&&k==="tab"){e.preventDefault();send({cmd:"cycle",dir:e.shiftKey?-1:1})}
   else if(k==="f5"||(e.ctrlKey&&k==="r")){e.preventDefault();send({cmd:"reload"})}
-  else if(k==="escape"&&document.body.dataset.ov&&!["search","lock"].includes(document.body.dataset.ov))setOverlay(null);
+  else if(k==="escape"&&tsOpen&&!document.body.dataset.ov)toggleTS(false);
+  else if(k==="escape"&&document.body.dataset.ov&&document.body.dataset.ov!=="lock")setOverlay(null);
 });
 /* ---- usage card ---- */
 let L=null,statsOpen=false,_lastH=-1;

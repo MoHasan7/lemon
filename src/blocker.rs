@@ -34,6 +34,10 @@ fn with_resources(mut engine: Engine) -> Engine {
 /// When blocking applies: switched on, not paused, and the page's site is
 /// not on the allow list. Shared by every tab.
 pub struct Gate {
+    /// picker rules: site -> selectors
+    pub hide: std::cell::RefCell<std::collections::HashMap<String, Vec<String>>>,
+    /// picker rules: site ("*" = all) -> blocked domains
+    pub block: std::cell::RefCell<std::collections::HashMap<String, Vec<String>>>,
     pub on: std::cell::Cell<bool>,
     /// unix seconds; u64::MAX = paused until Lemon restarts
     pub paused_until: std::cell::Cell<u64>,
@@ -46,6 +50,8 @@ pub struct Gate {
 impl Gate {
     pub fn new(on: bool, allow: &[String], popups: bool, popup_allow: &[String]) -> Self {
         Gate {
+            hide: Default::default(),
+            block: Default::default(),
             on: std::cell::Cell::new(on),
             paused_until: std::cell::Cell::new(0),
             allow: std::cell::RefCell::new(allow.iter().map(|h| site_key(h)).collect()),
@@ -56,6 +62,35 @@ impl Gate {
     /// pop-up blocking applies on this page
     pub fn popups_for(&self, page_url: &str) -> bool {
         self.popups.get() && self.applies_to(page_url) && !self.popup_allow.borrow().contains(&site_key(page_url))
+    }
+    pub fn set_custom(&self, hide: &[String], block: &[String]) {
+        let mut h: std::collections::HashMap<String, Vec<String>> = Default::default();
+        for l in hide {
+            if let Some((site, sel)) = l.split_once("##") {
+                h.entry(site_key(site)).or_default().push(sel.to_string());
+            }
+        }
+        let mut b: std::collections::HashMap<String, Vec<String>> = Default::default();
+        for l in block {
+            if let Some((site, d)) = l.split_once('|') {
+                let k = if site == "*" { "*".to_string() } else { site_key(site) };
+                b.entry(k).or_default().push(d.trim().trim_start_matches("www.").to_ascii_lowercase());
+            }
+        }
+        *self.hide.borrow_mut() = h;
+        *self.block.borrow_mut() = b;
+    }
+    /// picker selectors for a page
+    pub fn custom_css(&self, page_url: &str) -> Vec<String> {
+        self.hide.borrow().get(&site_key(page_url)).cloned().unwrap_or_default()
+    }
+    /// a domain the user blocked with the picker, for this page
+    pub fn user_blocked(&self, url: &str, page_url: &str) -> bool {
+        let host = site_key(url);
+        let b = self.block.borrow();
+        [site_key(page_url), "*".to_string()].iter().any(|k| {
+            b.get(k).is_some_and(|ds| ds.iter().any(|d| host == *d || host.ends_with(&format!(".{d}"))))
+        })
     }
     /// sites where the in-page pop-up guard stays out (JSON array)
     pub fn guard_off_json(&self) -> String {
@@ -114,6 +149,50 @@ pub fn load_cached() -> Option<(Engine, bool)> {
     Some((engine, stale))
 }
 
+/// Download result of every list in the last compile.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+pub struct ListStatus {
+    pub url: String,
+    /// the address that answered (a mirror when the main one failed)
+    pub from: String,
+    pub ok: bool,
+    pub bytes: usize,
+    pub lines: usize,
+    pub error: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+pub struct CompileStatus {
+    pub at: u64,
+    pub lists: Vec<ListStatus>,
+    pub engine_kb: usize,
+}
+
+fn status_path() -> PathBuf {
+    crate::settings::root_dir().join("adblock-lists.json")
+}
+
+pub fn last_status() -> CompileStatus {
+    std::fs::read(status_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// the cached engine was compiled from a different set of lists
+pub fn lists_changed(lists: &[String]) -> bool {
+    let st = last_status();
+    let mut a: Vec<&String> = st.lists.iter().map(|l| &l.url).collect();
+    let mut b: Vec<&String> = lists.iter().collect();
+    a.sort();
+    b.sort();
+    a != b
+}
+
+/// GitHub copies of the AdGuard lists, for networks where adtidy.org fails
+fn mirror(url: &str) -> Option<String> {
+    url.strip_prefix("https://filters.adtidy.org/extension/ublock/filters/").map(|f| {
+        format!("https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/{f}")
+    })
+}
+
 /// Download every list, compile, write the cache and return the serialized
 /// engine. Runs on a worker thread. Lists that fail to download are skipped.
 /// Downloads go through Lemon's proxy bridge, so they follow the user's
@@ -129,16 +208,34 @@ pub fn build_serialized(lists: &[String], bridge_port: u16) -> Option<Vec<u8>> {
         .into();
     let mut set = FilterSet::new(false);
     let mut any = false;
+    let mut status = CompileStatus { at: crate::telemetry::now(), ..Default::default() };
     for url in lists {
-        let text = agent
-            .get(url)
-            .call()
-            .ok()
-            .and_then(|mut r| r.body_mut().with_config().limit(64 * 1024 * 1024).read_to_string().ok());
+        let mut st = ListStatus { url: url.clone(), ..Default::default() };
+        let mut text = None;
+        for from in std::iter::once(url.clone()).chain(mirror(url)) {
+            match agent.get(&from).call() {
+                Ok(mut r) => match r.body_mut().with_config().limit(64 * 1024 * 1024).read_to_string() {
+                    Ok(t) if t.len() > 200 => {
+                        st.from = from;
+                        text = Some(t);
+                        break;
+                    }
+                    Ok(_) => st.error = "empty answer".into(),
+                    Err(e) => st.error = e.to_string(),
+                },
+                Err(e) => st.error = e.to_string(),
+            }
+        }
         if let Some(text) = text {
+            st.ok = true;
+            st.error.clear();
+            st.bytes = text.len();
+            st.lines = text.lines().count();
             set.add_filter_list(text, ParseOptions::default());
             any = true;
         }
+        crate::log(&format!("adblock list {}: {}", url, if st.ok { format!("{} lines", st.lines) } else { st.error.clone() }));
+        status.lists.push(st);
     }
     if !any {
         return None;
@@ -147,6 +244,10 @@ pub fn build_serialized(lists: &[String], bridge_port: u16) -> Option<Vec<u8>> {
     let bytes = engine.serialize();
     drop(engine);
     let _ = std::fs::write(cache_path(), &bytes);
+    status.engine_kb = bytes.len() / 1024;
+    if let Ok(j) = serde_json::to_vec_pretty(&status) {
+        let _ = std::fs::write(status_path(), j);
+    }
     Some(bytes)
 }
 
@@ -260,24 +361,32 @@ pub fn cosmetic_script(engine: &Engine, url: &str) -> Option<String> {
 /// the page's own scripts; 0.2.x ran them at DOMContentLoaded, which is why
 /// pop-unders on video sites got through. The script only runs on documents
 /// of the same site, because it stays registered for the tab's later pages.
-pub fn early_scriptlets(engine: &Engine, url: &str) -> Option<String> {
+pub fn early_scriptlets(engine: &Engine, url: &str, extra_css: &[String]) -> Option<(String, usize, usize)> {
     let res = engine.url_cosmetic_resources(url);
-    if res.injected_script.is_empty() {
+    let mut sel: Vec<&str> = res.hide_selectors.iter().map(|s| s.as_str()).take(4000).collect();
+    sel.extend(extra_css.iter().map(|s| s.as_str()));
+    if res.injected_script.is_empty() && sel.is_empty() {
         return None;
     }
     let site = serde_json::to_string(&site_key(url)).ok()?;
-    Some(format!(
+    // one rule per selector: a selector the engine does not understand only
+    // drops its own rule, not the whole sheet
+    let css = serde_json::to_string(&sel.iter().map(|s| format!("{s}{{display:none!important}}")).collect::<Vec<_>>()).ok()?;
+    let js = format!(
         "(function(){{const h=location.hostname.replace(/^www\\./,'');const s={site};if(h!==s&&!h.endsWith('.'+s))return;\
-try{{Object.defineProperty(window,'__lsl',{{value:1}})}}catch(e){{}}\
+const C={css};if(C.length){{const add=()=>{{const st=document.createElement('style');st.setAttribute('data-lemon','');(document.head||document.documentElement).appendChild(st);for(const r of C){{try{{st.sheet.insertRule(r,st.sheet.cssRules.length)}}catch(e){{}}}}}};if(document.documentElement)add();else document.addEventListener('readystatechange',add,{{once:true}});}}\
+if(!{has_js})return;try{{Object.defineProperty(window,'__lsl',{{value:1}})}}catch(e){{}}\
 const scriptletGlobals={{}};\n{}\n}})();",
-        res.injected_script
-    ))
+        res.injected_script,
+        has_js = !res.injected_script.is_empty()
+    );
+    Some((js, res.injected_script.len(), sel.len()))
 }
 
 /// Generic cosmetic rules (`##.ad-banner`) for the classes and ids the page
 /// actually uses, the way Brave applies them, instead of shipping all of
 /// them to every page.
-pub fn generic_css(engine: &Engine, url: &str, classes: &[String], ids: &[String]) -> Option<String> {
+pub fn generic_css(engine: &Engine, url: &str, classes: &[String], ids: &[String]) -> Option<(String, usize)> {
     let res = engine.url_cosmetic_resources(url);
     if res.generichide {
         return None;
@@ -286,10 +395,14 @@ pub fn generic_css(engine: &Engine, url: &str, classes: &[String], ids: &[String
     if sel.is_empty() {
         return None;
     }
+    let n = sel.len();
     let css = format!("{}{{display:none!important}}", sel.join(","));
-    Some(format!(
-        "(()=>{{const s=document.createElement('style');s.textContent={};(document.head||document.documentElement).appendChild(s);}})();",
-        serde_json::to_string(&css).ok()?
+    Some((
+        format!(
+            "(()=>{{const s=document.createElement('style');s.textContent={};(document.head||document.documentElement).appendChild(s);}})();",
+            serde_json::to_string(&css).ok()?
+        ),
+        n,
     ))
 }
 

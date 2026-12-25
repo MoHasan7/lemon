@@ -20,6 +20,7 @@
 
 mod blocker;
 mod crx;
+mod diag;
 mod proxy;
 mod settings;
 mod store;
@@ -67,7 +68,41 @@ const bg = e => {
 };
 addEventListener('click', bg, true); addEventListener('auxclick', bg, true);
 // pop-ups stopped inside frames are counted here
-addEventListener('message', e => { const d = e.data; if (d && d.__lemonPop === 1) send({t:'pop', u:String(d.u || '').slice(0, 300)}); });
+addEventListener('message', e => { const d = e.data; if (!d) return;
+  if (d.__lemonPop === 1) send({t:'pop', u:String(d.u || '').slice(0, 300), r:String(d.r || ''), h:String(d.h || '')});
+  else if (d.__lemonPop === 2) send({t:'guard', h:String(d.h || '')}); });
+// element picker: hover shows what would be hidden, click hides it on this site
+window.__lemonPick = () => {
+  if (window.__lpOn) return; window.__lpOn = 1;
+  const box = document.createElement('div'), tip = document.createElement('div');
+  box.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;background:rgba(199,242,78,.25);outline:2px solid #C7F24E;border-radius:4px;transition:all .06s';
+  tip.style.cssText = 'position:fixed;z-index:2147483647;left:50%;top:10px;transform:translateX(-50%);background:#0E1A13;color:#EEF7E8;font:600 13px Segoe UI,sans-serif;padding:8px 14px;border-radius:99px;box-shadow:0 4px 20px rgba(0,0,0,.4);pointer-events:none';
+  tip.textContent = 'Click the ad to hide it · scroll wheel: bigger / smaller · Esc: cancel';
+  document.documentElement.append(box, tip);
+  let cur = null, base = null, up = 0;
+  const show = el => { cur = el; if (!el) { box.style.display = 'none'; return; } const r = el.getBoundingClientRect(); Object.assign(box.style, {display:'block', left:r.left + 'px', top:r.top + 'px', width:r.width + 'px', height:r.height + 'px'}); };
+  const pick = (x, y) => { box.style.display = 'none'; let el = document.elementFromPoint(x, y); box.style.display = 'block'; return el; };
+  const lift = () => { let el = base; for (let i = 0; i < up && el && el.parentElement && el.parentElement !== document.body; i++) el = el.parentElement; show(el); };
+  const move = e => { base = pick(e.clientX, e.clientY); up = 0; lift(); };
+  const wheel = e => { e.preventDefault(); up = Math.max(0, up + (e.deltaY < 0 ? 1 : -1)); lift(); };
+  const ok = c => c.length < 40 && !/\d{3,}/.test(c) && /^[a-zA-Z_-][\w-]*$/.test(c);
+  const part = el => { let s = el.tagName.toLowerCase(); if (el.id && ok(el.id)) return {s:'#' + CSS.escape(el.id), id:1};
+    const cls = [...el.classList].filter(ok).slice(0, 3); if (cls.length) s += cls.map(c => '.' + CSS.escape(c)).join('');
+    else if (el.tagName === 'IFRAME' && el.src) { try { s += '[src*="' + new URL(el.src).hostname + '"]'; } catch (e) {} }
+    return {s}; };
+  const selector = el => { const parts = []; for (let n = el; n && n !== document.documentElement && n !== document.body && parts.length < 5; n = n.parentElement) {
+      const p = part(n); parts.unshift(p.s); const sel = parts.join(' > ');
+      try { if (p.id || document.querySelectorAll(sel).length === 1) return sel; } catch (e) {} }
+    return parts.join(' > '); };
+  const hosts = el => { const out = new Set(); const add = u => { try { const h = new URL(u, location.href).hostname; if (h && h !== location.hostname) out.add(h); } catch (e) {} };
+    for (const n of [el, ...el.querySelectorAll('iframe,a[href],img,script,video,source')].slice(0, 200)) { add(n.src || n.href || ''); }
+    for (let n = el.parentElement; n; n = n.parentElement) if (n.tagName === 'A' && n.href) add(n.href);
+    return [...out].slice(0, 6); };
+  const done = () => { window.__lpOn = 0; removeEventListener('mousemove', move, true); removeEventListener('wheel', wheel, {capture:true}); removeEventListener('click', click, true); removeEventListener('keydown', key, true); box.remove(); tip.remove(); };
+  const click = e => { e.preventDefault(); e.stopImmediatePropagation(); const el = cur; done(); if (el) { const sel = selector(el); el.style.setProperty('display', 'none', 'important'); send({t:'pick', sel, hosts:hosts(el)}); } };
+  const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); } };
+  addEventListener('mousemove', move, true); addEventListener('wheel', wheel, {capture:true, passive:false}); addEventListener('click', click, true); addEventListener('keydown', key, true);
+};
 // the classes and ids the page uses, for the generic hiding rules
 const seenC = new Set(), seenI = new Set(); let qc = [], qi = [], timer = 0;
 const add = el => {
@@ -98,16 +133,26 @@ if (OFF.some(s => site(s) === TOP)) return;
 const SIGNIN = /(^|\.)(google\.com|youtube\.com|facebook\.com|apple\.com|microsoftonline\.com|live\.com|microsoft\.com|github\.com|twitter\.com|x\.com|discord\.com|paypal\.com|stripe\.com|telegram\.org|t\.me|linkedin\.com|whatsapp\.com|reddit\.com|pinterest\.com)$/;
 const mine = h => { const s = site(h); return s === HERE || s === TOP; };
 const httpish = u => u.protocol === 'http:' || u.protocol === 'https:';
-let last = {t:0, a:null, b:false, el:null};
+let last = {t:0, a:null, b:false, el:null, x:0, y:0};
 const cover = el => { try { const cs = getComputedStyle(el); if (+cs.opacity < 0.15 || cs.visibility === 'hidden') return true;
   const r = el.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
   const w = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0)), h = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
   return w * h > 0.5 * vw * vh; } catch (e) { return false; } };
-const report = u => { try { (window.top || window).postMessage({__lemonPop:1, u:String(u)}, '*'); } catch (e) {} };
+const report = (u, r) => { try { (window.top || window).postMessage({__lemonPop:1, u:String(u), r:r || '', h:location.hostname}, '*'); } catch (e) {} };
+try { (window.top || window).postMessage({__lemonPop:2, h:location.hostname}, '*'); } catch (e) {}
+// An invisible layer over a player that opens an ad on every click is made
+// click-through, and the click goes on to what is under it (play, seek...).
+const passThrough = (el, x, y) => {
+  if (!el || el === document.body || el === document.documentElement || el.tagName === 'VIDEO') return;
+  try { el.style.setProperty('pointer-events', 'none', 'important'); } catch (e) { return; }
+  const under = document.elementFromPoint(x, y);
+  if (under && under !== el) { for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
+    try { under.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, {bubbles:true, cancelable:true, composed:true, clientX:x, clientY:y, view:window})); } catch (e) {} }
+};
 const BTN = 'button,[role=button],input[type=submit],input[type=button],input[type=image],summary,label';
 const mark = (el, path) => { const a = path.find(n => n && n.tagName === 'A' && n.href) || null;
-  const b = !!path.find(n => n && n.nodeType === 1 && n.matches && n.matches(BTN)); last = {t:Date.now(), a, b, el}; };
-addEventListener('pointerdown', e => { if (e.isTrusted) { const p = e.composedPath ? e.composedPath() : [e.target]; mark(p[0], p); } }, true);
+  const b = !!path.find(n => n && n.nodeType === 1 && n.matches && n.matches(BTN)); last = {t:Date.now(), a, b, el, x:last.x, y:last.y}; };
+addEventListener('pointerdown', e => { if (e.isTrusted) { const p = e.composedPath ? e.composedPath() : [e.target]; mark(p[0], p); last.x = e.clientX; last.y = e.clientY; } }, true);
 addEventListener('keydown', e => { if (e.isTrusted && (e.key === 'Enter' || e.key === ' ')) { const el = document.activeElement; if (el) { const p = []; for (let n = el; n; n = n.parentElement) p.push(n); mark(el, p); } } }, true);
 const judge = url => {
   let u; try { u = new URL(url === undefined || url === null || url === '' ? 'about:blank' : String(url), location.href); } catch (e) { return false; }
@@ -120,9 +165,25 @@ const judge = url => {
   return SIGNIN.test(u.hostname) && !!(last.a || last.b);
 };
 const realOpen = window.open;
-const guarded = function (url) { if (judge(url)) { last.t = 0; return realOpen.apply(window, arguments); } report(url || 'about:blank'); return null; };
+const guarded = function (url) {
+  if (judge(url)) { last.t = 0; return realOpen.apply(window, arguments); }
+  const recent = Date.now() - last.t < 1200;
+  report(url || 'about:blank', !recent ? 'no click' : (last.el && cover(last.el) && !last.a && !last.b) ? 'click on an invisible layer' : 'click opened another site');
+  if (recent && last.el && !last.a && !last.b && cover(last.el)) passThrough(last.el, last.x, last.y);
+  return null; };
 const patch = w => { try { if (w && w.open !== guarded) Object.defineProperty(w, 'open', {get() { return guarded; }, set(v) {}, configurable:false}); } catch (e) {} };
 patch(window);
+// frames added by script get the guard at once, so frames[0].open() is covered too
+const patchFrames = n => { try { if (!n || n.nodeType !== 1) return; const list = n.tagName === 'IFRAME' || n.tagName === 'FRAME' ? [n] : n.querySelectorAll ? n.querySelectorAll('iframe,frame') : [];
+  for (const f of list) { try { patch(f.contentWindow); } catch (e) {} } } catch (e) {} };
+for (const [proto, names] of [[Node.prototype, ['appendChild', 'insertBefore', 'replaceChild']], [Element.prototype, ['append', 'prepend', 'after', 'before', 'replaceWith', 'insertAdjacentElement']]]) {
+  for (const name of names) { const orig = proto[name]; if (typeof orig !== 'function') continue;
+    Object.defineProperty(proto, name, {configurable:true, writable:true, value:function (...a) { const r = orig.apply(this, a); for (const x of a) patchFrames(x); return r; }}); }
+}
+for (const name of ['innerHTML', 'outerHTML']) { const d = Object.getOwnPropertyDescriptor(Element.prototype, name); if (!d || !d.set) continue;
+  Object.defineProperty(Element.prototype, name, {configurable:true, enumerable:d.enumerable, get:d.get, set(v) { const p = this.parentNode; d.set.call(this, v); patchFrames(name === 'innerHTML' ? this : p); }}); }
+{ const ia = Element.prototype.insertAdjacentHTML; Element.prototype.insertAdjacentHTML = function (pos, html) { const r = ia.call(this, pos, html); patchFrames(this.parentNode || this); return r; }; }
+new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) patchFrames(n); }).observe(document, {childList:true, subtree:true});
 for (const prop of ['contentWindow', 'contentDocument']) {
   const d = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, prop);
   if (d && d.get) Object.defineProperty(HTMLIFrameElement.prototype, prop, {configurable:true, enumerable:d.enumerable, get() {
@@ -134,14 +195,15 @@ addEventListener('click', e => {
   const p = e.composedPath ? e.composedPath() : [e.target];
   const a = p.find(n => n && n.tagName === 'A' && n.href); if (!a) return;
   const u = crossLink(a); if (!u) return;
-  if (e.isTrusted ? cover(a) : newWin(a)) { e.preventDefault(); e.stopImmediatePropagation(); report(u.href); }
+  if (e.isTrusted ? cover(a) : newWin(a)) { e.preventDefault(); e.stopImmediatePropagation(); report(u.href, e.isTrusted ? 'invisible full-page link' : 'link clicked by a script');
+    if (e.isTrusted) passThrough(a, e.clientX, e.clientY); }
 }, true);
 const aclick = HTMLAnchorElement.prototype.click;
-HTMLAnchorElement.prototype.click = function () { if (!this.isConnected) { const u = crossLink(this); if (u) { report(u.href); return; } } return aclick.call(this); };
+HTMLAnchorElement.prototype.click = function () { if (!this.isConnected || (newWin(this) && Date.now() - last.t > 1200)) { const u = crossLink(this); if (u) { report(u.href, 'link clicked by a script'); return; } } return aclick.call(this); };
 const disp = EventTarget.prototype.dispatchEvent;
-EventTarget.prototype.dispatchEvent = function (ev) { try { if (ev && ev.type === 'click' && this instanceof HTMLAnchorElement && !this.isConnected) { const u = crossLink(this); if (u) { report(u.href); return false; } } } catch (e) {} return disp.call(this, ev); };
+EventTarget.prototype.dispatchEvent = function (ev) { try { if (ev && ev.type === 'click' && this instanceof HTMLAnchorElement && !this.isConnected) { const u = crossLink(this); if (u) { report(u.href, 'link clicked by a script'); return false; } } } catch (e) {} return disp.call(this, ev); };
 const fsubmit = HTMLFormElement.prototype.submit;
-HTMLFormElement.prototype.submit = function () { try { if (newWin(this) && Date.now() - last.t > 1200) { const u = new URL(this.action || location.href, location.href); if (httpish(u) && !mine(u.hostname)) { report(u.href); return; } } } catch (e) {} return fsubmit.call(this); };
+HTMLFormElement.prototype.submit = function () { try { if (newWin(this) && Date.now() - last.t > 1200) { const u = new URL(this.action || location.href, location.href); if (httpish(u) && !mine(u.hostname)) { report(u.href, 'form sent to another site'); return; } } } catch (e) {} return fsubmit.call(this); };
 })();"#;
 
 #[derive(Debug)]
@@ -158,6 +220,10 @@ enum UserEvent {
     Favicon(u64, String),
     /// page-text search result: (query number, tab, snippet or empty)
     TextHit(u64, u64, String),
+    /// a tab a page opened became an ad: (tab, url)
+    AdTab(u64, String),
+    /// (tab, code, url, info) for the diagnostics log from engine callbacks
+    Diag(u64, &'static str, String, String),
     AdblockReady(Vec<u8>),
     /// (pid, is_renderer, main-frame urls) for every engine process
     Procs(Vec<(u32, bool, Vec<String>)>),
@@ -186,6 +252,27 @@ struct Tab {
     /// shared with the request filter so it knows the page a request comes from
     page_url: Rc<RefCell<String>>,
     favicon: String,
+    hooks: Rc<TabHooks>,
+}
+
+/// Shared with the tab's engine callbacks.
+#[derive(Default)]
+pub struct TabHooks {
+    /// unix ms until which this tab (opened by a page) is watched: if it
+    /// turns into an ad in that time it is closed
+    pub watch_until: Cell<u64>,
+    /// unix ms of the last pop-up this tab was allowed to open
+    pub last_popup: Cell<u64>,
+    /// (url, user initiated, source frame url) of new-window requests, read
+    /// by wry's handler which runs a moment later
+    pub pending_new: RefCell<Vec<(String, bool, String)>>,
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 impl Tab {
@@ -261,6 +348,14 @@ struct App {
     /// where the next background tab from the same opener goes
     bg_run: Option<(u64, usize)>,
     external_apply: bool,
+    diag: Rc<diag::Diag>,
+    /// "mica" or "blur": the Windows 10 blur shows windows behind Lemon
+    material: &'static str,
+    /// third-party hosts inside the element picked last (offered for blocking)
+    pick_hosts: Vec<String>,
+    diag_open: bool,
+    /// the tab being opened now was asked for by a page
+    opening_popup: bool,
 }
 
 struct FreedProbe {
@@ -390,7 +485,7 @@ fn main() {
         )
         .build(&event_loop)
         .expect("window");
-    apply_material(&window, &settings);
+    let material = apply_material(&window, &settings);
 
     // ---- the chrome is one transparent WebView under the page views
     let folder = |attempt: u32| {
@@ -497,12 +592,24 @@ fn main() {
 
     // ---- ad blocker: cached engine now, refresh in the background if stale
     let engine: Rc<RefCell<Option<adblock::Engine>>> = Rc::new(RefCell::new(None));
-    let needs_build = match blocker::load_cached() {
+    let lists_changed = blocker::lists_changed(&settings.filter_lists);
+    let (needs_build, engine_note) = match blocker::load_cached() {
         Some((e, stale)) => {
             *engine.borrow_mut() = Some(e);
-            stale
+            let st = blocker::last_status();
+            (
+                stale || lists_changed,
+                format!(
+                    "cache loaded ({} KB, built {} s ago, {}/{} lists ok){}",
+                    st.engine_kb,
+                    telemetry::now().saturating_sub(st.at),
+                    st.lists.iter().filter(|l| l.ok).count(),
+                    st.lists.len(),
+                    if stale || lists_changed { "; rebuilding with the current lists" } else { "" }
+                ),
+            )
         }
-        None => true,
+        None => (true, "no cache yet; downloading and compiling the lists".to_string()),
     };
     if needs_build && !secondary {
         let lists = settings.filter_lists.clone();
@@ -575,7 +682,14 @@ fn main() {
         last_pop_toast: Instant::now() - Duration::from_secs(60),
         bg_run: None,
         external_apply: false,
+        diag: Rc::new(diag::Diag::new()),
+        material,
+        pick_hosts: vec![],
+        diag_open: false,
+        opening_popup: false,
     };
+    app.adblock_on.set_custom(&app.settings.custom_hide, &app.settings.custom_block);
+    *app.diag.engine.borrow_mut() = engine_note;
 
     // ---- restore the session lazily: only the active tab gets a renderer.
     // A second window starts with just the page it was opened for.
@@ -587,7 +701,7 @@ fn main() {
     let first = new_window_url.or_else(|| secondary.then(|| app.settings.home_url.clone()));
     let session = match first {
         Some(url) if secondary => Session {
-            tabs: vec![SavedTab { url, title: String::new(), pinned: false }],
+            tabs: vec![SavedTab { url, title: String::new(), pinned: false, icon: String::new() }],
             active: 0,
         },
         _ => session,
@@ -640,17 +754,22 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
 /// Windows 11: Mica (drawn by the compositor, almost free).
 /// Windows 10: DWM blur behind. Acrylic is skipped on 10 because it lags
 /// while the window is dragged.
-fn apply_material(window: &Window, s: &Settings) {
+fn apply_material(window: &Window, s: &Settings) -> &'static str {
     #[cfg(windows)]
     {
         let dark = !s.theme.ends_with("light");
         if window_vibrancy::apply_mica(window, Some(dark)).is_err() {
             let tint = if dark { (12, 20, 15, 160) } else { (240, 246, 238, 160) };
             let _ = window_vibrancy::apply_blur(window, Some(tint));
+            return "blur";
         }
+        "mica"
     }
     #[cfg(not(windows))]
-    let _ = (window, s);
+    {
+        let _ = (window, s);
+        "mica"
+    }
 }
 
 /// Turn what was typed in the address bar into a URL. Script and file
@@ -677,6 +796,46 @@ fn to_url(input: &str, search: &str) -> Option<String> {
         return Some(format!("https://{s}"));
     }
     Some(search.replace("%s", &percent_encode(s)))
+}
+
+/// Why a new window is stopped, or None to open it as a tab.
+fn popup_verdict(
+    gate: &blocker::Gate,
+    engine: &RefCell<Option<adblock::Engine>>,
+    url: &str,
+    page: &str,
+    user: bool,
+    frame: &str,
+) -> Option<&'static str> {
+    if !gate.popups_for(page) {
+        return None;
+    }
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Some("POP_BLANK");
+    }
+    if gate.user_blocked(url, page) {
+        return Some("POP_USER");
+    }
+    // like Chrome's own pop-up blocker: no click, no window
+    if !user {
+        return Some("POP_NOGESTURE");
+    }
+    let listed = engine.borrow().as_ref().is_some_and(|e| {
+        ["popup", "document", "subdocument"].iter().any(|k| blocker::should_block(e, url, page, k))
+    });
+    if listed {
+        return Some("POP_LIST");
+    }
+    // A frame of another site (an ad, or a video player like DoodStream)
+    // may open its own site ("Watch on YouTube") or the page's, nothing else.
+    if !frame.is_empty() {
+        let (fs, ps, us) = (blocker::site_key(frame), blocker::site_key(page), blocker::site_key(url));
+        let same = |a: &str, b: &str| a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}"));
+        if !same(&fs, &ps) && !same(&us, &fs) && !same(&us, &ps) {
+            return Some("POP_3P_FRAME");
+        }
+    }
+    None
 }
 
 fn percent_encode(s: &str) -> String {
@@ -764,7 +923,9 @@ impl App {
 
     // ---------------------------------------------------------------- tabs
 
-    fn build_view(&self, id: u64, url: &str, page_url: Rc<RefCell<String>>) -> Option<WebView> {
+    fn build_view(&self, id: u64, url: &str, page_url: Rc<RefCell<String>>, hooks: Rc<TabHooks>) -> Option<WebView> {
+        let hooks_new = hooks.clone();
+        let diag_new = self.diag.clone();
         let p_ipc = self.proxy.clone();
         let p_title = self.proxy.clone();
         let p_load = self.proxy.clone();
@@ -813,22 +974,31 @@ impl App {
                     Err(_) => true,
                 }
             })
-            // window.open / target=_blank: opened as a tab in front, unless
-            // it is a blank window (filled in later by a pop-under script) or
-            // the lists know the address as an ad.
+            // window.open / target=_blank. The engine's own event (see
+            // win::attach_extras) already told us whether a real click caused
+            // it and which frame asked; wry calls this a moment later.
             .with_new_window_req_handler(move |url, _features| {
                 let src = popup_src.borrow().clone();
-                let blocked = adblock_on.popups_for(&src)
-                    && (!(url.starts_with("http://") || url.starts_with("https://"))
-                        || engine_popup.borrow().as_ref().is_some_and(|e| {
-                            blocker::should_block(e, &url, &src, "popup")
-                                || blocker::should_block(e, &url, &src, "subdocument")
-                        }));
-                let _ = p_new.send_event(if blocked {
-                    UserEvent::PopBlocked(url)
-                } else {
-                    UserEvent::OpenTab(id, url, true)
-                });
+                let info = {
+                    let mut p = hooks_new.pending_new.borrow_mut();
+                    let i = p.iter().position(|(u, _, _)| *u == url);
+                    let r = i.map(|i| p.remove(i));
+                    p.clear();
+                    r
+                };
+                let (user, frame) = info.map(|(_, u, f)| (u, f)).unwrap_or((true, String::new()));
+                let verdict = popup_verdict(&adblock_on, &engine_popup, &url, &src, user, &frame);
+                match verdict {
+                    Some(code) => {
+                        diag_new.ev(id, code, &url, &format!("from {}", if frame.is_empty() { &src } else { &frame }));
+                        let _ = p_new.send_event(UserEvent::PopBlocked(url));
+                    }
+                    None => {
+                        diag_new.ev(id, "POP_ALLOW", &url, &format!("click={user} from {}", if frame.is_empty() { &src } else { &frame }));
+                        hooks_new.last_popup.set(now_ms());
+                        let _ = p_new.send_event(UserEvent::OpenTab(id, url, true));
+                    }
+                }
                 NewWindowResponse::Deny
             });
         #[cfg(windows)]
@@ -840,13 +1010,17 @@ impl App {
         #[cfg(windows)]
         win::attach_blocker(
             &view,
+            id,
             self.engine.clone(),
             page_url,
             self.adblock_on.clone(),
             self.blocked.clone(),
+            self.diag.clone(),
         );
         #[cfg(windows)]
-        win::attach_extras(&view, id, self.proxy.clone(), self.engine.clone(), self.adblock_on.clone(), page_url_nav);
+        win::attach_extras(&view, id, self.proxy.clone(), self.engine.clone(), self.adblock_on.clone(), page_url_nav, hooks);
+        #[cfg(not(windows))]
+        let _ = hooks;
         #[cfg(not(windows))]
         let _ = page_url;
         Some(view)
@@ -876,7 +1050,14 @@ impl App {
         } else {
             self.bg_run = None;
         }
-        let view = if load { self.build_view(id, &url, page_url.clone()) } else { None };
+        let hooks = Rc::new(TabHooks::default());
+        // tabs a page opened (not the user's own new tab) are watched for a
+        // few seconds: pop-unders often open a harmless address first and
+        // redirect to the ad from there
+        if self.opening_popup {
+            hooks.watch_until.set(now_ms() + 15_000);
+        }
+        let view = if load { self.build_view(id, &url, page_url.clone(), hooks.clone()) } else { None };
         if let Some(v) = &view {
             let _ = v.set_visible(false);
         }
@@ -893,6 +1074,7 @@ impl App {
                 hidden_since: Instant::now(),
                 page_url,
                 favicon: String::new(),
+                hooks,
             },
         );
         if insert_at <= self.active && self.tabs.len() > 1 && !activate {
@@ -916,11 +1098,11 @@ impl App {
 
     fn ensure_view(&mut self, idx: usize) {
         if self.tabs[idx].view.is_none() {
-            let (id, url, pu) = {
+            let (id, url, pu, hk) = {
                 let t = &self.tabs[idx];
-                (t.id, t.url.clone(), t.page_url.clone())
+                (t.id, t.url.clone(), t.page_url.clone(), t.hooks.clone())
             };
-            let view = self.build_view(id, &url, pu);
+            let view = self.build_view(id, &url, pu, hk);
             let t = &mut self.tabs[idx];
             t.view = view;
             t.loading = true;
@@ -993,6 +1175,7 @@ impl App {
             }
         }
         self.tabs.remove(idx); // dropping the WebView frees its renderer
+        self.diag.forget_tab(id);
         if self.tabs.is_empty() {
             self.active = 0;
             let home = self.settings.home_url.clone();
@@ -1417,7 +1600,10 @@ impl App {
             }
             UserEvent::OpenTab(opener, url, front) => {
                 if front {
-                    self.open_tab(url, true)
+                    self.opening_popup = true;
+                    self.open_tab(url, true);
+                    self.opening_popup = false;
+                    let _ = opener;
                 } else {
                     let sw = self.settings.switch_to_new_tabs;
                     self.open_tab_at(url, sw, true, Some(opener));
@@ -1452,8 +1638,35 @@ impl App {
                 if let Some(e) = blocker::from_serialized(&bytes) {
                     *self.engine.borrow_mut() = Some(e);
                     log("adblock: active");
+                    let st = blocker::last_status();
+                    *self.diag.engine.borrow_mut() = format!(
+                        "fresh compile ({} KB, {}/{} lists ok)",
+                        bytes.len() / 1024,
+                        st.lists.iter().filter(|l| l.ok).count(),
+                        st.lists.len()
+                    );
+                    self.toast("Ad blocker updated with the new lists");
                 }
             }
+            UserEvent::AdTab(id, url) => {
+                if let Some(i) = self.index_of(id) {
+                    self.diag.ev(id, "TAB_AD_CLOSED", &url, "");
+                    if let Some(o) = self.last_active {
+                        self.diag.ev(o, "TAB_AD_CLOSED", &url, "a tab this page opened turned into this ad");
+                    }
+                    self.blocked.set(self.blocked.get() + 1);
+                    let was_active = i == self.active;
+                    let back = self.last_active;
+                    self.close(i);
+                    if was_active {
+                        if let Some(b) = back.and_then(|o| self.index_of(o)) {
+                            self.select(b);
+                        }
+                    }
+                    self.pop_toast();
+                }
+            }
+            UserEvent::Diag(id, code, url, info) => self.diag.ev(id, code, &url, &info),
             UserEvent::Procs(p) => self.on_procs(p),
             UserEvent::Dropped(paths) => self.install_paths(paths),
             UserEvent::ExtAdded(res, folder) => match res {
@@ -1702,8 +1915,19 @@ impl App {
                     .borrow()
                     .as_ref()
                     .and_then(|e| blocker::cosmetic_script(e, &url));
-                if let (Some(js), Some(view)) = (js, &self.tabs[i].view) {
-                    let _ = view.evaluate_script(&js);
+                let custom = self.adblock_on.custom_css(&url);
+                if let Some(view) = &self.tabs[i].view {
+                    if let Some(js) = js {
+                        let _ = view.evaluate_script(&js);
+                    }
+                    if !custom.is_empty() {
+                        let css: Vec<String> = custom.iter().map(|s| format!("{s}{{display:none!important}}")).collect();
+                        if let Ok(c) = serde_json::to_string(&css) {
+                            let _ = view.evaluate_script(&format!(
+                                "(()=>{{const st=document.createElement('style');(document.head||document.documentElement).appendChild(st);for(const r of {c}){{try{{st.sheet.insertRule(r,st.sheet.cssRules.length)}}catch(e){{}}}}}})()"
+                            ));
+                        }
+                    }
                 }
             }
             // classes and ids seen on the page -> generic hiding rules
@@ -1722,8 +1946,9 @@ impl App {
                     .borrow()
                     .as_ref()
                     .and_then(|e| blocker::generic_css(e, &url, &list("c"), &list("i")));
-                if let (Some(js), Some(view)) = (js, &self.tabs[i].view) {
+                if let (Some((js, n)), Some(view)) = (js, &self.tabs[i].view) {
                     let _ = view.evaluate_script(&js);
+                    self.diag.ev(id, "COSMETIC", &url, &format!("generic class/id rules: {n}"));
                 }
             }
             // Ctrl+click / middle click on a link
@@ -1738,7 +1963,49 @@ impl App {
             }
             "pop" => {
                 let u = v["u"].as_str().unwrap_or("").to_string();
+                let why = format!("{} in {}", v["r"].as_str().unwrap_or("?"), v["h"].as_str().unwrap_or("?"));
+                self.diag.ev(id, "POP_GUARD", &u, &why);
                 self.pop_blocked(&u);
+            }
+            "guard" => {
+                let h = v["h"].as_str().unwrap_or("").chars().take(200).collect::<String>();
+                self.diag.ev(id, "GUARD_FRAME", &h, "");
+            }
+            // element picker result
+            "pick" => {
+                let sel = v["sel"].as_str().unwrap_or("").trim().to_string();
+                let url = self.tabs[i].page_url.borrow().clone();
+                let site = blocker::site_key(&url);
+                if sel.is_empty() || sel.len() > 600 || site.is_empty() {
+                    return;
+                }
+                let mut list = self.settings.custom_hide.clone();
+                let line = format!("{site}##{sel}");
+                if !list.contains(&line) {
+                    list.push(line);
+                }
+                self.patch_settings(&serde_json::json!({ "custom_hide": list }));
+                self.adblock_on.set_custom(&self.settings.custom_hide, &self.settings.custom_block);
+                if let Ok(css) = serde_json::to_string(&format!("{sel}{{display:none!important}}")) {
+                    if let Some(view) = &self.tabs[i].view {
+                        let _ = view.evaluate_script(&format!(
+                            "(()=>{{const s=document.createElement('style');s.textContent={css};(document.head||document.documentElement).appendChild(s)}})()"
+                        ));
+                    }
+                }
+                self.diag.ev(id, "PICK", &url, &sel);
+                self.pick_hosts = v["hosts"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|x| x.as_str()).map(blocker::site_key).filter(|h| !h.is_empty() && *h != site).take(6).collect())
+                    .unwrap_or_default();
+                self.pick_hosts.dedup();
+                self.push_state();
+                if self.pick_hosts.is_empty() {
+                    self.toast("Hidden on this site. Undo it in the shield panel");
+                } else {
+                    let _ = self.ui.focus();
+                    let _ = self.ui.evaluate_script("window.__open('shield')");
+                }
             }
             // shortcuts: only from a visible tab, and rate-limited so a page
             // cannot spam tabs open or closed
@@ -1889,7 +2156,7 @@ impl App {
                 .and_then(|m| m.modified())
                 .ok();
             if look_changed {
-                apply_material(&self.window, &self.settings);
+                self.material = apply_material(&self.window, &self.settings);
             }
             if layout_changed {
                 self.layout();
@@ -1954,7 +2221,19 @@ impl App {
                 "lock_private": self.profile.lock_private,
                 "private_open": self.private_open,
                 "secondary": self.secondary,
+                "initials": self.profile.initials,
+                "font": self.profile.font,
+                "fg": self.profile.fg,
+                "image": self.profile.image,
             },
+            "material": self.material,
+            "pick_hosts": self.pick_hosts,
+            "custom_rules": self.tabs.get(self.active).map(|t| {
+                let site = blocker::site_key(&t.page_url.borrow());
+                self.settings.custom_hide.iter().chain(self.settings.custom_block.iter())
+                    .filter(|l| l.starts_with(&format!("{site}##")) || l.starts_with(&format!("{site}|")) || l.starts_with("*|"))
+                    .cloned().collect::<Vec<_>>()
+            }).unwrap_or_default(),
             "bm_on": self.tabs.get(self.active).is_some_and(|t| self.bookmarks.find_url(&t.url).is_some()),
             "popups_site_on": self.tabs.get(self.active).is_some_and(|t| {
                 !self.adblock_on.popup_allow.borrow().contains(&blocker::site_key(&t.page_url.borrow()))
@@ -1984,7 +2263,12 @@ impl App {
             tabs: self
                 .tabs
                 .iter()
-                .map(|t| SavedTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned })
+                .map(|t| SavedTab {
+                    url: t.url.clone(),
+                    title: t.title.clone(),
+                    pinned: t.pinned,
+                    icon: if t.favicon.len() < 2048 { t.favicon.clone() } else { String::new() },
+                })
                 .collect(),
             active: self.active.min(self.tabs.len().saturating_sub(1)),
         }
@@ -2013,7 +2297,8 @@ impl App {
                 frozen: false,
                 hidden_since: Instant::now(),
                 page_url: Rc::new(RefCell::new(t.url.clone())),
-                favicon: String::new(),
+                favicon: t.icon.clone(),
+                hooks: Rc::default(),
             });
         }
         let idx = session.active.min(self.tabs.len() - 1);
@@ -2075,6 +2360,10 @@ impl App {
     fn pop_blocked(&mut self, url: &str) {
         self.blocked.set(self.blocked.get() + 1);
         log(&format!("pop-up blocked: {}", url.chars().take(120).collect::<String>()));
+        self.pop_toast();
+    }
+
+    fn pop_toast(&mut self) {
         if self.last_pop_toast.elapsed() > Duration::from_secs(8) {
             self.last_pop_toast = Instant::now();
             self.toast("Pop-up blocked. To allow this site: shield button, Block pop-ups off");
@@ -2171,6 +2460,7 @@ impl App {
                 serde_json::json!({
                     "id": p.id, "name": p.name, "color": p.color,
                     "has_pw": p.has_password(), "current": p.id == self.profile.id,
+                    "initials": p.initials, "font": p.font, "fg": p.fg, "image": p.image,
                     "running": p.id == self.profile.id || store::profile_running(&p.id),
                 })
             })
@@ -2278,6 +2568,115 @@ impl App {
                     self.push_history("");
                     self.push_state();
                 }
+            }
+            // ---- diagnostics
+            "diagLive" => {
+                self.diag_open = true;
+                let id = self.active_id().unwrap_or(0);
+                let mut live = self.diag.live(id);
+                live["site"] = serde_json::Value::from(self.tabs.get(self.active).map(|t| blocker::site_key(&t.page_url.borrow())).unwrap_or_default());
+                live["lists"] = serde_json::to_value(blocker::last_status()).unwrap_or_default();
+                let _ = self.ui.evaluate_script(&format!("window.__diag&&window.__diag({live})"));
+            }
+            "diagClose" => self.diag_open = false,
+            "diagClear" => {
+                self.diag.clear();
+                self.toast("Diagnostics cleared. Reload the page and repeat what went wrong");
+            }
+            "diagExport" => {
+                let tabs: Vec<_> = self
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| serde_json::json!({
+                        "id": t.id, "url": t.url, "active": i == self.active,
+                        "state": match t.state() { TabState::Live => "live", TabState::Frozen => "frozen", TabState::Discarded => "discarded" },
+                    }))
+                    .collect();
+                let s = &self.settings;
+                let env = serde_json::json!({
+                    "webview2_runtime": wry::webview_version().unwrap_or_default(),
+                    "os": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+                    "material": self.material,
+                    "window": if self.secondary { "second window" } else { "main window" },
+                    "settings": {
+                        "adblock": s.adblock, "cosmetic_filtering": s.cosmetic_filtering, "block_popups": s.block_popups,
+                        "adblock_allow": s.adblock_allow, "popup_allow": s.popup_allow,
+                        "custom_hide": s.custom_hide, "custom_block": s.custom_block,
+                        "low_memory": s.low_memory, "process_per_site": s.process_per_site, "lite_js": s.lite_js,
+                        "disable_gpu": s.disable_gpu, "proxy_mode": s.proxy.mode, "filter_lists": s.filter_lists,
+                    },
+                    "paused": self.adblock_on.paused(),
+                    "lists_last_compile": blocker::last_status(),
+                    "extensions": self.extensions.iter().map(|e| (&e.name, e.enabled)).collect::<Vec<_>>(),
+                    "blocked_total": self.blocked.get(),
+                });
+                match self.diag.export(env, serde_json::Value::from(tabs)) {
+                    Some(path) => {
+                        self.toast(&format!("Saved {}", path.display()));
+                        #[cfg(windows)]
+                        let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+                    }
+                    None => self.toast("Could not save the report"),
+                }
+            }
+            // ---- element picker and the user's own rules
+            "pickStart" => {
+                self.overlay = false;
+                let _ = self.ui.evaluate_script("window.__open(null)");
+                self.layout();
+                if let Some(Some(v)) = self.tabs.get(self.active).map(|t| t.view.as_ref()) {
+                    let _ = v.focus();
+                    let _ = v.evaluate_script("window.__lemonPick&&window.__lemonPick()");
+                }
+            }
+            "customRemove" => {
+                let line = str_of("line");
+                let mut h = self.settings.custom_hide.clone();
+                let mut b = self.settings.custom_block.clone();
+                h.retain(|l| *l != line);
+                b.retain(|l| *l != line);
+                self.patch_settings(&serde_json::json!({ "custom_hide": h, "custom_block": b }));
+                self.adblock_on.set_custom(&self.settings.custom_hide, &self.settings.custom_block);
+                self.rebuild_active();
+                self.push_state();
+            }
+            "blockHost" => {
+                let host = blocker::site_key(&str_of("host"));
+                let Some(t) = self.tabs.get(self.active) else { return true };
+                let site = if v["all"].as_bool() == Some(true) { "*".to_string() } else { blocker::site_key(&t.page_url.borrow()) };
+                if host.is_empty() || site.is_empty() {
+                    return true;
+                }
+                let mut b = self.settings.custom_block.clone();
+                let line = format!("{site}|{host}");
+                if !b.contains(&line) {
+                    b.push(line);
+                }
+                self.patch_settings(&serde_json::json!({ "custom_block": b }));
+                self.adblock_on.set_custom(&self.settings.custom_hide, &self.settings.custom_block);
+                self.pick_hosts.retain(|h| *h != host);
+                self.rebuild_active();
+                self.toast(&format!("{host} blocked"));
+                self.push_state();
+            }
+            "pickDone" => {
+                self.pick_hosts.clear();
+                self.push_state();
+            }
+            "profileAvatar" => {
+                self.profile.initials = str_of("initials").trim().chars().take(2).collect();
+                self.profile.font = str_of("font").chars().take(40).collect();
+                self.profile.fg = str_of("fg").chars().take(9).collect();
+                let img = str_of("image");
+                if img.is_empty() || (img.starts_with("data:image/") && img.len() < 40_000) {
+                    self.profile.image = img;
+                } else {
+                    self.toast("That picture is too big");
+                }
+                self.save_profile();
+                self.push_profiles();
+                self.push_state();
             }
             // ---- profiles
             "profiles" => self.push_profiles(),
@@ -2545,7 +2944,7 @@ mod win {
     use webview2_com::{
         take_pwstr, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
         ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler, FaviconChangedEventHandler,
-        NavigationStartingEventHandler,
+        NavigationStartingEventHandler, NewWindowRequestedEventHandler,
         BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
         GetProcessExtendedInfosCompletedHandler, ProfileAddBrowserExtensionCompletedHandler,
         ProfileGetBrowserExtensionsCompletedHandler, TrySuspendCompletedHandler,
@@ -2768,12 +3167,17 @@ mod win {
         let _ = proxy;
     }
 
-    /// Per-tab hooks added in 0.3.0:
-    /// - the site's scriptlets registered at document start, before the
-    ///   page's own scripts (needed for pop-under and anti-adblock fixes);
-    /// - link entries in the right-click menu: new tab (background), new
-    ///   tab in front, new window, bookmark;
-    /// - the site's icon for the tab strip.
+    /// Per-tab hooks:
+    /// - new-window requests: whether a real click caused them and which
+    ///   frame asked (read by wry's handler a moment later);
+    /// - the site's scriptlets and hiding rules registered at document
+    ///   start, for the page AND for every frame (players such as
+    ///   DoodStream run their pop-unders inside their own frame);
+    /// - a watch on tabs a page opened: if one turns into an ad in its first
+    ///   seconds (directly or through redirects) it is closed;
+    /// - tab-under: right after opening a pop-up a page may not send itself
+    ///   to another site without a click;
+    /// - link entries in the right-click menu and the site's icon.
     pub fn attach_extras(
         view: &WebView,
         id: u64,
@@ -2781,56 +3185,128 @@ mod win {
         engine: Rc<RefCell<Option<adblock::Engine>>>,
         gate: Rc<crate::blocker::Gate>,
         page_url: Rc<RefCell<String>>,
+        hooks: Rc<crate::TabHooks>,
     ) {
         let webview = view.webview();
         let env = view.environment();
         unsafe {
-            // ---- early scriptlets
+            // ---- new windows: gesture and source frame
+            let hk = hooks.clone();
+            let nw = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let uri = pwstr(|p| args.Uri(p));
+                let mut user = BOOL::default();
+                let _ = args.IsUserInitiated(&mut user);
+                let frame = args
+                    .cast::<ICoreWebView2NewWindowRequestedEventArgs3>()
+                    .ok()
+                    .and_then(|a3| a3.OriginalSourceFrameInfo().ok())
+                    .map(|f| pwstr(|p| f.Source(p)))
+                    .unwrap_or_default();
+                let mut p = hk.pending_new.borrow_mut();
+                if p.len() > 20 {
+                    p.clear();
+                }
+                p.push((uri, user.as_bool(), frame));
+                Ok(())
+            }));
+            let mut token = 0i64;
+            let _ = webview.add_NewWindowRequested(&nw, &mut token);
+
+            // ---- scriptlets + hiding rules, registered once per site
             let done: Rc<RefCell<std::collections::HashSet<String>>> = Rc::default();
+            let register = {
+                let done = done.clone();
+                let engine = engine.clone();
+                let gate = gate.clone();
+                let page_url = page_url.clone();
+                let proxy = proxy.clone();
+                Rc::new(move |sender: &ICoreWebView2, uri: &str, frame: bool| {
+                    let top = if frame { page_url.borrow().clone() } else { uri.to_string() };
+                    if !gate.applies_to(&top) {
+                        return;
+                    }
+                    let key = crate::blocker::site_key(uri);
+                    if key.is_empty() || done.borrow().contains(&key) || done.borrow().len() > 300 {
+                        return;
+                    }
+                    done.borrow_mut().insert(key.clone());
+                    let custom = gate.custom_css(uri);
+                    let js = engine.borrow().as_ref().and_then(|e| crate::blocker::early_scriptlets(e, uri, &custom));
+                    if let Some((js, script_bytes, rules)) = js {
+                        let h = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+                        let _ = sender.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(js), &h);
+                        let _ = proxy.send_event(UserEvent::Diag(
+                            id,
+                            "SCRIPTLET",
+                            key,
+                            format!("{} · scriptlets {script_bytes} bytes · hiding rules {rules}", if frame { "frame" } else { "page" }),
+                        ));
+                    }
+                })
+            };
+
+            // ---- page navigations
             let p_nav = proxy.clone();
+            let reg = register.clone();
+            let hk = hooks.clone();
+            let (engine_n, gate_n, page_n) = (engine.clone(), gate.clone(), page_url.clone());
             let nav = NavigationStartingEventHandler::create(Box::new(move |sender, args| {
                 let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
-                let mut uri = PWSTR::null();
-                args.Uri(&mut uri)?;
-                let uri = take_pwstr(uri);
+                let uri = pwstr(|p| args.Uri(p));
                 if !(uri.starts_with("http://") || uri.starts_with("https://")) {
                     return Ok(());
                 }
-                // A page sending this tab to a known ad address (the
-                // "tab-under" trick: the real page opens in a new tab and
-                // this one becomes the ad). Addresses typed in Lemon are
-                // never stopped: page_url already holds them.
-                let from = page_url.borrow().clone();
-                if gate.popups_for(&from) && crate::blocker::site_key(&from) != crate::blocker::site_key(&uri) {
-                    let mut user = BOOL::default();
-                    let _ = args.IsUserInitiated(&mut user);
-                    let ad = engine.borrow().as_ref().is_some_and(|e| {
-                        crate::blocker::should_block(e, &uri, &from, "document")
-                            || (!user.as_bool() && crate::blocker::should_block(e, &uri, &from, "popup"))
-                    });
-                    if ad {
+                let from = page_n.borrow().clone();
+                let mut user = BOOL::default();
+                let _ = args.IsUserInitiated(&mut user);
+                let user = user.as_bool();
+                let cross = crate::blocker::site_key(&from) != crate::blocker::site_key(&uri);
+                if gate_n.popups_for(&from) || hk.watch_until.get() > crate::now_ms() {
+                    let listed = |kinds: &[&str]| {
+                        engine_n.borrow().as_ref().is_some_and(|e| kinds.iter().any(|k| crate::blocker::should_block(e, &uri, &from, k)))
+                    };
+                    // a tab a page opened, turning into an ad (also through redirects)
+                    if hk.watch_until.get() > crate::now_ms() && (listed(&["popup", "document"]) || gate_n.user_blocked(&uri, &from)) {
                         args.SetCancel(true)?;
-                        let _ = p_nav.send_event(UserEvent::PopBlocked(uri));
+                        hk.watch_until.set(0);
+                        let _ = p_nav.send_event(UserEvent::AdTab(id, uri));
                         return Ok(());
                     }
+                    if cross {
+                        // tab-under: the real page went to a new tab and this one becomes the ad
+                        if !user && crate::now_ms().saturating_sub(hk.last_popup.get()) < 3000 {
+                            args.SetCancel(true)?;
+                            let _ = p_nav.send_event(UserEvent::Diag(id, "NAV_TABUNDER", uri.clone(), from.clone()));
+                            let _ = p_nav.send_event(UserEvent::PopBlocked(uri));
+                            return Ok(());
+                        }
+                        if listed(&["document"]) || (!user && listed(&["popup"])) {
+                            args.SetCancel(true)?;
+                            let _ = p_nav.send_event(UserEvent::Diag(id, "NAV_AD", uri.clone(), from.clone()));
+                            let _ = p_nav.send_event(UserEvent::PopBlocked(uri));
+                            return Ok(());
+                        }
+                    }
                 }
-                if !gate.applies_to(&uri) {
-                    return Ok(());
-                }
-                let key = crate::blocker::site_key(&uri);
-                if done.borrow().contains(&key) || done.borrow().len() > 300 {
-                    return Ok(());
-                }
-                let js = engine.borrow().as_ref().and_then(|e| crate::blocker::early_scriptlets(e, &uri));
-                done.borrow_mut().insert(key);
-                if let Some(js) = js {
-                    let h = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
-                    let _ = sender.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(js), &h);
-                }
+                reg(&sender, &uri, false);
                 Ok(())
             }));
             let mut token = 0i64;
             let _ = webview.add_NavigationStarting(&nav, &mut token);
+
+            // ---- frame navigations: the player's own scriptlets
+            let reg = register.clone();
+            let fnav = NavigationStartingEventHandler::create(Box::new(move |sender, args| {
+                let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+                let uri = pwstr(|p| args.Uri(p));
+                if uri.starts_with("http://") || uri.starts_with("https://") {
+                    reg(&sender, &uri, true);
+                }
+                Ok(())
+            }));
+            let mut token = 0i64;
+            let _ = webview.add_FrameNavigationStarting(&fnav, &mut token);
 
             // ---- link menu
             if let (Ok(w11), Ok(env9)) = (webview.cast::<ICoreWebView2_11>(), env.cast::<ICoreWebView2Environment9>()) {
@@ -2920,10 +3396,12 @@ mod win {
     /// are never blocked, so a page cannot go blank by mistake.
     pub fn attach_blocker(
         view: &WebView,
+        tab: u64,
         engine: Rc<RefCell<Option<adblock::Engine>>>,
         page_url: Rc<RefCell<String>>,
         enabled: Rc<crate::blocker::Gate>,
         blocked: Rc<Cell<u64>>,
+        diag: Rc<crate::diag::Diag>,
     ) {
         let webview = view.webview();
         let env = view.environment();
@@ -2942,6 +3420,11 @@ mod win {
                 let _ = webview
                     .AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
             }
+            *diag.interceptor.borrow_mut() = if added {
+                "all request sources (pages, frames, workers)".into()
+            } else {
+                "legacy filter: requests from frames of other sites and from workers are NOT seen (old WebView2 runtime)".into()
+            };
             let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
                 if !enabled.applies_to(&page_url.borrow()) {
@@ -2959,18 +3442,29 @@ mod win {
                 request.Uri(&mut uri)?;
                 let uri = take_pwstr(uri);
                 let source = page_url.borrow();
-                match crate::blocker::verdict(
-                    engine,
-                    &uri,
-                    &source,
-                    crate::blocker::request_type(ctx.0),
-                ) {
+                let kind = crate::blocker::request_type(ctx.0);
+                let third = {
+                    let (a, b) = (crate::blocker::site_key(&uri), crate::blocker::site_key(&source));
+                    (a != b && !a.ends_with(&format!(".{b}")) && !b.ends_with(&format!(".{a}"))).then_some(a)
+                };
+                if enabled.user_blocked(&uri, &source) {
+                    let response = env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
+                    args.SetResponse(&response)?;
+                    blocked.set(blocked.get() + 1);
+                    diag.request(tab, third, kind, false);
+                    diag.ev(tab, "NET_USER", &uri, kind);
+                    return Ok(());
+                }
+                let v = crate::blocker::verdict(engine, &uri, &source, kind);
+                diag.request(tab, third, kind, matches!(v, crate::blocker::Verdict::Allow));
+                match v {
                     crate::blocker::Verdict::Allow => {}
                     crate::blocker::Verdict::Block => {
                         let response =
                             env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
                         args.SetResponse(&response)?;
                         blocked.set(blocked.get() + 1);
+                        diag.ev(tab, "NET_BLOCK", &uri, kind);
                     }
                     // a harmless stand-in keeps "disable your ad blocker" checks quiet
                     crate::blocker::Verdict::Redirect(mime, body) => {
@@ -2983,6 +3477,7 @@ mod win {
                             env.CreateWebResourceResponse(stream.as_ref(), 200, w!("OK"), &headers)?;
                         args.SetResponse(&response)?;
                         blocked.set(blocked.get() + 1);
+                        diag.ev(tab, "NET_STANDIN", &uri, kind);
                     }
                 }
                 Ok(())

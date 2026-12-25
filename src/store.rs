@@ -352,6 +352,18 @@ pub struct Profile {
     /// bookmarks and history ask for the password too
     #[serde(default)]
     pub lock_private: bool,
+    // ---- picture on the profile button (0.3.1)
+    /// one or two letters; empty = first letter of the name
+    #[serde(default)]
+    pub initials: String,
+    #[serde(default)]
+    pub font: String,
+    /// letter colour; empty = automatic
+    #[serde(default)]
+    pub fg: String,
+    /// small JPEG or PNG as a data: URL
+    #[serde(default)]
+    pub image: String,
 }
 
 impl Profile {
