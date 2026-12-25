@@ -118,85 +118,141 @@ document.addEventListener('DOMContentLoaded', () => { send({t:'cos'}); scan(docu
 })();"#;
 
 
-/// The glass bar of full screen: its own small window over the page, so it
-/// takes clicks even while a video holds full screen. Windows blurs what is
-/// behind it.
-const FSBAR_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>
-:root{--lime:#C6FF5E;--ink:#F2F6F3;--dim:rgba(242,246,243,.62)}
-html,body{margin:0;height:100%;background:transparent;overflow:hidden;font:600 12px/1 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:var(--ink);user-select:none;-webkit-font-smoothing:antialiased}
+
+/// The lemon in full screen: a small lemon at the top centre that splits
+/// into two halves on hover, with the tabs on one side and Lemon's numbers
+/// on the other. Runs in every frame but stays dormant (two listeners) until
+/// Lemon is in full screen; then the frame holding the full-screen video
+/// draws it inside that video's own box.
+const FS_JS: &str = r##"(()=>{
+if (window.__lemonFsDown) return;
+// Lemon's full-screen menu. Dormant until Lemon is in full screen: then the
+// frame that holds the full-screen video draws it in its own top layer, so
+// it sits above the video, blurs it, and takes clicks.
+let data = null, built = null, open = false, idle = 0, closeT = 0;
+const up = m => { try { if (window === window.top) window.ipc.postMessage(JSON.stringify(Object.assign({t:'fsbar'}, m))); else window.top.postMessage({__lemonFsUp:1, m}, '*'); } catch (e) {} };
+const down = d => { data = d; try { for (let i = 0; i < window.frames.length; i++) window.frames[i].postMessage({__lemonFsDown:1, d}, '*'); } catch (e) {} render(); };
+window.__lemonFsDown = down;
+addEventListener('message', e => {
+  const x = e.data; if (!x || typeof x !== 'object') return;
+  if (x.__lemonFsDown === 1 && e.source === window.parent) down(x.d);
+  else if (x.__lemonFsUp === 1 && window === window.top && x.m && typeof x.m === 'object') up({a:String(x.m.a || ''), id:+x.m.id || 0});
+});
+// this frame owns the menu when it holds the innermost full-screen element,
+// or, in browser full screen (F11), when it is the top page
+const mine = () => { if (!data || !data.on) return false; const f = document.fullscreenElement;
+  if (f) return f.tagName !== 'IFRAME' && f.tagName !== 'FRAME'; return window === window.top && data.browser; };
+document.addEventListener('fullscreenchange', () => setTimeout(render, 40));
+
+const LEMON = `<svg viewBox="0 0 34 26" class="whole"><defs>
+<linearGradient id="lr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF7A0"/><stop offset=".55" stop-color="#F3E23A"/><stop offset="1" stop-color="#C9B514"/></linearGradient>
+<radialGradient id="lh" cx=".35" cy=".3" r=".5"><stop offset="0" stop-color="#fff" stop-opacity=".85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>
+<path d="M3.2 13.4c-1.1-.4-1.3-1.8-.2-2.3l.9-.4C5.5 6.6 10.6 4 17 4s11.5 2.6 13.1 6.7l.9.4c1.1.5.9 1.9-.2 2.3l-.7.3C28.6 18.7 23.4 22 17 22S5.4 18.7 3.9 13.7z" fill="url(#lr)" stroke="rgba(120,100,0,.35)" stroke-width=".6"/>
+<ellipse cx="13" cy="9.5" rx="7" ry="3.2" fill="url(#lh)"/>
+<path d="M22.5 5.2c1.6-2.6 4.3-3.4 6.4-2.8-1 2.4-3.6 3.7-6.4 2.8z" fill="#7CCB3A" stroke="#4E9A22" stroke-width=".5"/></svg>`;
+const SLICE = `<svg viewBox="0 0 26 26"><circle cx="13" cy="13" r="12" fill="#F3E23A"/><circle cx="13" cy="13" r="10.4" fill="#FFFBE0"/><circle cx="13" cy="13" r="9.2" fill="#F7EE7E"/>
+<g stroke="#FFFBE0" stroke-width="1.1" stroke-linecap="round">${[0,45,90,135].map(a => `<line x1="13" y1="3.8" x2="13" y2="22.2" transform="rotate(${a} 13 13)"/>`).join('')}</g>
+<circle cx="13" cy="13" r="1.6" fill="#FFFBE0"/><circle cx="10" cy="9" r="3" fill="#fff" opacity=".35"/></svg>`;
+const CSS = `
+:host{all:initial}
 *{box-sizing:border-box}
-/* glass edge: a light rim on top, a soft one below, like iOS 26 / OxygenOS 16 */
-.w{position:fixed;inset:0;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.02) 55%,rgba(0,0,0,.08));
- box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.06),inset 0 0 0 1px rgba(255,255,255,.07)}
-.open .w{border-radius:26px}
-/* the orb: barely there until the pointer finds it */
-.cap{position:absolute;inset:0;display:grid;place-items:center;cursor:pointer;border-radius:50%;
- background:radial-gradient(circle at 35% 28%,rgba(255,255,255,.30),rgba(255,255,255,0) 55%)}
-.dot{width:6px;height:6px;border-radius:50%;background:var(--lime);opacity:.55;box-shadow:0 0 6px rgba(198,255,94,.5);transition:opacity .2s,transform .2s}
-.cap:hover .dot{opacity:1;transform:scale(1.3)}
-.ct,.cr,.sep{display:none}
-.open .cap{display:none}
-/* island */
-.isl{position:absolute;inset:0;display:none;align-items:center;gap:6px;padding:0 8px}
-.open .isl{display:flex;animation:pop .34s cubic-bezier(.2,1.2,.3,1)}
-@keyframes pop{from{opacity:0;transform:scale(.92)}}
-.tabs{flex:1;display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;min-width:0;padding:0 2px;
- -webkit-mask:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}
-.t{flex:0 0 auto;max-width:170px;display:flex;align-items:center;gap:7px;height:36px;padding:0 13px 0 9px;border-radius:18px;cursor:pointer;color:var(--dim);white-space:nowrap;overflow:hidden;transition:background .18s,color .18s}
-.t:hover{background:rgba(255,255,255,.08);color:var(--ink)}
-.t.on{background:rgba(198,255,94,.16);color:var(--ink);box-shadow:inset 0 0 0 1px rgba(198,255,94,.45)}
-.t img,.t .fi{width:18px;height:18px;border-radius:6px;flex:0 0 auto}
-.t .fi{display:grid;place-items:center;background:rgba(255,255,255,.12);font-size:10px;color:var(--ink)}
-.t span{overflow:hidden;text-overflow:ellipsis;font-weight:600}
-.div{width:1px;height:24px;background:rgba(255,255,255,.12);margin:0 4px}
-.stat{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px 0 6px;border-radius:18px;background:rgba(255,255,255,.06);white-space:nowrap}
-.ring{width:26px;height:26px}
-.ring circle{fill:none;stroke-width:3}
-.ring .bg{stroke:rgba(255,255,255,.12)}.ring .fg{stroke:var(--lime);stroke-linecap:round;transition:stroke-dashoffset .5s}
-.stat b{font-size:12.5px}.stat small{color:var(--dim);font-weight:600;font-size:11px}
-.ib{width:36px;height:36px;border-radius:50%;border:0;display:grid;place-items:center;cursor:pointer;background:rgba(255,255,255,.08);color:var(--ink);transition:background .15s,transform .15s}
-.ib:hover{background:rgba(255,255,255,.16)}.ib:active{transform:scale(.92)}
-.ib.x{background:var(--lime);color:#0B0F0D}
-.ib svg{width:17px;height:17px}
-</style></head><body><div class="w"></div>
-<div class="cap"><i class="dot"></i><span class="ct">-</span><i class="sep"></i><span class="cr">-</span></div>
-<div class="isl"><div class="tabs"></div><i class="div"></i>
-<div class="stat" title="RAM and CPU of Lemon"><svg class="ring" viewBox="0 0 26 26"><circle class="bg" cx="13" cy="13" r="10"/><circle class="fg" cx="13" cy="13" r="10" stroke-dasharray="62.8" stroke-dashoffset="62.8" transform="rotate(-90 13 13)"/></svg><b class="ram">-</b><small class="cpu"></small></div>
-<div class="stat" title="Blocked on this page"><svg class="ring" viewBox="0 0 26 26" style="width:18px;height:18px"><path d="M13 3l8 3v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V6z" fill="none" stroke="#C6FF5E" stroke-width="2.2" stroke-linejoin="round"/></svg><b class="sh">0</b></div>
-<button class="ib nt" title="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
-<button class="ib x ex" title="Exit full screen (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
-</div><script>
-const send = m => window.ipc.postMessage(JSON.stringify(m));
-const $ = s => document.querySelector(s);
-let t = 0;
-$('.cap').onmouseenter = () => send({a:'open'});
-$('.isl').onmouseleave = () => { clearTimeout(t); t = setTimeout(() => send({a:'close'}), 1200); };
-$('.isl').onmouseenter = () => clearTimeout(t);
-$('.ex').onclick = () => send({a:'exit'});
-$('.nt').onclick = () => send({a:'newtab'});
-$('.tabs').addEventListener('wheel', e => { $('.tabs').scrollLeft += e.deltaY + e.deltaX; e.preventDefault(); }, {passive:false});
-addEventListener('keydown', e => { if (e.key === 'Escape' || e.key === 'F11') send({a:'exit'}); });
+.r{position:fixed;left:0;right:0;top:0;display:flex;justify-content:center;pointer-events:none;font:600 12px/1 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:#F4F7F2;-webkit-font-smoothing:antialiased}
+.core{pointer-events:auto;position:relative;margin-top:10px;z-index:1;width:34px;height:28px;display:grid;place-items:center;cursor:pointer;transition:opacity .4s}
+.r.idle .core{opacity:0}
+.r:not(.open) .core{opacity:.5}.r:not(.open) .core:hover{opacity:1}
+.whole{width:30px;height:23px;filter:drop-shadow(0 2px 6px rgba(0,0,0,.55));transition:transform .32s cubic-bezier(.3,1.4,.4,1),opacity .18s}
+.core:hover .whole{transform:scale(1.12) rotate(-6deg)}
+.half{position:absolute;top:1px;width:26px;height:26px;opacity:0;transition:transform .42s cubic-bezier(.25,1.3,.35,1),opacity .2s}
+.half svg{width:26px;height:26px;filter:drop-shadow(0 2px 6px rgba(0,0,0,.5))}
+.half.l{clip-path:inset(0 50% 0 0);left:4px}.half.rr{clip-path:inset(0 0 0 50%);left:4px}
+.open .whole{opacity:0;transform:scale(.6)}
+.open .half{opacity:1}.open .half.l{transform:translateX(-7px) rotate(-14deg)}.open .half.rr{transform:translateX(7px) rotate(14deg)}
+.wing{pointer-events:auto;display:flex;align-items:center;gap:4px;top:3px;height:42px;padding:4px;border-radius:22px;
+ background:linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.03));background-color:rgba(18,20,14,.38);
+ backdrop-filter:blur(24px) saturate(170%);-webkit-backdrop-filter:blur(24px) saturate(170%);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 0 0 1px rgba(255,255,255,.08),0 10px 30px -10px rgba(0,0,0,.6);
+ opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s,transform .38s cubic-bezier(.25,1.25,.35,1),visibility 0s .38s}
+.wing.l{position:absolute;right:calc(50% + 24px);transform:translateX(30px) scale(.9);transform-origin:right center;max-width:calc(50vw - 40px)}
+.wing.rt{position:absolute;left:calc(50% + 24px);transform:translateX(-30px) scale(.9);transform-origin:left center}
+.open .wing{opacity:1;visibility:visible;pointer-events:auto;transform:none;transition:opacity .2s,transform .38s cubic-bezier(.25,1.25,.35,1),visibility 0s}
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;min-width:0}
+.seg{flex:0 0 auto;display:flex;align-items:center;gap:7px;height:34px;max-width:168px;padding:0 13px 0 8px;border-radius:17px;cursor:pointer;color:rgba(244,247,242,.66);white-space:nowrap;overflow:hidden;
+ opacity:0;transform:scale(.8);transition:opacity .22s,transform .3s cubic-bezier(.3,1.4,.4,1),background .15s,color .15s;transition-delay:calc(var(--i,0)*24ms)}
+.open .seg{opacity:1;transform:none}
+.seg:hover{background:rgba(255,255,255,.09);color:#F4F7F2}
+.seg.on{background:rgba(243,226,58,.18);color:#FFFBE0;box-shadow:inset 0 0 0 1px rgba(243,226,58,.5)}
+.seg img,.seg .fi{width:18px;height:18px;border-radius:6px;flex:0 0 auto}
+.seg .fi{display:grid;place-items:center;background:rgba(255,255,255,.13);font-size:10px;font-style:normal;color:#fff}
+.seg span{overflow:hidden;text-overflow:ellipsis}
+.st{cursor:default;color:#F4F7F2;padding:0 12px 0 7px}.st:hover{background:none}
+.st small{color:rgba(244,247,242,.6);font-size:11px;margin-left:2px}
+.ring{width:22px;height:22px}.ring circle{fill:none;stroke-width:3}.ring .b{stroke:rgba(255,255,255,.14)}.ring .f{stroke:#F3E23A;stroke-linecap:round;transition:stroke-dashoffset .5s}
+.btn{width:34px;padding:0;justify-content:center;color:#F4F7F2;background:rgba(255,255,255,.08)}
+.btn.x{background:#F3E23A;color:#1A1A08}
+.btn svg{width:16px;height:16px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}`;
+
+function build() {
+  const host = document.createElement('lemon-menu');
+  host.setAttribute('popover', 'manual');
+  host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;inset:0 0 auto 0;margin:0;padding:0;border:0;background:transparent;overflow:visible;width:100vw;height:64px;pointer-events:none;color-scheme:dark';
+  const root = host.attachShadow({mode:'closed'});
+  root.innerHTML = `<style>${CSS}</style><div class="r"><div class="wing l"><div class="tabs"></div></div>
+<div class="core" title="Lemon">${LEMON}<i class="half l">${SLICE}</i><i class="half rr">${SLICE}</i></div>
+<div class="wing rt"><div class="seg st" style="--i:0" title="Lemon RAM and CPU"><svg class="ring" viewBox="0 0 22 22"><circle class="b" cx="11" cy="11" r="8.5"/><circle class="f" cx="11" cy="11" r="8.5" stroke-dasharray="53.4" stroke-dashoffset="53.4" transform="rotate(-90 11 11)"/></svg><b class="ram">-</b><small class="cpu"></small></div>
+<div class="seg st" style="--i:1" title="Blocked"><svg viewBox="0 0 24 24" width="17" height="17"><path d="M12 3l7.5 2.8v5.6c0 4.6-3.2 8-7.5 9.6-4.3-1.6-7.5-5-7.5-9.6V5.8z" fill="none" stroke="#F3E23A" stroke-width="2.1" stroke-linejoin="round"/></svg><b class="sh">0</b></div>
+<div class="seg btn nt" style="--i:2" title="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></div>
+<div class="seg btn x ex" style="--i:3" title="Exit full screen (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></div></div></div>`;
+  const r = root.querySelector('.r'), q = s => root.querySelector(s);
+  const setOpen = v => { const was = open; open = v; r.classList.toggle('open', v); clearTimeout(closeT); if (v && !was) { tabsKey = ''; shownKey = ''; render(); } };
+  q('.core').addEventListener('mouseenter', () => setOpen(true));
+  q('.core').addEventListener('click', () => setOpen(!open));
+  r.addEventListener('mouseleave', () => { clearTimeout(closeT); closeT = setTimeout(() => setOpen(false), 650); });
+  r.addEventListener('mouseenter', () => clearTimeout(closeT));
+  q('.ex').addEventListener('click', () => up({a:'exit'}));
+  q('.nt').addEventListener('click', () => up({a:'newtab'}));
+  q('.tabs').addEventListener('wheel', e => { q('.tabs').scrollLeft += e.deltaY + e.deltaX; e.preventDefault(); }, {passive:false});
+  // out of the way: the lemon fades out when the pointer rests
+  const wake = () => { r.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => { if (!open) r.classList.add('idle'); }, 2500); };
+  addEventListener('mousemove', wake, {passive:true, capture:true});
+  wake();
+  return {host, r, q, setOpen};
+}
+
 const mb = v => v >= 1024 ? (v / 1024).toFixed(2) + ' GB' : Math.round(v) + ' MB';
-window.__set = d => {
-  document.body.classList.toggle('open', !!d.open);
-  if (d.open) { clearTimeout(t); t = setTimeout(() => { if (!document.querySelector('.isl:hover')) send({a:'close'}); }, 5000); }
-  const n = d.tabs.length;
-  $('.ct').textContent = n + (n === 1 ? ' tab' : ' tabs');
-  $('.cr').textContent = d.ram ? mb(d.ram) : '-';
-  $('.ram').textContent = d.ram ? mb(d.ram) : '-';
-  $('.cpu').textContent = d.cpu != null ? 'CPU ' + d.cpu + '%' : '';
-  $('.fg').style.strokeDashoffset = String(62.8 * (1 - Math.min(1, (d.ram || 0) / 4096)));
-  $('.sh').textContent = String(d.blocked || 0);
-  let act = null;
-  $('.tabs').replaceChildren(...d.tabs.map(x => { const el = document.createElement('div'); el.className = 't' + (x.active ? ' on' : '');
-    if (x.icon) { const i = document.createElement('img'); i.src = x.icon; i.onerror = () => { const f = document.createElement('i'); f.className = 'fi'; f.textContent = (x.title || '?')[0]; i.replaceWith(f); }; el.appendChild(i); }
-    else { const f = document.createElement('i'); f.className = 'fi'; f.textContent = (x.title || '?')[0]; el.appendChild(f); }
+let shownKey = '', tabsKey = '';
+function render() {
+  if (!mine()) { shownKey = ''; tabsKey = ''; if (built) { try { built.host.hidePopover(); } catch (e) {} built.host.remove(); built.setOpen(false); } return; }
+  if (!built) built = build();
+  const {host, q} = built;
+  const f0 = document.fullscreenElement, key = JSON.stringify([data.ram, data.cpu, data.blocked]) + (f0 ? f0.tagName + f0.className : '') + host.isConnected;
+  if (key === shownKey && tabsKey === (open ? JSON.stringify(data.tabs) : tabsKey)) return;
+  const placed = shownKey && host.isConnected; shownKey = key;
+  // inside the full-screen element when it can hold children (players
+  // full-screen a box around the video): drawn and clicked like its own
+  // controls. A bare <video> cannot, so then the top layer.
+  const f = document.fullscreenElement;
+  const box = f && !/^(VIDEO|IFRAME|FRAME|IMG|CANVAS|EMBED|OBJECT)$/.test(f.tagName) ? f : null;
+  if (box) { try { if (host.matches(':popover-open')) host.hidePopover(); } catch (e) {} if (host.parentNode !== box || host !== box.lastElementChild) box.appendChild(host); }
+  else if (!placed || host.parentNode !== document.documentElement) { document.documentElement.appendChild(host); try { if (host.matches(':popover-open')) host.hidePopover(); host.showPopover(); } catch (e) {} }
+  q('.ram').textContent = data.ram ? mb(data.ram) : '-';
+  q('.cpu').textContent = data.cpu != null ? data.cpu + '%' : '';
+  q('.f').style.strokeDashoffset = String(53.4 * (1 - Math.min(1, (data.ram || 0) / 4096)));
+  q('.sh').textContent = String(data.blocked || 0);
+  // the tab list is built only while the lemon is open
+  if (!open) return;
+  const tk = JSON.stringify(data.tabs); if (tk === tabsKey) return; tabsKey = tk;
+  const tabs = data.tabs || [];
+  q('.tabs').replaceChildren(...tabs.map((x, i) => { const el = document.createElement('div'); el.className = 'seg' + (x.active ? ' on' : ''); el.style.setProperty('--i', String(Math.min(12, tabs.length - 1 - i)));
+    const fi = () => { const f = document.createElement('i'); f.className = 'fi'; f.textContent = (x.title || '?').trim()[0] || '?'; return f; };
+    if (x.icon) { const im = document.createElement('img'); im.src = x.icon; im.onerror = () => im.replaceWith(fi()); el.appendChild(im); } else el.appendChild(fi());
     const sp = document.createElement('span'); sp.textContent = x.title || 'New tab'; el.appendChild(sp); el.title = x.title || '';
-    el.onclick = () => send(x.active ? {a:'close'} : {a:'tab', id:x.id}); if (x.active) act = el; return el; }));
-  if (act && d.open) act.scrollIntoView({inline:'center', block:'nearest'});
-};
-send({a:'ready'});
-</script></body></html>"##;
+    el.addEventListener('click', () => { if (!x.active) up({a:'tab', id:x.id}); });
+    return el; }));
+  const act = q('.seg.on'); if (act) act.scrollIntoView({inline:'nearest', block:'nearest'});
+}
+if (window === window.top) setTimeout(() => up({a:'ready'}), 0);
+})()"##;
 
 
 /// Runs at document start in every frame, before the page's own scripts.
@@ -361,8 +417,6 @@ enum UserEvent {
     Toast(String),
     /// a page entered or left HTML full screen: (tab, on)
     PageFs(u64, bool),
-    /// a message from the full-screen glass bar
-    FsBar(String),
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -491,10 +545,8 @@ struct App {
     learn_counts: std::collections::HashMap<String, u32>,
     /// full screen: Some(true) for a video's own full screen, Some(false) for F11
     fs: Option<bool>,
-    /// the glass bar window shown in full screen, and whether it is open
-    fsbar: Option<(WebView, Window)>,
-    fsbar_open: bool,
     fs_exit_at: Option<Instant>,
+    fs_last: RefCell<String>,
 }
 
 struct FreedProbe {
@@ -831,9 +883,8 @@ fn main() {
         opening_popup: false,
         learn_counts: std::collections::HashMap::new(),
         fs: None,
-        fsbar: None,
-        fsbar_open: false,
         fs_exit_at: None,
+        fs_last: RefCell::new(String::new()),
     };
     app.adblock_on.set_custom_all(&app.settings.custom_hide, &app.settings.custom_block, &app.settings.auto_block);
     *app.diag.engine.borrow_mut() = engine_note;
@@ -861,7 +912,7 @@ fn main() {
     app.layout();
     app.refresh_extensions();
 
-    event_loop.run(move |event, target, control_flow| {
+    event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + TICK);
         match event {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
@@ -886,10 +937,7 @@ fn main() {
                 WindowEvent::ScaleFactorChanged { .. } => app.layout(),
                 _ => {}
             },
-            Event::UserEvent(ev) => {
-                app.on_user_event(ev);
-                app.sync_fsbar(target);
-            }
+            Event::UserEvent(ev) => app.on_user_event(ev),
             _ => {}
         }
     });
@@ -1100,7 +1148,8 @@ impl App {
         let builder = WebViewBuilder::new()
             .with_url(url)
             .with_bounds(self.content_rects().0)
-            .with_initialization_script(CONTENT_JS);
+            .with_initialization_script(CONTENT_JS)
+            .with_initialization_script_for_main_only(FS_JS, false);
         let builder = match guard {
             Some(js) => builder.with_initialization_script_for_main_only(js, false),
             None => builder,
@@ -1873,7 +1922,6 @@ impl App {
             }
             UserEvent::Toast(t) => self.toast(&t),
             UserEvent::PageFs(id, on) => self.on_page_fs(id, on),
-            UserEvent::FsBar(m) => self.on_fsbar(&m),
         }
     }
 
@@ -2135,6 +2183,7 @@ impl App {
                 self.pop_blocked(&u);
                 self.learn_ad_source(id, i, src, v["h"].as_str().unwrap_or(""));
             }
+            "fsbar" => self.on_fsbar(&v),
             "badsrc" => {
                 let u = v["u"].as_str().unwrap_or("").to_string();
                 let h = v["h"].as_str().unwrap_or("").to_string();
@@ -2602,6 +2651,7 @@ impl App {
     fn enter_fs(&mut self, video: bool) {
         self.close_popup();
         self.fs = Some(video);
+        self.fs_last.borrow_mut().clear();
         self.window.set_fullscreen(Some(tao::window::Fullscreen::Borderless(None)));
         self.layout();
         self.fs_sync();
@@ -2616,10 +2666,12 @@ impl App {
         if let Some(v) = self.tabs.get(self.active).and_then(|t| t.view.as_ref()) {
             let _ = v.evaluate_script("document.fullscreenElement&&document.exitFullscreen().catch(()=>{})");
         }
-        if let Some((_, w)) = &self.fsbar {
-            w.set_visible(false);
-        }
         self.fs = None;
+        for t in &self.tabs {
+            if let Some(v) = &t.view {
+                let _ = v.evaluate_script("window.__lemonFsDown&&window.__lemonFsDown({on:false})");
+            }
+        }
         self.fs_exit_at = Some(Instant::now());
         self.window.set_fullscreen(None);
         self.layout();
@@ -2634,130 +2686,43 @@ impl App {
         }
     }
 
-    /// Fill the glass bar with the tabs, RAM and blocked count.
+    /// Hand the lemon its data: the frame that holds full screen shows it.
     fn fs_sync(&self) {
-        let Some((bar, _)) = &self.fsbar else { return };
+        if self.fs.is_none() {
+            return;
+        }
+        let Some(view) = self.tabs.get(self.active).and_then(|t| t.view.as_ref()) else { return };
         let tabs: Vec<_> = self
             .tabs
             .iter()
             .enumerate()
             .map(|(i, t)| serde_json::json!({"id": t.id, "title": t.title, "icon": t.favicon, "active": i == self.active}))
             .collect();
-        let ram = self.store.samples.last().map(|s| s.total_mb).unwrap_or(0.0);
+        let last = self.store.samples.last();
         let data = serde_json::json!({
+            "on": true,
+            "browser": self.fs == Some(false),
             "tabs": tabs,
-            "ram": ram.round(),
-            "cpu": self.store.samples.last().map(|s| s.total_cpu.round()).unwrap_or(0.0),
+            "ram": last.map(|s| s.total_mb.round()).unwrap_or(0.0),
+            "cpu": last.map(|s| s.total_cpu.round()).unwrap_or(0.0),
             "blocked": self.blocked.get(),
-            "video": self.fs == Some(true),
-            "open": self.fsbar_open,
         });
-        let _ = bar.evaluate_script(&format!("window.__set&&window.__set({data})"));
-    }
-
-    /// Where the bar sits (logical px, screen coords): a small glass orb at
-    /// the top centre, or a floating island when open.
-    fn fsbar_rect(&self) -> (f64, f64, f64, f64) {
-        let sf = self.window.scale_factor();
-        let (mx, my, mw) = self
-            .window
-            .current_monitor()
-            .map(|m| {
-                let p = m.position().to_logical::<f64>(sf);
-                (p.x, p.y, m.size().to_logical::<f64>(sf).width)
-            })
-            .unwrap_or((0.0, 0.0, self.logical_size().0));
-        if self.fsbar_open {
-            let w = (mw - 64.0).min(1180.0).max(420.0);
-            (mx + (mw - w) / 2.0, my + 12.0, w, 54.0)
-        } else {
-            // a small glass orb: grows into the island on hover
-            (mx + mw / 2.0 - 11.0, my + 8.0, 22.0, 22.0)
+        // only when something changed: no work for the page while you watch
+        let js = format!("window.__lemonFsDown&&window.__lemonFsDown({data})");
+        if *self.fs_last.borrow() != js {
+            let _ = view.evaluate_script(&js);
+            *self.fs_last.borrow_mut() = js;
         }
     }
 
-    fn fsbar_place(&self) {
-        let Some((bar, w)) = &self.fsbar else { return };
-        let (x, y, bw, bh) = self.fsbar_rect();
-        w.set_outer_position(tao::dpi::LogicalPosition::new(x, y));
-        w.set_inner_size(tao::dpi::LogicalSize::new(bw, bh));
-        let _ = bar.set_bounds(rect(0.0, 0.0, bw, bh));
-        #[cfg(windows)]
-        {
-            use tao::platform::windows::WindowExtWindows;
-            let sf = w.scale_factor();
-            let r = if self.fsbar_open { 26.0 } else { bh };
-            win::round_window(w.hwnd() as isize, (bw * sf).round() as i32, (bh * sf).round() as i32, (r * sf).round() as i32);
-        }
-    }
-
-    /// Create or remove the bar window; called from the event loop, which
-    /// is the only place a window can be made.
-    fn sync_fsbar(&mut self, target: &tao::event_loop::EventLoopWindowTarget<UserEvent>) {
+    fn on_fsbar(&mut self, v: &serde_json::Value) {
         if self.fs.is_none() {
-            if let Some((bar, w)) = self.fsbar.take() {
-                drop(bar);
-                drop(w);
-            }
-            self.fsbar_open = false;
             return;
         }
-        if self.fsbar.is_some() {
-            return;
-        }
-        let (x, y, bw, bh) = self.fsbar_rect();
-        let mut wb = WindowBuilder::new()
-            .with_title("Lemon full screen bar")
-            .with_visible(false)
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_resizable(false)
-            .with_always_on_top(true)
-            .with_position(tao::dpi::LogicalPosition::new(x, y))
-            .with_inner_size(tao::dpi::LogicalSize::new(bw, bh));
-        #[cfg(windows)]
-        {
-            use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
-            wb = wb.with_skip_taskbar(true).with_owner_window(self.window.hwnd() as _);
-        }
-        let Ok(w) = wb.build(target) else { return };
-        let p = self.proxy.clone();
-        #[cfg(windows)]
-        let _ = window_vibrancy::apply_blur(&w, Some((14, 18, 16, 150)));
-        let bar = WebViewBuilder::new()
-            .with_html(FSBAR_HTML)
-            .with_transparent(true)
-            .with_background_color((0, 0, 0, 0))
-            .with_bounds(rect(0.0, 0.0, bw, bh))
-            .with_ipc_handler(move |req| {
-                let _ = p.send_event(UserEvent::FsBar(req.body().clone()));
-            })
-            .build_as_child(&w);
-        match bar {
-            Ok(bar) => {
-                self.fsbar = Some((bar, w));
-                self.fsbar_place();
-                if let Some((_, w)) = &self.fsbar {
-                    w.set_visible(true);
-                }
-                self.window.set_focus();
-                self.fs_sync();
-            }
-            Err(_) => drop(w),
-        }
-    }
-
-    fn on_fsbar(&mut self, msg: &str) {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(msg) else { return };
         match v["a"].as_str().unwrap_or("") {
-            "ready" => self.fs_sync(),
-            "open" | "close" => {
-                let open = v["a"] == "open";
-                if open != self.fsbar_open {
-                    self.fsbar_open = open;
-                    self.fsbar_place();
-                    self.fs_sync();
-                }
+            "ready" => {
+                self.fs_last.borrow_mut().clear();
+                self.fs_sync();
             }
             "exit" => self.exit_fs(),
             "newtab" => {
@@ -2778,7 +2743,6 @@ impl App {
                     self.layout();
                     self.fs_sync();
                 }
-                self.window.set_focus();
             }
             _ => {}
         }
@@ -3394,15 +3358,6 @@ mod win {
     use wry::{MemoryUsageLevel, WebView, WebViewExtWindows};
 
     /// Stop timers and scripts and ask the renderer to drop what it can.
-    /// Give a window rounded corners (a capsule when r equals its height).
-    pub fn round_window(hwnd: isize, w: i32, h: i32, r: i32) {
-        use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
-        unsafe {
-            let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
-            let _ = SetWindowRgn(windows::Win32::Foundation::HWND(hwnd as _), Some(rgn), true);
-        }
-    }
-
     pub fn add_doc_script(view: &WebView, js: &str) {
         unsafe {
             let h = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
