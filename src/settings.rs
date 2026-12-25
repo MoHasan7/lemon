@@ -8,6 +8,29 @@ const UNBREAK: &str =
 const QUICK_FIXES: &str =
     "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt";
 
+/// Lists added in 0.3.0. uBlock's "Ads" list is split over filters.txt and
+/// one file per year; most pop-under fixes for video sites live in the yearly
+/// files. AdGuard Popups covers fake "notification" ads.
+const UBO: &str = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/";
+const LISTS_V3: &[&str] = &[
+    "filters-2020.txt",
+    "filters-2021.txt",
+    "filters-2022.txt",
+    "filters-2023.txt",
+    "filters-2024.txt",
+    "filters-2025.txt",
+    "filters-2026.txt",
+    "badware.txt",
+    "resource-abuse.txt",
+    "https://filters.adtidy.org/extension/ublock/filters/19.txt",
+];
+fn list_url(l: &str) -> String {
+    if l.starts_with("https://") { l.to_string() } else { format!("{UBO}{l}") }
+}
+fn zero() -> u32 {
+    0
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -51,6 +74,19 @@ pub struct Settings {
     pub search_url: String,
     pub home_url: String,
     pub filter_lists: Vec<String>,
+    /// which built-in list set this file has seen (3 = 0.3.0)
+    #[serde(default = "zero")]
+    pub lists_rev: u32,
+    /// stop pop-ups, pop-unders and click-jacking links
+    pub block_popups: bool,
+    /// sites allowed to open pop-ups
+    pub popup_allow: Vec<String>,
+
+    // ---- tabs ----
+    /// tabs opened from links (middle click, Ctrl+click, "Open link in new
+    /// tab") come to the front instead of opening in the background
+    pub switch_to_new_tabs: bool,
+    pub show_bookmarks_bar: bool,
 
     // ---- network ----
     pub proxy: crate::proxy::ProxyConfig,
@@ -96,7 +132,15 @@ impl Default for Settings {
                     .into(),
                 UNBREAK.into(),
                 QUICK_FIXES.into(),
-            ],
+            ]
+            .into_iter()
+            .chain(LISTS_V3.iter().map(|l| list_url(l)))
+            .collect(),
+            lists_rev: 3,
+            block_popups: true,
+            popup_allow: vec![],
+            switch_to_new_tabs: false,
+            show_bookmarks_bar: true,
             proxy: crate::proxy::ProxyConfig::default(),
             idm: true,
             telemetry: true,
@@ -118,10 +162,34 @@ pub struct Session {
     pub active: usize,
 }
 
-pub fn data_dir() -> PathBuf {
+static PROFILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Which profile this window runs; set once at start.
+pub fn set_profile(id: &str) {
+    let _ = PROFILE.set(id.to_string());
+}
+
+pub fn profile_id() -> &'static str {
+    PROFILE.get().map(|s| s.as_str()).unwrap_or("default")
+}
+
+/// %LOCALAPPDATA%\Lemon: the log, the profile list and the ad-blocker cache
+pub fn root_dir() -> PathBuf {
     let dir = dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("Lemon");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// The current profile's folder. The first profile keeps the old location,
+/// so nothing moves for people upgrading.
+pub fn data_dir() -> PathBuf {
+    let id = profile_id();
+    if id == "default" {
+        return root_dir();
+    }
+    let dir = root_dir().join("profiles").join(id);
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -185,6 +253,15 @@ impl Settings {
                 s.filter_lists.push(l.into());
             }
         }
+        if s.lists_rev < 3 {
+            for l in LISTS_V3 {
+                let u = list_url(l);
+                if !s.filter_lists.contains(&u) {
+                    s.filter_lists.push(u);
+                }
+            }
+            s.lists_rev = 3;
+        }
         s
     }
     pub fn save(&self) {
@@ -194,7 +271,12 @@ impl Settings {
     pub fn browser_args(&self, bridge_port: u16) -> String {
         // wry's default list also disables SmartScreen; we keep SmartScreen ON
         // (phishing / malware protection), so only the two UI features are off.
-        let mut args = vec!["--disable-features=msWebOOUI,msPdfOOUI".to_string()];
+        let mut off = vec!["msWebOOUI", "msPdfOOUI"];
+        if self.low_memory {
+            // pages kept whole in memory for the Back button
+            off.push("BackForwardCache");
+        }
+        let mut args = vec![format!("--disable-features={}", off.join(","))];
         // every connection goes through Lemon's local bridge (see proxy.rs),
         // which applies the user's proxy and bypass list and can switch
         // them without restarting the engine
@@ -208,8 +290,10 @@ impl Settings {
         if self.disable_gpu {
             args.push("--disable-gpu".into());
         }
+        // 0.2.x also passed --enable-low-end-device-mode here. It makes
+        // Chromium draw pictures with 16-bit colour (RGBA4444 tiles), which
+        // turned video thumbnails blotchy, like a cartoon. Removed in 0.3.0.
         if self.low_memory {
-            args.push("--enable-low-end-device-mode".into());
             args.push("--renderer-process-limit=4".into());
         }
         args.join(" ")

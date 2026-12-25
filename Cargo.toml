@@ -1,6 +1,6 @@
 [package]
 name = "lemon"
-version = "0.2.5"
+version = "0.3.0"
 edition = "2024"
 
 [dependencies]
@@ -13,6 +13,8 @@ ureq = { version = "3.6.0", default-features = false, features = ["native-tls", 
 window-vibrancy = "0.9.0"
 wry = "0.58.2"
 
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = { version = "0.10", default-features = false }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [build-dependencies]

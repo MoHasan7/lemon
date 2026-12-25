@@ -27,12 +27,13 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:default}
 .glass{background:linear-gradient(180deg,var(--hi),transparent 55%),var(--surface);box-shadow:inset 0 1px 0 var(--hi),inset 0 0 0 1px var(--line)}
 
 /* ---------- chrome layout ---------- */
-#chrome{position:fixed;inset:0;display:grid;grid-template-rows:auto auto auto 1fr;grid-template-columns:minmax(0,1fr);padding:8px 10px 0;gap:7px}
+#chrome{position:fixed;inset:0;display:grid;grid-template-rows:auto auto auto auto 1fr;grid-template-columns:minmax(0,1fr);padding:8px 10px 0;gap:7px}
 .compact #chrome{padding:5px 8px 0;gap:5px}
-body.vertical #chrome{grid-template-columns:var(--side) minmax(0,1fr);grid-template-rows:auto auto 1fr;padding:8px 0 0 8px;gap:8px 8px}
-body.vertical #stats{grid-column:2;grid-row:2;margin-right:10px}
+body.vertical #chrome{grid-template-columns:var(--side) minmax(0,1fr);grid-template-rows:auto auto auto 1fr;padding:8px 0 0 8px;gap:8px 8px}
+body.vertical #stats{grid-column:2;grid-row:3;margin-right:10px}
+body.vertical #bmbar{grid-column:2;grid-row:2;margin-right:10px}
 body.vertical #tool{grid-column:2;grid-row:1;padding-right:10px}
-body.vertical #tabs{grid-column:1;grid-row:1 / span 3;flex-direction:column;align-items:stretch;overflow-y:auto;overflow-x:hidden;min-height:0;padding-bottom:10px}
+body.vertical #tabs{grid-column:1;grid-row:1 / span 4;flex-direction:column;align-items:stretch;overflow-y:auto;overflow-x:hidden;min-height:0;padding-bottom:10px}
 body.vertical .tab{flex:0 0 34px;max-width:none;width:100%}
 body.vertical .tab.pinned{flex:0 0 34px;padding:0 10px;justify-content:flex-start}
 body.vertical .tab.pinned .t{display:block}
@@ -57,6 +58,37 @@ body.vertical #new::after{content:"  New tab";font-size:13px;color:var(--muted)}
 .snd{font-size:11px}
 .x{width:20px;height:20px;border-radius:7px;opacity:.6}.x:hover{opacity:1;background:rgba(0,0,0,.15)}
 #new{width:32px;height:32px;border-radius:calc(var(--r) - 2px);font-size:18px;flex:0 0 auto}
+/* site icons */
+.fav{width:16px;height:16px;border-radius:4px;flex:0 0 auto;object-fit:contain}
+.fav.discarded{opacity:.45;filter:grayscale(1)}.fav.frozen{opacity:.75}
+.tab .fav+.dot{display:none}
+/* Many tabs: they shrink to their icon; the one under the mouse widens so
+   its title and close button are big enough to hit, and the close button
+   appears a moment later so a click meant for a neighbour cannot land on it. */
+#tabs.dense{gap:3px}
+#tabs.dense .tab{min-width:30px;flex:1 1 0;padding:0 7px;gap:5px;justify-content:center;transition:min-width .16s ease,flex-basis .16s ease,background .12s}
+#tabs.dense .tab .t,#tabs.dense .tab .x,#tabs.dense .tab .snd{display:none}
+#tabs.dense .tab.active{min-width:140px;flex:0 0 140px;justify-content:flex-start}
+#tabs.dense .tab.active .t{display:block}
+#tabs.dense .tab:hover{min-width:190px;flex:0 0 190px;justify-content:flex-start;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--line)}
+#tabs.dense .tab.active:hover{background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 70%,var(--mint)))}
+#tabs.dense .tab:hover .t{display:block}
+#tabs.dense .tab:hover .x,#tabs.dense .tab.active .x{display:grid;place-items:center;animation:xin .2s ease .22s both}
+@keyframes xin{from{opacity:0;visibility:hidden}to{opacity:.6;visibility:visible}}
+.tab .x{display:grid;place-items:center;flex:0 0 auto}
+/* bookmarks bar */
+#bmbar{display:none;align-items:center;gap:2px;height:28px;overflow:hidden;min-width:0;margin-top:-2px}
+#bmbar.on{display:flex}
+.bm{display:flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:9px;max-width:190px;flex:0 0 auto;color:var(--text);font-size:12.5px;white-space:nowrap}
+.bm span{overflow:hidden;text-overflow:ellipsis}
+.bm:hover{background:var(--surface2)}
+.bm .ic{width:16px;height:16px;border-radius:4px;flex:0 0 auto;display:grid;place-items:center;font-size:10px;font-weight:800;background:var(--surface2);color:var(--accent)}
+.bm img.ic{background:none}
+#bm-all{margin-left:auto;color:var(--muted)}
+#bmbar .empty{color:var(--muted);font-size:12px;padding:0 8px}
+#star{font-size:16px;width:26px;height:26px;border-radius:8px;flex:0 0 auto;color:var(--muted)}
+#star.on{color:var(--accent)}#star:hover{background:var(--surface2)}
+#profb{width:30px;height:30px;border-radius:50%;font-weight:800;font-size:13px;flex:0 0 auto;display:grid;place-items:center;color:#0B0B12;box-shadow:inset 0 0 0 2px rgba(255,255,255,.25)}
 #new:hover,.ib:hover{background:var(--surface2)}
 
 /* toolbar */
@@ -82,7 +114,7 @@ body.vertical #new::after{content:"  New tab";font-size:13px;color:var(--muted)}
 /* ---------- overlays (content is hidden while one is open) ---------- */
 .ov{display:none;position:fixed;inset:0;padding:22px clamp(14px,3vw,34px);overflow:auto;overflow-x:hidden;background:var(--bg)}
 .ov>*{max-width:980px;margin-left:auto;margin-right:auto}
-body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="search"] #ov-search,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield{display:block}
+body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="search"] #ov-search,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield,body[data-ov="library"] #ov-library,body[data-ov="profiles"] #ov-profiles,body[data-ov="lock"] #ov-lock{display:block}
 body[data-ov] #chrome{visibility:hidden}
 h1{font-size:clamp(24px,3.2vw,34px);font-weight:800;letter-spacing:-.5px;margin-bottom:18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;min-width:0}
 h1>span{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-width:0}
@@ -175,14 +207,61 @@ body[data-ov] .toast.on{transform:translate(-50%,0)}
 #st-freed{display:none;margin-top:10px;padding:10px 12px;border-radius:12px;background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 60%,var(--mint)));color:var(--on-accent);font-weight:700}
 #st-freed.on{display:block;animation:pop .5s cubic-bezier(.2,.9,.3,1.3)}@keyframes pop{from{opacity:0;transform:scale(.9)}}
 
-/* search */
-#ov-search{padding-top:12vh}
-.palette{max-width:680px;margin:0 auto;border-radius:calc(var(--r) + 8px);padding:10px}
+/* tab search */
+#ov-search{padding-top:8vh}
+.palette{max-width:820px;margin:0 auto;border-radius:calc(var(--r) + 8px);padding:12px}
 #q{width:100%;font-size:18px;padding:14px 16px;border-radius:var(--r)}
-#results{margin-top:8px;max-height:56vh;overflow:auto}
-.res{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;max-height:96px;overflow:auto}
+.chipb{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:99px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--line);font-size:12.5px;font-weight:600;color:var(--muted);max-width:260px}
+.chipb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chipb b{color:var(--text);font-weight:700}
+.chipb.on{background:var(--accent);color:var(--on-accent);box-shadow:none}.chipb.on b{color:var(--on-accent)}
+.chipb img{width:14px;height:14px;border-radius:3px}
+.srow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:10px;color:var(--muted);font-size:12.5px}
+.srow .grow{flex:1}
+.sw.sm{width:36px;height:22px}.sw.sm::after{width:16px;height:16px}.sw.sm.on::after{left:17px}
+.pill.sm{height:28px;padding:0 12px;font-size:12px}
+.pill.warn{background:var(--berry);color:#fff}
+#results{margin-top:8px;max-height:54vh;overflow:auto}
+.grp{display:flex;align-items:center;gap:8px;padding:12px 12px 4px;font-size:11px;letter-spacing:1.1px;text-transform:uppercase;color:var(--muted);font-weight:700}
+.res{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:8px 10px 8px 12px;border-radius:12px}
 .res.sel,.res:hover{background:var(--surface2)}
-.res .u{color:var(--muted);font-size:12px;margin-left:auto;max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.res .tt{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.res .u{grid-column:2;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.res .snip{grid-column:2;font-size:12px;color:var(--text);opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.res .x{grid-row:1 / span 3;grid-column:3}
+mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;border-radius:3px;padding:0 1px}
+
+/* library */
+.lib{display:grid;grid-template-columns:220px minmax(0,1fr);gap:14px;align-items:start}
+@media (max-width:760px){.lib{grid-template-columns:minmax(0,1fr)}}
+.tree .fd{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:10px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tree .fd:hover{background:var(--surface2)}.tree .fd.sel{background:var(--accent);color:var(--on-accent)}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.tools .txt{flex:1 1 200px;width:auto}
+.bmrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:8px 6px;border-top:1px solid var(--line)}
+.bmrow:first-child{border-top:0}
+.bmrow .tt{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.bmrow .tt:hover{text-decoration:underline}
+.bmrow .u{grid-column:2;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bmrow .acts{grid-row:1 / span 2;grid-column:3;display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.bmrow .acts button.mini{height:26px;padding:0 9px;border-radius:8px;background:var(--surface2);font-size:12px;font-weight:600}
+.bmrow .acts button.mini:hover{filter:brightness(1.2)}
+.bmrow .ic{width:20px;height:20px;border-radius:5px;display:grid;place-items:center;font-size:11px;font-weight:800;background:var(--surface2);color:var(--accent);grid-row:1 / span 2}
+.edit{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.edit .txt{flex:1 1 220px;width:auto}
+.day{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:700;margin:14px 0 2px}
+.when{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.lockbox{max-width:420px;margin:8vh auto 0;text-align:center;border-radius:calc(var(--r) + 10px);padding:28px}
+.lockbox .av{width:72px;height:72px;border-radius:50%;margin:0 auto 14px;display:grid;place-items:center;font-size:30px;font-weight:800;color:#0B0B12}
+.lockbox h2{font-size:22px;margin-bottom:4px}
+.lockbox .txt{width:100%;margin:16px 0 12px;font-size:16px;padding:12px 14px;text-align:center}
+.shake{animation:shake .35s}@keyframes shake{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
+.prof{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.prof:first-child{border-top:0}
+.prof .av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:800;color:#0B0B12;flex:0 0 auto}
+.prof .n{flex:1 1 160px;font-weight:600;min-width:0}
+.prof .n small{display:block;color:var(--muted);font-weight:400;font-size:12px}
 
 /* extensions */
 .ext{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
@@ -200,7 +279,7 @@ body[data-ov] .toast.on{transform:translate(-50%,0)}
     <button class="ib" id="back" title="Back (Alt+Left)">&#x2190;</button>
     <button class="ib" id="fwd" title="Forward">&#x2192;</button>
     <button class="ib" id="rel" title="Reload (F5)">&#x21bb;</button>
-    <div id="addr" class="glass"><span id="lock">&#x1f512;</span><input id="url" spellcheck="false" placeholder="Search or enter address"></div>
+    <div id="addr" class="glass"><span id="lock">&#x1f512;</span><input id="url" spellcheck="false" placeholder="Search or enter address"><button id="star" title="Bookmark this page (Ctrl+D)">&#x2606;</button></div>
     <div class="chip glass" title="Proxy: click the mode to switch, type a port and press Enter">
       <button id="pxmode">Direct</button><input id="pxport" inputmode="numeric" maxlength="5">
     </div>
@@ -208,10 +287,13 @@ body[data-ov] .toast.on{transform:translate(-50%,0)}
     <button class="chip glass" id="shieldb" title="Ad blocker: this site, pause, allow list">&#x1f6e1; <b id="blocked">0</b></button>
     <button class="ib" id="splitb" title="Split view (Ctrl+Shift+S)">&#x25eb;</button>
     <button class="ib" id="srch" title="Search tabs (Ctrl+Shift+A)">&#x2315;</button>
+    <button class="ib" id="libb" title="Bookmarks and history (Ctrl+H)">&#x1f4da;</button>
     <button class="ib" id="extb" title="Extensions">&#x1f9e9;</button>
     <button class="ib" id="mon" title="Monitor">&#x1f4c8;</button>
     <button class="ib" id="gear" title="Settings">&#x2699;</button>
+    <button id="profb" title="Profiles">L</button>
   </div>
+  <div id="bmbar"></div>
   <div id="stats" class="glass">
     <div class="st-top">
       <div class="st-k"><span class="l">RAM</span><span class="v" id="sk-ram">-</span></div>
@@ -229,8 +311,74 @@ body[data-ov] .toast.on{transform:translate(-50%,0)}
 <!-- tab search -->
 <div class="ov" id="ov-search">
   <div class="palette glass">
-    <input id="q" class="txt" placeholder="Search open tabs" spellcheck="false">
+    <input id="q" class="txt" placeholder='Search open tabs: words, or a "whole phrase"' spellcheck="false">
+    <div class="chips" id="sitechips"></div>
+    <div class="srow">
+      <button class="sw sm" id="q-text"></button><span>Also look inside pages <small>(open, awake tabs)</small></span>
+      <span class="grow"></span><span id="q-count"></span>
+      <button class="pill sm ghost" id="q-closeall">Close these</button>
+    </div>
     <div id="results"></div>
+  </div>
+</div>
+
+<!-- bookmarks and history -->
+<div class="ov" id="ov-library">
+  <h1><span>Library <div class="seg" id="libtabs"><button data-lib="bookmarks">Bookmarks</button><button data-lib="history">History</button></div></span>
+    <button class="pill close">Done</button></h1>
+  <div id="lib-locked" class="card glass lockbox" style="display:none">
+    <h2>Locked</h2><p class="note">Bookmarks and history of this profile need its password.</p>
+    <input type="password" class="txt" id="lib-pw" placeholder="Password"><button class="pill" id="lib-unlock">Unlock</button>
+  </div>
+  <div id="lib-bm" class="lib">
+    <div class="card glass tree" id="bmtree"></div>
+    <div class="card glass">
+      <div class="tools">
+        <input class="txt" id="bm-q" placeholder="Search bookmarks" spellcheck="false">
+        <button class="pill sm" id="bm-addcur">Add this page</button>
+        <button class="pill sm ghost" id="bm-addurl">Add address</button>
+        <button class="pill sm ghost" id="bm-newf">New folder</button>
+      </div>
+      <div id="bm-form"></div>
+      <div id="bmlist"></div>
+      <div class="tools" style="margin:14px 0 0"><button class="pill sm ghost" id="bm-import">Import from Chrome / Edge</button><button class="pill sm ghost" id="bm-export">Export to a file</button><span class="grow"></span><button class="pill sm ghost" id="bm-lock" style="display:none">Lock now</button></div>
+    </div>
+  </div>
+  <div id="lib-hist" class="card glass" style="display:none">
+    <div class="tools">
+      <input class="txt" id="h-q" placeholder="Search history" spellcheck="false">
+      <button class="pill sm ghost" data-hclear="3600">Clear last hour</button>
+      <button class="pill sm ghost" data-hclear="86400">Clear last 24 h</button>
+      <button class="pill sm warn" data-hclear="0">Clear all</button>
+    </div>
+    <div id="hlist"></div>
+  </div>
+</div>
+
+<!-- profiles -->
+<div class="ov" id="ov-profiles">
+  <h1><span>Profiles</span><button class="pill close">Done</button></h1>
+  <div class="card glass"><h2>Everyone on this PC</h2><div id="proflist"></div>
+    <div class="row"><div>New profile<small>Its own cookies, logins, bookmarks, history and settings</small></div>
+      <span><input class="txt" style="width:200px" id="pf-new" placeholder="Name"><button class="pill sm" id="pf-create">Create and open</button></span></div>
+  </div>
+  <div class="card glass"><h2 id="pf-cur">This profile</h2>
+    <div class="row"><div>Name</div><span><input class="txt" style="width:200px" id="pf-name"><button class="pill sm ghost" id="pf-rename">Rename</button></span></div>
+    <div class="row"><div>Colour</div><div class="sws" id="pf-colors"></div></div>
+    <div class="row"><div>Password<small id="pf-pwnote"></small></div>
+      <span><input class="txt" type="password" style="width:150px" id="pf-old" placeholder="Current"><input class="txt" type="password" style="width:150px" id="pf-new1" placeholder="New"><input class="txt" type="password" style="width:150px" id="pf-new2" placeholder="Repeat new">
+      <button class="pill sm" id="pf-pwsave">Save</button><button class="pill sm ghost" id="pf-pwdel">Remove</button></span></div>
+    <div class="row"><div>Ask the password for bookmarks and history too<small>Even while the profile is open</small></div><button class="sw" id="pf-lockpriv"></button></div>
+    <div class="row"><div>Lock now<small>Closes this profile's tabs until the password is typed</small></div><button class="pill sm ghost" id="pf-locknow">Lock profile</button></div>
+    <p class="note">The password locks this profile inside Lemon. The files on disk are not encrypted, so for a shared PC use a separate Windows account as well.</p>
+  </div>
+</div>
+
+<!-- locked profile -->
+<div class="ov" id="ov-lock">
+  <div class="card glass lockbox" id="lockbox">
+    <div class="av" id="lk-av">L</div><h2 id="lk-name">Profile</h2><p class="note">This profile is locked</p>
+    <input type="password" class="txt" id="lk-pw" placeholder="Password" autofocus><button class="pill" id="lk-go">Unlock</button>
   </div>
 </div>
 
@@ -248,6 +396,7 @@ body[data-ov] .toast.on{transform:translate(-50%,0)}
   <h1><span>Ad blocker</span><button class="pill close">Done</button></h1>
   <div class="card glass"><h2 id="sh-site">This site</h2>
     <div class="row"><div>Block ads on this site<small>Off keeps the site exactly as its owner made it</small></div><button class="sw" id="sh-sitesw"></button></div>
+    <div class="row"><div>Block pop-ups on this site<small>Turn off only for a site whose real windows (a player, a sign-in) get stopped</small></div><button class="sw" id="sh-popsw"></button></div>
   </div>
   <div class="card glass"><h2>Pause everywhere</h2>
     <div class="row"><div id="sh-pstate">Blocking is on</div>
@@ -295,6 +444,12 @@ body[data-ov] .toast.on{transform:translate(-50%,0)}
     <div class="row"><div>Compact toolbar</div><button class="sw" data-k="compact"></button></div>
   </div>
 
+  <div class="card glass"><h2>Tabs and windows</h2>
+    <div class="row"><div>Switch to tabs opened from links<small>Off: middle click, Ctrl+click and "Open link in new tab" open in the background, like Chrome. Shift+Ctrl+click always opens in front</small></div><button class="sw" data-k="switch_to_new_tabs"></button></div>
+    <div class="row"><div>Show the bookmarks bar<small>Ctrl+Shift+B</small></div><button class="sw" data-k="show_bookmarks_bar"></button></div>
+    <p class="note">Ctrl+T new tab, Ctrl+N new window, Ctrl+D bookmark, Ctrl+H history, Ctrl+Shift+A search tabs. Right-click a link for new tab, new tab in front, new window. Right-click a tab to pin it.</p>
+  </div>
+
   <div class="card glass"><h2>Proxy</h2>
     <div class="row"><div>Mode<small>Applies at once, no restart</small></div>
       <select id="p-mode"><option value="direct">Direct</option><option value="system">System proxy</option><option value="socks5">SOCKS5</option><option value="http">HTTP</option></select></div>
@@ -318,6 +473,7 @@ body[data-ov] .toast.on{transform:translate(-50%,0)}
   <div class="card glass"><h2>Privacy</h2>
     <div class="row"><div>Block ads and trackers<small>Brave's adblock engine</small></div><button class="sw" data-k="adblock"></button></div>
     <div class="row"><div>Hide ad leftovers on pages</div><button class="sw" data-k="cosmetic_filtering"></button></div>
+    <div class="row"><div>Block pop-ups and pop-unders<small>A window may open only right after you click a real link or button</small></div><button class="sw" data-k="block_popups"></button></div>
     <div class="row"><div>Usage monitor<small>Samples RAM and CPU every 30 s, kept 24 h on this PC</small></div><button class="sw" data-k="telemetry"></button></div>
     <div class="row"><div>Search engine</div>
       <select id="search">
@@ -331,7 +487,7 @@ body[data-ov] .toast.on{transform:translate(-50%,0)}
   <div class="card glass"><h2>Engine</h2>
     <div class="row"><div>One process per site<small>Tabs of the same site share memory</small></div><button class="sw" data-k="process_per_site"></button></div>
     <div class="row"><div>Lite JavaScript<small>Less memory, heavy web apps get slower</small></div><button class="sw" data-k="lite_js"></button></div>
-    <div class="row"><div>Low memory mode<small>Smaller caches, fewer engine processes. Restart to apply</small></div><button class="sw" data-k="low_memory"></button></div>
+    <div class="row"><div>Low memory mode<small>Fewer engine processes, no back-forward page cache. Pictures keep full quality. Restart to apply</small></div><button class="sw" data-k="low_memory"></button></div>
     <div class="row"><div>Disable GPU<small>Only for very old graphics drivers</small></div><button class="sw" data-k="disable_gpu"></button></div>
     <p class="note">Engine changes apply after restarting Lemon.</p>
   </div>
@@ -361,10 +517,14 @@ function applyLook(st){
   document.body.classList.toggle("compact",!!st.compact);
   document.body.classList.toggle("vertical",st.tab_layout==="vertical");
 }
-function setOverlay(name){
+function setOverlay(name,sub){
+  if(!name&&S&&S.locked)name="lock";
   if(name)document.body.dataset.ov=name;else delete document.body.dataset.ov;
   send({cmd:"overlay",on:!!name,name:name||""});
-  if(name==="search"){$("q").value="";sel=0;renderSearch();setTimeout(()=>$("q").focus(),0)}
+  if(name==="search"){$("q").value="";sel=0;siteSel.clear();textHits=new Map();renderSearch();setTimeout(()=>$("q").focus(),0)}
+  if(name==="library")openLibrary(sub||libTab);
+  if(name==="profiles"){send({cmd:"profiles"});fillProfile()}
+  if(name==="lock")setTimeout(()=>$("lk-pw").focus(),0);
   if(name==="monitor")send({cmd:"monitor",range});
   if(name==="settings"&&S)fillSettings(S.settings);
 }
@@ -376,11 +536,18 @@ function render(s){
   const tabsKey=JSON.stringify(s.tabs);
   if(tabsKey!==_tabsKey){_tabsKey=tabsKey;
   $("tabs").innerHTML=s.tabs.map(t=>`<div class="tab ${t.active?"active":""} ${t.split?"split":""} ${t.pinned?"pinned":""}" data-id="${t.id}" title="${esc(t.title||t.url)}">
-    <span class="dot ${t.loading?"loading":t.state}"></span>${t.audio?'<span class="snd">&#x1f50a;</span>':""}<span class="t">${esc(t.title||t.url||"New tab")}</span>
-    <button class="x" data-close="${t.id}">&#x2715;</button></div>`).join("")+`<button id="new" title="New tab (Ctrl+T)">+</button>`;
-  $("new").onclick=()=>send({cmd:"newTab"});}
+    ${t.icon&&!t.loading?`<img class="fav ${t.state}" src="${esc(t.icon)}" onerror="this.remove()">`:""}<span class="dot ${t.loading?"loading":t.state}"></span>${t.audio?'<span class="snd">&#x1f50a;</span>':""}<span class="t">${esc(t.title||t.url||"New tab")}</span>
+    <button class="x" data-close="${t.id}" title="Close tab">&#x2715;</button></div>`).join("")+`<button id="new" title="New tab (Ctrl+T). Shift+click: in the background">+</button>`;
+  $("new").onclick=e=>send({cmd:e.shiftKey?"newTabBg":"newTab"});
+  fitTabs();}
+  if(document.body.dataset.ov==="lock"&&!s.locked)setOverlay(null);
+  else if(s.locked&&document.body.dataset.ov!=="lock")setOverlay("lock");
+  if(s.locked){const p=s.profile;$("lk-av").textContent=(p.name||"L")[0].toUpperCase();$("lk-av").style.background=p.color;$("lk-name").textContent=p.name}
+  $("star").classList.toggle("on",!!s.bm_on);$("star").innerHTML=s.bm_on?"&#x2605;":"&#x2606;";
+  const pr=s.profile;$("profb").textContent=(pr.name||"L")[0].toUpperCase();$("profb").style.background=pr.color;$("profb").title=`Profile: ${pr.name}`;
+  renderBar();
   const a=s.tabs.find(t=>t.active);
-  if(a&&!editing){$("url").value=a.url.startsWith("about:")?"":a.url}
+  if(!editing){$("url").value=a&&!a.url.startsWith("about:")?a.url:""}
   const lk=$("lock");
   if(a&&a.url.startsWith("http://")){lk.textContent="Not secure";lk.className="bad"}else{lk.innerHTML="&#x1f512;";lk.className=""}
   $("blocked").textContent=s.blocked.toLocaleString();
@@ -403,6 +570,7 @@ function renderShield(s){
   if(document.body.dataset.ov!=="shield")return;
   $("sh-site").textContent=a.site||"This site";
   $("sh-sitesw").classList.toggle("on",!!a.site_on);
+  $("sh-popsw").classList.toggle("on",!!s.popups_site_on&&!!s.settings.block_popups);
   $("sh-pstate").textContent=!on?"Ad blocker is switched off in Settings":a.paused_until===-1?"Paused until Lemon restarts":paused?`Paused for ${Math.max(1,Math.ceil((a.paused_until-a.now)/60))} more min`:"Blocking is on";
   if(document.activeElement!==$("sh-allow"))$("sh-allow").value=(s.settings.adblock_allow||[]).join("\n");
 }
@@ -420,7 +588,7 @@ function fillSettings(st){
   if(document.activeElement!==$("p-port"))$("p-port").value=px.port;
   if(document.activeElement!==$("p-bypass"))$("p-bypass").value=px.bypass;
 }
-function set(p){Object.assign(S.settings,p);applyLook(S.settings);fillSettings(S.settings);send({cmd:"settings",patch:p})}
+function set(p){Object.assign(S.settings,p);applyLook(S.settings);fillSettings(S.settings);send({cmd:"settings",patch:p});renderBar();fitTabs()}
 function setProxy(p){set({proxy:Object.assign({},S.settings.proxy,p)});render(S)}
 
 /* ---- extensions ---- */
@@ -433,19 +601,221 @@ function renderExt(list){
 }
 
 /* ---- tab search ---- */
-function matches(){const q=$("q").value.trim().toLowerCase();return(S?S.tabs:[]).filter(t=>!q||(t.title+" "+t.url).toLowerCase().includes(q))}
-function renderSearch(){
-  const m=matches();sel=Math.min(sel,Math.max(0,m.length-1));
-  $("results").innerHTML=m.map((t,i)=>`<div class="res ${i===sel?"sel":""}" data-id="${t.id}"><span class="dot ${t.state}"></span><span>${esc(t.title||t.url)}</span><span class="u">${esc(t.url)}</span></div>`).join("")||`<p class="note" style="padding:12px">Nothing open matches. Press Enter to search the web.</p>`;
+let siteSel=new Set(),textHits=new Map(),textOn=false,textSeq=0,textTimer=0,flat=[],closeArm=0;
+const norm=x=>String(x||"").toLowerCase().replace(/[\u064a\u0649]/g,"\u06cc").replace(/\u0643/g,"\u06a9").replace(/[\u200c\u200d]/g,"");
+const hostOf=u=>{try{return new URL(u).hostname.replace(/^www\./,"")}catch(e){return ""}};
+const siteOf=u=>{const h=hostOf(u),p=h.split(".");if(p.length<=2||/^\d+$/.test(p[p.length-1]))return h;const sl=p[p.length-2];return(sl.length<=3&&["co","com","net","org","ac","gov","edu","or","ne","go"].includes(sl))?p.slice(-3).join("."):p.slice(-2).join(".")};
+function terms(){const q=norm($("q").value);const out=[];q.replace(/"([^"]+)"|(\S+)/g,(m,a,b)=>{out.push((a||b).trim())});return out.filter(Boolean)}
+function inSites(t){return !siteSel.size||siteSel.has(siteOf(t.url)||"(other)")}
+function matches(){const W=terms();return(S?S.tabs:[]).filter(t=>{if(!inSites(t))return false;if(!W.length)return true;const hay=norm(t.title+" "+t.url);return W.every(w=>hay.includes(w))||(textOn&&textHits.has(t.id))})}
+function hl(text){let h=esc(text);for(const w of terms()){if(w.length<2)continue;const re=new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"gi");h=h.replace(re,m=>`<mark>${m}</mark>`)}return h}
+function renderChips(){
+  const cnt=new Map(),icon=new Map();
+  for(const t of S?S.tabs:[]){const k=siteOf(t.url)||"(other)";cnt.set(k,(cnt.get(k)||0)+1);if(t.icon&&!icon.has(k))icon.set(k,t.icon)}
+  const list=[...cnt].sort((a,b)=>b[1]-a[1]);
+  $("sitechips").innerHTML=`<button class="chipb ${siteSel.size?"":"on"}" data-site=""><span>All sites</span><b>${S?S.tabs.length:0}</b></button>`+
+    list.map(([k,n])=>`<button class="chipb ${siteSel.has(k)?"on":""}" data-site="${esc(k)}" title="Click to add or remove this site. Double-click: only this site">${icon.get(k)?`<img src="${esc(icon.get(k))}" onerror="this.remove()">`:""}<span>${esc(k)}</span><b>${n}</b></button>`).join("");
 }
-$("q").oninput=()=>{sel=0;renderSearch()};
+function renderSearch(){
+  if(!S)return;renderChips();
+  const m=matches();flat=m;sel=Math.min(sel,Math.max(0,m.length-1));
+  const groups=new Map();m.forEach((t,i)=>{const k=siteOf(t.url)||"(other)";if(!groups.has(k))groups.set(k,[]);groups.get(k).push([t,i])});
+  let h="";
+  for(const [k,rows] of groups){
+    h+=`<div class="grp">${esc(k)} · ${rows.length}</div>`;
+    h+=rows.map(([t,i])=>`<div class="res ${i===sel?"sel":""}" data-id="${t.id}">
+      ${t.icon?`<img class="fav" src="${esc(t.icon)}" onerror="this.remove()">`:`<span class="dot ${t.state}"></span>`}
+      <span class="tt">${hl(t.title||t.url)}</span><button class="x" data-close="${t.id}" title="Close tab">&#x2715;</button>
+      <span class="u">${hl(t.url)}</span>${textOn&&textHits.get(t.id)?`<span class="snip">… ${hl(textHits.get(t.id))} …</span>`:""}</div>`).join("");
+  }
+  const asleep=textOn&&terms().length?S.tabs.filter(t=>inSites(t)&&t.state!=="live").length:0;
+  $("results").innerHTML=h||`<p class="note" style="padding:12px">Nothing open matches. Press Enter to search the web.</p>`;
+  $("q-count").textContent=`${m.length} tab${m.length===1?"":"s"}`+(asleep?` · ${asleep} asleep, their text not searched`:"");
+  const ca=$("q-closeall");ca.style.display=m.length?"":"none";
+  ca.textContent=closeArm&&Date.now()-closeArm<3000?`Click again to close ${m.length}`:`Close these ${m.length}`;
+  ca.classList.toggle("warn",!!closeArm&&Date.now()-closeArm<3000);
+  const r=$("results").querySelector(".res.sel");if(r)r.scrollIntoView({block:"nearest"});
+}
+function askText(){
+  clearTimeout(textTimer);textHits=new Map();
+  if(!textOn||!terms().length){renderSearch();return}
+  textTimer=setTimeout(()=>{textSeq++;const ids=(S?S.tabs:[]).filter(inSites).map(t=>t.id);send({cmd:"searchText",q:$("q").value.replace(/"/g," "),seq:textSeq,ids})},280);
+  renderSearch();
+}
+window.__textHit=m=>{if(m.seq!==textSeq)return;if(m.snip)textHits.set(m.id,m.snip);else textHits.delete(m.id);if(document.body.dataset.ov==="search")renderSearch()};
+$("q").oninput=()=>{sel=0;closeArm=0;askText()};
 $("q").onkeydown=e=>{
-  const m=matches();
+  const m=flat;
   if(e.key==="ArrowDown"){sel=Math.min(sel+1,m.length-1);renderSearch();e.preventDefault()}
   else if(e.key==="ArrowUp"){sel=Math.max(sel-1,0);renderSearch();e.preventDefault()}
   else if(e.key==="Enter"){if(m[sel])send({cmd:"selectTab",id:m[sel].id});else send({cmd:"navigateNew",url:$("q").value});setOverlay(null)}
   else if(e.key==="Escape")setOverlay(null);
 };
+$("q-text").onclick=()=>{textOn=!textOn;$("q-text").classList.toggle("on",textOn);askText();$("q").focus()};
+$("q-closeall").onclick=()=>{
+  if(!closeArm||Date.now()-closeArm>3000){closeArm=Date.now();renderSearch();setTimeout(()=>{if(document.body.dataset.ov==="search")renderSearch()},3100);return}
+  closeArm=0;send({cmd:"closeTabs",ids:flat.map(t=>t.id)});
+};
+$("sitechips").addEventListener("click",e=>{const c=e.target.closest("[data-site]");if(!c)return;const k=c.dataset.site;
+  if(!k)siteSel.clear();else if(siteSel.has(k))siteSel.delete(k);else siteSel.add(k);sel=0;closeArm=0;askText();$("q").focus()});
+$("sitechips").addEventListener("dblclick",e=>{const c=e.target.closest("[data-site]");if(!c||!c.dataset.site)return;siteSel=new Set([c.dataset.site]);sel=0;askText()});
+
+/* ---- tabs: many tabs shrink to their icon ---- */
+let lastClose=0;
+function fitTabs(){
+  const el=$("tabs");if(!el)return;
+  const vertical=document.body.classList.contains("vertical");
+  const n=el.querySelectorAll(".tab:not(.pinned)").length;
+  const free=el.clientWidth-44-el.querySelectorAll(".tab.pinned").length*50;
+  el.classList.toggle("dense",!vertical&&n>0&&free/n<118);
+}
+addEventListener("resize",fitTabs);
+
+/* ---- bookmarks bar ---- */
+let BM={open:false,nodes:[]};
+const letter=t=>esc((t||"?").trim().slice(0,1).toUpperCase());
+const iconFor=url=>{const h=hostOf(url);const t=S&&S.tabs.find(x=>x.icon&&hostOf(x.url)===h);return t?t.icon:""};
+function renderBar(){
+  const on=S&&S.settings.show_bookmarks_bar&&!S.locked&&BM.open;
+  const bar=$("bmbar");bar.classList.toggle("on",!!on);
+  if(on){
+    const items=BM.nodes.filter(n=>n.parent===1);
+    const key=JSON.stringify(items)+(S.tabs.length);
+    if(bar._k!==key){bar._k=key;
+      bar.innerHTML=(items.length?items.map(n=>n.folder
+        ?`<button class="bm" data-bmf="${n.id}" title="${esc(n.title)}"><span class="ic">&#x1f4c1;</span><span>${esc(n.title)}</span></button>`
+        :`<button class="bm" data-bmu="${esc(n.url)}" title="${esc(n.title)}\n${esc(n.url)}">${iconFor(n.url)?`<img class="ic" src="${esc(iconFor(n.url))}" onerror="this.outerHTML='<span class=ic>${letter(n.title)}</span>'">`:`<span class="ic">${letter(n.title)}</span>`}<span>${esc(n.title)}</span></button>`).join("")
+        :`<span class="empty">Press the star in the address bar to keep a page here</span>`)+`<button class="bm" id="bm-all">All bookmarks</button>`;}
+  }
+  reportChrome();
+}
+$("bmbar").addEventListener("click",e=>{
+  const u=e.target.closest("[data-bmu]"),f=e.target.closest("[data-bmf]");
+  if(u){send({cmd:"bmOpen",url:u.dataset.bmu,how:e.ctrlKey?"tab":e.shiftKey?"window":"here"});return}
+  if(f){bmFolder=+f.dataset.bmf;setOverlay("library","bookmarks");return}
+  if(e.target.closest("#bm-all")){bmFolder=1;setOverlay("library","bookmarks")}
+});
+$("bmbar").addEventListener("auxclick",e=>{const u=e.target.closest("[data-bmu]");if(u&&e.button===1)send({cmd:"bmOpen",url:u.dataset.bmu,how:"tab"})});
+window.__bookmarks=d=>{BM=d;if(S)renderBar();if(document.body.dataset.ov==="library"&&libTab==="bookmarks")renderLibrary()};
+window.__bmAdded=id=>{};
+
+/* ---- library: bookmarks ---- */
+let libTab="bookmarks",bmFolder=1,bmEdit=0,bmForm="",H={open:true,items:[]},hTimer=0;
+function openLibrary(tab){libTab=tab;bmEdit=0;bmForm="";if(tab==="bookmarks")send({cmd:"bookmarks"});else send({cmd:"history",q:$("h-q").value});renderLibrary()}
+function folderName(id){return id===1?"Bookmarks bar":id===2?"Other bookmarks":(BM.nodes.find(n=>n.id===id)||{}).title||"Folder"}
+function folders(){
+  const res=[];for(const [r] of [[1],[2]]){res.push([r,0]);(function w(p,d){BM.nodes.filter(n=>n.folder&&n.parent===p).forEach(n=>{res.push([n.id,d]);w(n.id,d+1)})})(r,1)}return res}
+function renderLibrary(){
+  document.querySelectorAll("#libtabs button").forEach(b=>b.classList.toggle("on",b.dataset.lib===libTab));
+  const open=libTab==="bookmarks"?BM.open:H.open;
+  $("lib-locked").style.display=open?"none":"block";
+  $("lib-bm").style.display=open&&libTab==="bookmarks"?"grid":"none";
+  $("lib-hist").style.display=open&&libTab==="history"?"block":"none";
+  $("bm-lock").style.display=S&&S.profile.lock_private?"":"none";
+  if(!open){setTimeout(()=>$("lib-pw").focus(),0);return}
+  if(libTab==="history"){renderHistory();return}
+  if(bmFolder!==1&&bmFolder!==2&&!BM.nodes.some(n=>n.id===bmFolder))bmFolder=1;
+  const fl=folders();
+  $("bmtree").innerHTML=fl.map(([id,d])=>`<div class="fd ${id===bmFolder&&!$("bm-q").value?"sel":""}" data-fd="${id}" style="padding-left:${10+d*16}px">&#x1f4c1; ${esc(folderName(id))}</div>`).join("");
+  const q=norm($("bm-q").value.trim());
+  const list=q?BM.nodes.filter(n=>!n.folder&&norm(n.title+" "+n.url).includes(q)):BM.nodes.filter(n=>n.parent===bmFolder);
+  const opts=id=>fl.filter(([f])=>f!==id).map(([f,d])=>`<option value="${f}">${"&nbsp;".repeat(d*3)}${esc(folderName(f))}</option>`).join("");
+  $("bm-form").innerHTML=bmForm==="url"?`<div class="edit" style="margin:0 0 12px"><input class="txt" id="bf-t" placeholder="Name"><input class="txt" id="bf-u" placeholder="Address"><button class="pill sm" id="bf-save">Add to ${esc(folderName(bmFolder))}</button></div>`
+    :bmForm==="folder"?`<div class="edit" style="margin:0 0 12px"><input class="txt" id="bf-t" placeholder="Folder name"><button class="pill sm" id="bf-save">Create in ${esc(folderName(bmFolder))}</button></div>`:"";
+  $("bmlist").innerHTML=list.length?list.map((n,i)=>`<div class="bmrow" data-bm="${n.id}">
+    ${n.folder?`<span class="ic">&#x1f4c1;</span>`:(iconFor(n.url)?`<img class="ic" src="${esc(iconFor(n.url))}" onerror="this.remove()">`:`<span class="ic">${letter(n.title)}</span>`)}
+    <span class="tt" ${n.folder?`data-fd="${n.id}"`:`data-open="${esc(n.url)}"`}>${esc(n.title)}</span>
+    <span class="acts">
+      ${n.folder?"":`<button class="mini" data-bmhow="tab" title="Open in a new tab">New tab</button><button class="mini" data-bmhow="window" title="Open in a new window">Window</button>`}
+      ${q?"":`<button class="mini" data-bmup title="Move up">&#x2191;</button><button class="mini" data-bmdown title="Move down">&#x2193;</button>`}
+      <button class="mini" data-bmedit>Edit</button><button class="mini" data-bmdel style="color:var(--berry)">Delete</button>
+    </span>
+    <span class="u">${n.folder?`${BM.nodes.filter(c=>c.parent===n.id).length} items`:esc(n.url)}</span>
+    ${bmEdit===n.id?`<div class="edit"><input class="txt" id="be-t" value="${esc(n.title)}">${n.folder?"":`<input class="txt" id="be-u" value="${esc(n.url)}">`}
+      <select id="be-p"><option value="">Keep in ${esc(folderName(n.parent))}</option>${opts(n.id)}</select><button class="pill sm" id="be-save">Save</button></div>`:""}
+  </div>`).join(""):`<p class="note">${q?"No bookmark matches.":"This folder is empty."}</p>`;
+}
+document.querySelectorAll("#libtabs button").forEach(b=>b.onclick=()=>openLibrary(b.dataset.lib));
+$("bm-q").oninput=()=>renderLibrary();
+$("bm-addcur").onclick=()=>send({cmd:"bmAddCurrent",parent:bmFolder});
+$("bm-addurl").onclick=()=>{bmForm=bmForm==="url"?"":"url";renderLibrary();const t=$("bf-t");if(t)t.focus()};
+$("bm-newf").onclick=()=>{bmForm=bmForm==="folder"?"":"folder";renderLibrary();const t=$("bf-t");if(t)t.focus()};
+$("bm-import").onclick=()=>send({cmd:"bmImport"});
+$("bm-export").onclick=()=>send({cmd:"bmExport"});
+$("bm-lock").onclick=()=>send({cmd:"lockPrivate"});
+$("lib-unlock").onclick=()=>{send({cmd:"unlockPrivate",pw:$("lib-pw").value});$("lib-pw").value=""};
+$("lib-pw").onkeydown=e=>{if(e.key==="Enter")$("lib-unlock").click()};
+$("ov-library").addEventListener("click",e=>{
+  const g=k=>e.target.closest(k);let c;
+  if(c=g("#bf-save")){const t=$("bf-t").value;if(bmForm==="folder"){if(t.trim())send({cmd:"bmAdd",parent:bmFolder,title:t,folder:true})}else{const u=$("bf-u").value;if(u.trim())send({cmd:"bmAdd",parent:bmFolder,title:t,url:u})}bmForm="";return}
+  if(c=g("[data-fd]")){bmFolder=+c.dataset.fd;$("bm-q").value="";bmEdit=0;renderLibrary();return}
+  if(c=g("[data-open]")){send({cmd:"bmOpen",url:c.dataset.open,how:e.ctrlKey?"tab":"here"});if(!e.ctrlKey)setOverlay(null);return}
+  const row=g("[data-bm]");if(!row)return;const id=+row.dataset.bm;const n=BM.nodes.find(x=>x.id===id);if(!n)return;
+  if(g("[data-bmhow]")){send({cmd:"bmOpen",url:n.url,how:g("[data-bmhow]").dataset.bmhow});return}
+  if(g("[data-bmdel]")){send({cmd:"bmDelete",id});return}
+  if(g("[data-bmedit]")){bmEdit=bmEdit===id?0:id;renderLibrary();return}
+  if(g("[data-bmup]")||g("[data-bmdown]")){const sib=BM.nodes.filter(x=>x.parent===n.parent);const i=sib.findIndex(x=>x.id===id);const j=g("[data-bmup]")?i-1:i+1;if(j<0||j>=sib.length)return;
+    send({cmd:"bmMove",id,parent:n.parent,index:j});return}
+  if(g("#be-save")){const p=$("be-p").value;send({cmd:"bmEdit",id,title:$("be-t").value,url:$("be-u")?$("be-u").value:""});if(p)send({cmd:"bmMove",id,parent:+p,index:99999});bmEdit=0;return}
+});
+$("ov-library").addEventListener("auxclick",e=>{const c=e.target.closest("[data-open]");if(c&&e.button===1)send({cmd:"bmOpen",url:c.dataset.open,how:"tab"})});
+
+/* ---- library: history ---- */
+function renderHistory(){
+  if(!H.items.length){$("hlist").innerHTML=`<p class="note">${$("h-q").value?"Nothing in your history matches.":"No history yet."}</p>`;return}
+  let day="",h="";const today=new Date().toDateString(),yest=new Date(Date.now()-864e5).toDateString();
+  for(const v of H.items){const d=new Date(v.t*1000);const ds=d.toDateString();
+    if(ds!==day){day=ds;h+=`<div class="day">${ds===today?"Today":ds===yest?"Yesterday":d.toLocaleDateString(undefined,{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</div>`}
+    h+=`<div class="bmrow" data-hu="${esc(v.url)}">${iconFor(v.url)?`<img class="ic" src="${esc(iconFor(v.url))}" onerror="this.remove()">`:`<span class="ic">${letter(v.title||hostOf(v.url))}</span>`}
+      <span class="tt" data-open="${esc(v.url)}">${esc(v.title||v.url)}</span>
+      <span class="acts"><span class="when">${d.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</span><button class="mini" data-hhow="tab">New tab</button><button class="mini" data-hdel title="Remove from history">&#x2715;</button></span>
+      <span class="u">${esc(v.url)}</span></div>`}
+  $("hlist").innerHTML=h;
+}
+window.__history=d=>{H=d;if(document.body.dataset.ov==="library"&&libTab==="history")renderLibrary()};
+$("h-q").oninput=()=>{clearTimeout(hTimer);hTimer=setTimeout(()=>send({cmd:"history",q:$("h-q").value}),200)};
+document.querySelectorAll("[data-hclear]").forEach(b=>b.onclick=()=>{const secs=+b.dataset.hclear;if(secs===0&&!b._arm){b._arm=1;b.textContent="Click again to clear all";setTimeout(()=>{b._arm=0;b.textContent="Clear all"},3000);return}b._arm=0;b.textContent=secs===0?"Clear all":b.textContent;send({cmd:"histClear",secs})});
+$("hlist").addEventListener("click",e=>{const row=e.target.closest("[data-hu]");if(!row)return;const url=row.dataset.hu;
+  if(e.target.closest("[data-hdel]")){send({cmd:"histDelete",urls:[url],q:$("h-q").value});return}
+  if(e.target.closest("[data-hhow]")){send({cmd:"bmOpen",url,how:"tab"});return}});
+
+/* ---- profiles ---- */
+let PF=[];
+const PCOLORS=["#C7F24E","#7FE3B5","#9AD1FF","#B892FF","#FF8FB1","#ECBA48","#F5E663","#FF8A5B"];
+window.__profiles=list=>{PF=list;$("proflist").innerHTML=list.map(p=>`<div class="prof"><span class="av" style="background:${esc(p.color)}">${letter(p.name)}</span>
+  <div class="n">${esc(p.name)}${p.has_pw?" &#x1f512;":""}<small>${p.current?"This window":p.running?"Open in another window":"Closed"}</small></div>
+  <button class="pill sm ${p.current?"ghost":""}" data-pfopen="${esc(p.id)}">${p.current?"New window":"Open"}</button>
+  ${p.current||p.id==="default"?"":`<input type="password" class="txt" style="width:130px;display:${p.has_pw?"":"none"}" placeholder="Its password" data-pfpw="${esc(p.id)}"><button class="pill sm ghost" data-pfdel="${esc(p.id)}" style="color:var(--berry)">Delete</button>`}</div>`).join("")};
+function fillProfile(){if(!S)return;const p=S.profile;
+  $("pf-cur").textContent=`This profile: ${p.name}`;if(document.activeElement!==$("pf-name"))$("pf-name").value=p.name;
+  $("pf-colors").innerHTML=PCOLORS.map(c=>`<button class="sw8" data-pfc="${c}" style="background:${c};${p.color===c?"box-shadow:0 0 0 2px var(--text)":""}"></button>`).join("");
+  $("pf-old").style.display=p.has_pw?"":"none";$("pf-pwdel").style.display=p.has_pw?"":"none";
+  $("pf-pwnote").textContent=p.has_pw?"Set. Type the current one to change or remove it":"None. Anyone using this PC can open this profile";
+  $("pf-lockpriv").classList.toggle("on",!!p.lock_private);$("pf-locknow").disabled=!p.has_pw;$("pf-locknow").style.opacity=p.has_pw?1:.5;}
+window.__pwSaved=()=>{["pf-old","pf-new1","pf-new2"].forEach(i=>$(i).value="")};
+window.__lockFail=()=>{for(const id of ["lockbox","lib-locked"]){const b=$(id);b.classList.remove("shake");void b.offsetWidth;b.classList.add("shake")}};
+$("proflist").addEventListener("click",e=>{const o=e.target.closest("[data-pfopen]"),d=e.target.closest("[data-pfdel]");
+  if(o){send({cmd:"profileOpen",id:o.dataset.pfopen});return}
+  if(d){const id=d.dataset.pfdel;if(!d._arm){d._arm=1;d.textContent="Click again";setTimeout(()=>{d._arm=0;d.textContent="Delete"},3000);return}
+    const pw=document.querySelector(`[data-pfpw="${CSS.escape(id)}"]`);send({cmd:"profileDelete",id,pw:pw?pw.value:""})}});
+$("pf-create").onclick=()=>{const n=$("pf-new").value.trim();if(n){send({cmd:"profileNew",name:n});$("pf-new").value=""}};
+$("pf-rename").onclick=()=>send({cmd:"profileRename",name:$("pf-name").value});
+$("pf-colors").addEventListener("click",e=>{const c=e.target.closest("[data-pfc]");if(c)send({cmd:"profileColor",color:c.dataset.pfc})});
+$("pf-pwsave").onclick=()=>{const a=$("pf-new1").value,b=$("pf-new2").value;if(!a){toast("Type the new password");return}if(a!==b){toast("The two new passwords are not the same");return}send({cmd:"profilePassword",old:$("pf-old").value,new:a})};
+$("pf-pwdel").onclick=()=>send({cmd:"profilePassword",old:$("pf-old").value,new:""});
+$("pf-lockpriv").onclick=()=>send({cmd:"profileLockPrivate",on:!S.profile.lock_private});
+$("pf-locknow").onclick=()=>{if(S.profile.has_pw)send({cmd:"lockProfile"})};
+$("lk-go").onclick=()=>{send({cmd:"unlock",pw:$("lk-pw").value});$("lk-pw").value=""};
+$("lk-pw").onkeydown=e=>{if(e.key==="Enter")$("lk-go").click()};
+
+/* ---- where the page area starts ---- */
+let _cy=-1;
+function reportChrome(){
+  let y=0;for(const id of ["tool","bmbar","stats"]){const el=$(id);if(!el||getComputedStyle(el).display==="none")continue;y=Math.max(y,el.getBoundingClientRect().bottom)}
+  y=Math.ceil(y+7);if(y>20&&y!==_cy){_cy=y;send({cmd:"chromeH",y})}
+}
+new ResizeObserver(()=>reportChrome()).observe($("chrome"));
+for(const id of ["tool","bmbar","stats"])new ResizeObserver(()=>reportChrome()).observe($(id));
 
 /* ---- monitor ---- */
 function renderMonitor(m){
@@ -476,7 +846,10 @@ function renderMonitor(m){
 document.addEventListener("click",e=>{
   const g=k=>e.target.closest(k);
   let c;
-  if(c=g("[data-close]")){send({cmd:"closeTab",id:+c.dataset.close});return}
+  if(c=g("[data-close]")){
+    // a second close within a moment is usually a click meant for the tab that slid under the mouse
+    if(c.closest("#tabs")&&Date.now()-lastClose<450)return;
+    lastClose=Date.now();send({cmd:"closeTab",id:+c.dataset.close});return}
   if(c=g(".tab")){send({cmd:"selectTab",id:+c.dataset.id});return}
   if(c=g(".res")){send({cmd:"selectTab",id:+c.dataset.id});setOverlay(null);return}
   if(c=g("[data-theme-k]")){const k=c.dataset.themeK;const p={theme:k};const d=THEMES.find(x=>x[0]===k);if(d)p.accent=d[3];set(p);return}
@@ -503,6 +876,10 @@ $("p-port").onchange=e=>{const v=+e.target.value;if(v>0&&v<65536)setProxy({port:
 $("p-bypass").onchange=e=>setProxy({bypass:e.target.value});
 $("shieldb").onclick=()=>{setOverlay("shield");if(S)renderShield(S)};
 $("sh-sitesw").onclick=()=>send({cmd:"adblockSite",block:!S.adblock.site_on});
+$("sh-popsw").onclick=()=>{if(!S.settings.block_popups){toast("Pop-up blocking is off in Settings");return}send({cmd:"popupSite",allow:!!S.popups_site_on})};
+$("star").onclick=()=>send({cmd:"bmToggle"});
+$("libb").onclick=()=>setOverlay("library");
+$("profb").onclick=()=>setOverlay("profiles");
 document.querySelectorAll("#sh-pause button").forEach(b=>b.onclick=()=>{const m=+b.dataset.m;send({cmd:"adblockPause",mins:m});toast(m===0?"Ad blocker resumed":m<0?"Ad blocker paused until restart":`Ad blocker paused for ${m} min`)});
 $("sh-allow").onchange=e=>set({adblock_allow:e.target.value.split(/\s+/).map(x=>x.trim()).filter(Boolean)});
 $("pxmode").onclick=()=>{const m=S.settings.proxy.mode;setProxy({mode:PXMODES[(PXMODES.indexOf(m)+1)%PXMODES.length]});toast(`Proxy: ${PXNAME[S.settings.proxy.mode]}`)};
@@ -522,12 +899,17 @@ document.addEventListener("keydown",e=>{
   const k=e.key.toLowerCase();
   if(e.ctrlKey&&e.shiftKey&&k==="a"){e.preventDefault();setOverlay("search")}
   else if(e.ctrlKey&&e.shiftKey&&k==="s"){e.preventDefault();send({cmd:"split"})}
+  else if(e.ctrlKey&&e.shiftKey&&k==="b"){e.preventDefault();if(S)set({show_bookmarks_bar:!S.settings.show_bookmarks_bar})}
+  else if(e.ctrlKey&&e.shiftKey&&k==="o"){e.preventDefault();setOverlay("library","bookmarks")}
+  else if(e.ctrlKey&&k==="n"){e.preventDefault();send({cmd:"newWindow"})}
+  else if(e.ctrlKey&&k==="d"){e.preventDefault();send({cmd:"bmToggle"})}
+  else if(e.ctrlKey&&k==="h"){e.preventDefault();setOverlay("library","history")}
   else if(e.ctrlKey&&k==="t"){e.preventDefault();send({cmd:"newTab"})}
   else if(e.ctrlKey&&k==="w"){e.preventDefault();send({cmd:"closeActive"})}
   else if(e.ctrlKey&&k==="l"){e.preventDefault();u.focus()}
   else if(e.ctrlKey&&k==="tab"){e.preventDefault();send({cmd:"cycle",dir:e.shiftKey?-1:1})}
   else if(k==="f5"||(e.ctrlKey&&k==="r")){e.preventDefault();send({cmd:"reload"})}
-  else if(k==="escape"&&document.body.dataset.ov&&document.body.dataset.ov!=="search")setOverlay(null);
+  else if(k==="escape"&&document.body.dataset.ov&&!["search","lock"].includes(document.body.dataset.ov))setOverlay(null);
 });
 /* ---- usage card ---- */
 let L=null,statsOpen=false,_lastH=-1;
@@ -586,7 +968,7 @@ window.__state=render;
 window.__monitor=renderMonitor;
 window.__toast=toast;
 window.__focusUrl=()=>u.focus();
-window.__open=name=>setOverlay(name);
+window.__open=(name,sub)=>setOverlay(name,sub);
 send({cmd:"ready"});
 </script>
 </body>

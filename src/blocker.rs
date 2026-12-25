@@ -10,7 +10,9 @@ use adblock::{Engine, FilterSet};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-const CACHE_FILE: &str = "adblock-v2.dat";
+const CACHE_FILE: &str = "adblock-v3.dat";
+/// the 0.2.x cache: used until the bigger 0.3.0 list set is compiled
+const OLD_CACHE_FILE: &str = "adblock-v2.dat";
 
 // uBlock Origin's redirect resources and scriptlets (GPLv3, gorhill/uBlock),
 // converted for adblock-rust. Redirects replace blocked ad scripts with
@@ -36,15 +38,30 @@ pub struct Gate {
     /// unix seconds; u64::MAX = paused until Lemon restarts
     pub paused_until: std::cell::Cell<u64>,
     pub allow: std::cell::RefCell<std::collections::HashSet<String>>,
+    pub popups: std::cell::Cell<bool>,
+    /// sites allowed to open pop-ups
+    pub popup_allow: std::cell::RefCell<std::collections::HashSet<String>>,
 }
 
 impl Gate {
-    pub fn new(on: bool, allow: &[String]) -> Self {
+    pub fn new(on: bool, allow: &[String], popups: bool, popup_allow: &[String]) -> Self {
         Gate {
             on: std::cell::Cell::new(on),
             paused_until: std::cell::Cell::new(0),
             allow: std::cell::RefCell::new(allow.iter().map(|h| site_key(h)).collect()),
+            popups: std::cell::Cell::new(popups),
+            popup_allow: std::cell::RefCell::new(popup_allow.iter().map(|h| site_key(h)).collect()),
         }
+    }
+    /// pop-up blocking applies on this page
+    pub fn popups_for(&self, page_url: &str) -> bool {
+        self.popups.get() && self.applies_to(page_url) && !self.popup_allow.borrow().contains(&site_key(page_url))
+    }
+    /// sites where the in-page pop-up guard stays out (JSON array)
+    pub fn guard_off_json(&self) -> String {
+        let mut v: Vec<String> = self.allow.borrow().iter().cloned().collect();
+        v.extend(self.popup_allow.borrow().iter().cloned());
+        serde_json::to_string(&v).unwrap_or_else(|_| "[]".into())
     }
     pub fn paused(&self) -> bool {
         let until = self.paused_until.get();
@@ -72,13 +89,19 @@ pub enum Verdict {
 const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
 fn cache_path() -> PathBuf {
-    crate::settings::data_dir().join(CACHE_FILE)
+    crate::settings::root_dir().join(CACHE_FILE)
 }
 
-/// Returns the cached compiled engine if it is fresh enough.
+/// Returns the cached compiled engine and whether it needs a rebuild.
 pub fn load_cached() -> Option<(Engine, bool)> {
     let path = cache_path();
-    let bytes = std::fs::read(&path).ok()?;
+    let Ok(bytes) = std::fs::read(&path) else {
+        // first start of 0.3.0: block with the old lists while the new set compiles
+        let old = std::fs::read(crate::settings::root_dir().join(OLD_CACHE_FILE)).ok()?;
+        let mut engine = Engine::default();
+        engine.deserialize(&old).ok()?;
+        return Some((with_resources(engine), true));
+    };
     let mut engine = Engine::default();
     engine.deserialize(&bytes).ok()?;
     let engine = with_resources(engine);
@@ -223,12 +246,51 @@ pub fn cosmetic_script(engine: &Engine, url: &str) -> Option<String> {
         ));
     }
     if !res.injected_script.is_empty() {
-        // uBlock scriptlets expect a private `scriptletGlobals` object
-        js.push_str("(function(){const scriptletGlobals={};\n");
+        // normally already run at document start (see early_scriptlets);
+        // this late copy covers pages opened before the engine was ready
+        js.push_str("if(!window.__lsl){(function(){const scriptletGlobals={};\n");
         js.push_str(&res.injected_script);
-        js.push_str("\n})();");
+        js.push_str("\n})();}");
     }
     if js.is_empty() { None } else { Some(js) }
+}
+
+/// The page's `##+js(...)` scriptlets as a document-start script. Scriptlets
+/// such as `nowoif` (no window.open) and `aopr` only work if they run before
+/// the page's own scripts; 0.2.x ran them at DOMContentLoaded, which is why
+/// pop-unders on video sites got through. The script only runs on documents
+/// of the same site, because it stays registered for the tab's later pages.
+pub fn early_scriptlets(engine: &Engine, url: &str) -> Option<String> {
+    let res = engine.url_cosmetic_resources(url);
+    if res.injected_script.is_empty() {
+        return None;
+    }
+    let site = serde_json::to_string(&site_key(url)).ok()?;
+    Some(format!(
+        "(function(){{const h=location.hostname.replace(/^www\\./,'');const s={site};if(h!==s&&!h.endsWith('.'+s))return;\
+try{{Object.defineProperty(window,'__lsl',{{value:1}})}}catch(e){{}}\
+const scriptletGlobals={{}};\n{}\n}})();",
+        res.injected_script
+    ))
+}
+
+/// Generic cosmetic rules (`##.ad-banner`) for the classes and ids the page
+/// actually uses, the way Brave applies them, instead of shipping all of
+/// them to every page.
+pub fn generic_css(engine: &Engine, url: &str, classes: &[String], ids: &[String]) -> Option<String> {
+    let res = engine.url_cosmetic_resources(url);
+    if res.generichide {
+        return None;
+    }
+    let sel = engine.hidden_class_id_selectors(classes, ids, &res.exceptions);
+    if sel.is_empty() {
+        return None;
+    }
+    let css = format!("{}{{display:none!important}}", sel.join(","));
+    Some(format!(
+        "(()=>{{const s=document.createElement('style');s.textContent={};(document.head||document.documentElement).appendChild(s);}})();",
+        serde_json::to_string(&css).ok()?
+    ))
 }
 
 #[cfg(test)]
