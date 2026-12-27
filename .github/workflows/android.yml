@@ -1,0 +1,165 @@
+name: android
+# Lemon for Android (android/). Push to main: build and keep the APKs as an artifact.
+# "Run workflow" with release ticked: also publish a GitHub Release tagged android-v<version> with the
+# arm64-v8a APK, the universal APK and lemon-android-update.json (sizes + sha256), which the app's
+# updater reads. Android releases are never marked Latest: Latest stays the Windows release, which
+# the Windows updater reads from releases/latest.
+#
+# Signing: the repository secret LEMON_ANDROID_KEYSTORE (base64 of a keystore, password
+# "lemonlemon", alias "lemon"). Without it a key is made once and uploaded as the artifact
+# LEMON_ANDROID_KEYSTORE-save-me; save its text as that secret so every later build installs over
+# the last one.
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, e.g. 0.4.1 (empty: the one in android/app/build.gradle.kts)'
+        required: false
+        default: ''
+      release:
+        description: 'Publish a GitHub Release (android-v<version>, not marked Latest)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Version
+        id: ver
+        run: |
+          cur=$(grep -oP '\?: "\K[0-9.]+(?="$)' app/build.gradle.kts | head -1)
+          v="${{ github.event.inputs.version }}"; v="${v#v}"
+          [ -n "$v" ] || v="$cur"
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::bad version '$v'"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "code=$((400000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+          echo "release=${{ github.event.inputs.release == 'true' }}" >> "$GITHUB_OUTPUT"
+          echo "Lemon $v, versionCode $((400000 + GITHUB_RUN_NUMBER))"
+
+      - name: Signing key
+        id: key
+        env:
+          KS: ${{ secrets.LEMON_ANDROID_KEYSTORE }}
+        run: |
+          KF="$RUNNER_TEMP/lemon.jks"
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$KF"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "Signing with the saved key (LEMON_ANDROID_KEYSTORE)."
+          else
+            keytool -genkeypair -keystore "$KF" -storetype PKCS12 -storepass lemonlemon -keypass lemonlemon \
+              -alias lemon -keyalg RSA -keysize 3072 -validity 20000 -dname "CN=Lemon, O=MoHasan7"
+            mkdir -p ../key-out
+            base64 -w0 "$KF" > ../key-out/LEMON_ANDROID_KEYSTORE.txt
+            echo "new=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::No LEMON_ANDROID_KEYSTORE secret yet. A new key was made: save the text in the LEMON_ANDROID_KEYSTORE-save-me artifact as a repository secret named LEMON_ANDROID_KEYSTORE (Settings > Secrets and variables > Actions), then delete the artifact."
+          fi
+          echo "LEMON_KEYSTORE_FILE=$KF" >> "$GITHUB_ENV"
+          keytool -list -v -keystore "$KF" -storepass lemonlemon | grep -E "SHA256:" | head -1
+
+      - name: Bundle the ad-block lists
+        run: python3 ci/bundle_filters.py app/src/main/assets/filters.txt.gz
+
+      - name: Strings
+        run: python3 ci/strings.py
+
+      - name: Build
+        run: gradle --no-daemon --stacktrace :app:assembleRelease -PlemonVersion=${{ steps.ver.outputs.version }}
+
+      - name: Collect APKs and the update manifest
+        id: dist
+        env:
+          V: ${{ steps.ver.outputs.version }}
+          CODE: ${{ steps.ver.outputs.code }}
+          REPO: ${{ github.repository }}
+        run: |
+          ls -l app/build/outputs/apk/release/
+          mkdir -p ../dist
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "../dist/Lemon-$V-arm64-v8a.apk"
+          cp app/build/outputs/apk/release/app-universal-release.apk "../dist/Lemon-$V-universal.apk"
+          NOTES=""
+          [ -f "release-notes/$V.md" ] && NOTES="release-notes/$V.md"
+          python3 - "$V" "$CODE" "$REPO" "$NOTES" <<'PY'
+          import hashlib, json, os, sys
+          v, code, repo, notes = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+          apks = []
+          for abi in ("arm64-v8a", "universal"):
+              name = f"Lemon-{v}-{abi}.apk"
+              p = os.path.join("..", "dist", name)
+              data = open(p, "rb").read()
+              apks.append({"abi": abi, "name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                           "url": f"https://github.com/{repo}/releases/download/android-v{v}/{name}"})
+          m = {"app": "com.mohasan.lemon", "version": v, "versionCode": code, "tag": f"android-v{v}",
+               "notes": open(notes, encoding="utf-8").read() if notes else "", "apks": apks}
+          json.dump(m, open(os.path.join("..", "dist", "lemon-android-update.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+          print(json.dumps(m, ensure_ascii=False, indent=1))
+          PY
+          ls -l ../dist
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: lemon-android
+          path: dist/*
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v5
+        if: steps.key.outputs.new == 'true'
+        with:
+          name: LEMON_ANDROID_KEYSTORE-save-me
+          path: key-out/LEMON_ANDROID_KEYSTORE.txt
+          retention-days: 7
+
+      - name: Publish the GitHub Release (not Latest)
+        if: steps.ver.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          V: ${{ steps.ver.outputs.version }}
+          NEWKEY: ${{ steps.key.outputs.new }}
+        run: |
+          TAG="android-v$V"
+          # A build signed with a fresh key cannot update phones that have an earlier Android
+          # release, so it is only published when there is no Android release yet.
+          if [ "$NEWKEY" = "true" ] && gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' | grep -q '^android-v' ; then
+            if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "::error::Not published: no LEMON_ANDROID_KEYSTORE secret, and Android releases already exist (signed with the saved key). Add the secret first."
+              exit 1
+            fi
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Replacing the existing $TAG release."
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            sleep 3
+          fi
+          NOTES="release-notes/$V.md"
+          [ -f "$NOTES" ] || { echo "Lemon for Android $V" > /tmp/notes.md; NOTES=/tmp/notes.md; }
+          gh release create "$TAG" ../dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Lemon for Android $V" --notes-file "$NOTES" --latest=false
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isLatest,assets --jq '.url, "latest=\(.isLatest)", (.assets[] | "\(.name) \(.size)")'
+          echo "releases/latest is still: $(gh api repos/$GITHUB_REPOSITORY/releases/latest --jq .tag_name)"

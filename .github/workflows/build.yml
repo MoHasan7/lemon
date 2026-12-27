@@ -7,6 +7,8 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # the Android app has its own workflow (android.yml)
+    paths-ignore: ['android/**', '.github/workflows/android.yml']
   workflow_dispatch:
     inputs:
       version:
