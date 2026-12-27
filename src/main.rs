@@ -21,10 +21,12 @@
 mod blocker;
 mod crx;
 mod diag;
+mod keys;
 mod proxy;
 mod settings;
 mod store;
 mod telemetry;
+mod update;
 
 use settings::{SavedTab, Session, Settings};
 use std::cell::{Cell, RefCell};
@@ -46,16 +48,26 @@ const TICK: Duration = Duration::from_secs(5);
 const CONTENT_JS: &str = r#"(()=>{
 if (window.top !== window) return;
 const send = m => { try { window.ipc.postMessage(JSON.stringify(m)); } catch (e) {} };
+// Lemon's shortcuts (Settings > Keyboard shortcuts). Lemon updates the list
+// in window.__lemonKeys when the user changes a shortcut.
+const KEYS0 = __KEYS__;
+__COMBO__
+let pend = null;
+const eq = (a, b) => a.toLowerCase() === b.toLowerCase();
 addEventListener('keydown', e => {
   if (!e.isTrusted) return;
-  const k = e.key.toLowerCase();
-  if (k === 'escape') { send({t:'key', k}); return; }
-  if (k === 'f11') { e.preventDefault(); send({t:'key', k}); return; }
-  if (!e.ctrlKey) return;
-  if (['t','w','l','tab','n','d','h'].includes(k) || (e.shiftKey && (k === 'a' || k === 's' || k === 'b'))) {
-    e.preventDefault(); e.stopPropagation();
-    send({t:'key', k, shift:e.shiftKey});
+  if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) { pend = null; send({t:'key', k:'escape'}); return; }
+  const c = __lemonCombo(e); if (!c) return;
+  const K = window.__lemonKeys || KEYS0;
+  const stop = () => { e.preventDefault(); e.stopPropagation(); };
+  if (pend && Date.now() - pend.t < 1500) {
+    const full = pend.c + ' ' + c; pend = null;
+    if (K.some(b => eq(b, full))) { stop(); send({t:'key', combo:full}); }
+    return;
   }
+  pend = null;
+  if (K.some(b => b.toLowerCase().startsWith(c.toLowerCase() + ' '))) { stop(); pend = {c, t:Date.now()}; return; }
+  if (K.some(b => eq(b, c))) { stop(); send({t:'key', combo:c}); }
 }, true);
 // Ctrl+click or middle click on a link: a new tab, in the background unless Shift is held
 const linkOf = e => { const p = e.composedPath ? e.composedPath() : [e.target]; const a = p.find(n => n && n.tagName === 'A' && n.href); return a && /^https?:/i.test(a.href) ? a : null; };
@@ -442,6 +454,9 @@ enum UserEvent {
     TabPerf(u64, String),
     /// do something a moment later
     Later(&'static str),
+    /// a tab's back/forward history changed
+    Nav(u64),
+    Update(update::Msg),
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -578,6 +593,22 @@ struct App {
     /// per tab: (main-thread task seconds, timestamp seconds, JS heap MB, CPU %)
     perf: std::collections::HashMap<u64, (f64, f64, f64, f64)>,
     perf_on: std::collections::HashSet<u64>,
+
+    // ---- 0.4.0
+    /// recently closed tabs, newest last: (url, title, icon, index)
+    closed: Vec<(String, String, String, usize)>,
+    /// the tab menu: a small page drawn above the tabs' pages
+    menu: Option<WebView>,
+    menu_seq: u64,
+    menu_open: bool,
+    menu_used: Instant,
+    /// sites muted from the tab menu (this session)
+    muted_sites: std::collections::HashSet<String>,
+    upd: Option<update::Release>,
+    upd_file: Option<PathBuf>,
+    upd_busy: bool,
+    upd_memo: update::Memo,
+    just_updated: bool,
 }
 
 struct FreedProbe {
@@ -683,6 +714,7 @@ fn main() {
     }));
     // lemon.exe [--profile ID] [--new-window URL] [--unlock TOKEN]
     let argv: Vec<String> = std::env::args().collect();
+    let just_updated = update::after_update(&argv);
     let arg = |name: &str| argv.iter().position(|a| a == name).and_then(|i| argv.get(i + 1)).cloned();
     let profiles = store::load_profiles();
     let profile = arg("--profile")
@@ -755,7 +787,7 @@ fn main() {
         let p = proxy.clone();
         let p_drop = proxy.clone();
         let ui_builder = WebViewBuilder::new_with_web_context(&mut ctx)
-            .with_html(UI_HTML)
+            .with_html(UI_HTML.replace("/*__COMBO_JS__*/", keys::COMBO_JS))
             .with_transparent(true)
             .with_devtools(cfg!(debug_assertions))
             .with_bounds(rect(0.0, 0.0, size.width, size.height))
@@ -945,6 +977,17 @@ fn main() {
         split_closing: None,
         perf: Default::default(),
         perf_on: Default::default(),
+        closed: vec![],
+        menu: None,
+        menu_seq: 0,
+        menu_open: false,
+        menu_used: Instant::now(),
+        muted_sites: Default::default(),
+        upd: None,
+        upd_file: None,
+        upd_busy: false,
+        upd_memo: update::Memo::load(),
+        just_updated,
     };
     app.adblock_on.set_custom_all(&app.settings.custom_hide, &app.settings.custom_block, &app.settings.auto_block);
     *app.diag.engine.borrow_mut() = engine_note;
@@ -971,6 +1014,7 @@ fn main() {
     }
     app.layout();
     app.refresh_extensions();
+    app.auto_update_check();
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + TICK);
@@ -1124,6 +1168,10 @@ impl App {
         if what == "unsplit" && self.split_closing.take().is_some() {
             self.layout();
         }
+        // the tab menu's page is kept for a quick second use, then freed
+        if what == "menu_gc" && !self.menu_open && self.menu_used.elapsed() >= Duration::from_secs(55) {
+            self.menu = None;
+        }
     }
 
     /// Chrome's own per-page numbers (Performance.getMetrics): main-thread
@@ -1255,7 +1303,11 @@ impl App {
         let builder = WebViewBuilder::new()
             .with_url(url)
             .with_bounds(self.content_rects().0)
-            .with_initialization_script(CONTENT_JS)
+            .with_initialization_script(
+                &CONTENT_JS
+                    .replace("__KEYS__", &keys::page_json(&self.settings.hotkeys))
+                    .replace("__COMBO__", keys::COMBO_JS),
+            )
             .with_initialization_script_for_main_only(FS_JS, false);
         let builder = match guard {
             Some(js) => builder.with_initialization_script_for_main_only(js, false),
@@ -1488,6 +1540,7 @@ impl App {
                 }
             }
         }
+        self.remember_closed(idx);
         self.tabs.remove(idx); // dropping the WebView frees its renderer
         self.diag.forget_tab(id);
         if self.tabs.is_empty() {
@@ -1958,6 +2011,11 @@ impl App {
                         let title = t.title.clone();
                         self.history.record(&url, &title);
                     }
+                    #[cfg(windows)]
+                    if let Some(v) = &self.tabs[i].view {
+                        let m = !self.muted_sites.is_empty() && self.muted_sites.contains(&blocker::site_key(&url));
+                        win::set_muted(v, m);
+                    }
                     self.dirty = true;
                     self.push_state();
                 }
@@ -2080,6 +2138,12 @@ impl App {
             UserEvent::PageFs(id, on) => self.on_page_fs(id, on),
             UserEvent::TabPerf(id, json) => self.on_tab_perf(id, &json),
             UserEvent::Later(what) => self.on_later(what),
+            UserEvent::Nav(id) => {
+                if self.active_id() == Some(id) {
+                    self.push_state();
+                }
+            }
+            UserEvent::Update(m) => self.on_update(m),
         }
     }
 
@@ -2090,7 +2154,13 @@ impl App {
         if !matches!(cmd, "ready" | "settings" | "extPopup" | "monitor" | "stats" | "chromeH") {
             self.close_popup();
         }
+        if !matches!(cmd, "ready" | "stats" | "chromeH" | "tabMenu" | "menuClose" | "tabAct") {
+            self.hide_menu();
+        }
         if self.locked && !matches!(cmd, "ready" | "unlock" | "chromeH" | "overlay") {
+            return;
+        }
+        if self.on_ui_v4(cmd, &v) {
             return;
         }
         if self.on_ui_v3(cmd, &v) {
@@ -2100,6 +2170,13 @@ impl App {
             "ready" => {
                 self.push_state();
                 self.push_bookmarks();
+                if self.just_updated {
+                    self.just_updated = false;
+                    self.toast(&format!("Lemon is up to date: v{}", update::CURRENT));
+                }
+                if self.upd.is_some() {
+                    self.push_update("available", serde_json::json!({}));
+                }
             }
             "newTab" => {
                 let home = self.settings.home_url.clone();
@@ -2139,8 +2216,8 @@ impl App {
                     self.navigate_active(&url);
                 }
             }
-            "back" => self.eval_active("history.back()"),
-            "forward" => self.eval_active("history.forward()"),
+            "back" => self.nav_active(true),
+            "forward" => self.nav_active(false),
             "reload" => self.reload_active(),
             "overlay" => {
                 self.overlay = v["on"].as_bool().unwrap_or(false);
@@ -2391,39 +2468,22 @@ impl App {
             // cannot spam tabs open or closed
             "key" => {
                 let visible = i == self.active || self.split == Some(id);
-                if !visible || self.last_content_key.elapsed() < Duration::from_millis(250) {
+                if !visible {
+                    return;
+                }
+                if v["k"].as_str() == Some("escape") {
+                    self.close_popup();
+                    self.hide_menu();
+                    return;
+                }
+                let combo = v["combo"].as_str().unwrap_or("").chars().take(60).collect::<String>();
+                let Some(action) = keys::lookup(&self.settings.hotkeys, &combo) else { return };
+                let gap = if matches!(action.as_str(), "next_tab" | "prev_tab") { 90 } else { 200 };
+                if self.last_content_key.elapsed() < Duration::from_millis(gap) {
                     return;
                 }
                 self.last_content_key = Instant::now();
-                let shift = v["shift"].as_bool() == Some(true);
-                match v["k"].as_str().unwrap_or("") {
-                    "escape" => self.close_popup(),
-                    "f11" => self.toggle_fullscreen(),
-                    "t" => self.on_ui(r#"{"cmd":"newTab"}"#),
-                    "w" => self.close(self.active),
-                    "l" => {
-                        let _ = self.ui.focus();
-                        let _ = self.ui.evaluate_script("window.__focusUrl()");
-                    }
-                    "a" if shift => {
-                        let _ = self.ui.focus();
-                        let _ = self.ui.evaluate_script("window.__open('search')");
-                    }
-                    "s" if shift => self.toggle_split(),
-                    "b" if shift => {
-                        let on = !self.settings.show_bookmarks_bar;
-                        self.patch_settings(&serde_json::json!({ "show_bookmarks_bar": on }));
-                        self.push_state();
-                    }
-                    "n" => self.spawn_window(None),
-                    "d" => self.bookmark_active(),
-                    "h" => {
-                        let _ = self.ui.focus();
-                        let _ = self.ui.evaluate_script("window.__open('library','history')");
-                    }
-                    "tab" => self.cycle(if shift { -1 } else { 1 }),
-                    _ => {}
-                }
+                self.run_action(&action);
             }
             _ => {}
         }
@@ -2454,12 +2514,6 @@ impl App {
             }
         }
         self.dirty = true;
-    }
-
-    fn eval_active(&self, js: &str) {
-        if let Some(Some(v)) = self.tabs.get(self.active).map(|t| t.view.as_ref()) {
-            let _ = v.evaluate_script(js);
-        }
     }
 
     fn reload_active(&self) {
@@ -2496,6 +2550,7 @@ impl App {
                 new.compact != self.settings.compact || new.tab_layout != self.settings.tab_layout;
             let proxy_changed = new.proxy != self.settings.proxy;
             let engine_changed = new.search_url != self.settings.search_url;
+            let keys_changed = new.hotkeys != self.settings.hotkeys;
             let guard_changed = new.block_popups != self.settings.block_popups
                 || new.popup_allow != self.settings.popup_allow
                 || new.adblock_allow != self.settings.adblock_allow
@@ -2533,6 +2588,16 @@ impl App {
             if guard_changed {
                 self.rebuild_active();
             }
+            if keys_changed {
+                let js = format!("window.__lemonKeys={}", keys::page_json(&self.settings.hotkeys));
+                for t in &self.tabs {
+                    if let Some(v) = &t.view {
+                        #[cfg(windows)]
+                        win::add_doc_script(v, &js);
+                        let _ = v.evaluate_script(&js);
+                    }
+                }
+            }
             self.settings_mtime = std::fs::metadata(settings::data_dir().join("settings.json"))
                 .and_then(|m| m.modified())
                 .ok();
@@ -2567,6 +2632,7 @@ impl App {
                     "split": Some(i) == split_idx,
                     "audio": audio,
                     "icon": t.favicon,
+                    "muted": !self.muted_sites.is_empty() && self.muted_sites.contains(&blocker::site_key(&t.url)),
                     "state": match t.state() {
                         TabState::Live => "live",
                         TabState::Frozen => "frozen",
@@ -2594,6 +2660,13 @@ impl App {
                 "now": telemetry::now(),
             },
             "split": self.split.is_some(),
+            "nav": self.nav_state(),
+            "closed_n": self.closed.len(),
+            "version": update::CURRENT,
+            "install_kind": update::kind(),
+            "keys": keys::ui_json(&self.settings.hotkeys),
+            "update_last": self.upd_memo.last_check,
+            "update_new": self.upd.as_ref().filter(|r| r.version != self.upd_memo.skip).map(|r| r.version.clone()),
             "locked": self.locked,
             "profile": {
                 "id": self.profile.id,
@@ -3444,6 +3517,11 @@ impl App {
                 let active_id = self.active_id();
                 let n = ids.len();
                 let keep_active = active_id.is_some_and(|a| !ids.contains(&a));
+                for i in (0..self.tabs.len()).rev() {
+                    if ids.contains(&self.tabs[i].id) {
+                        self.remember_closed(i);
+                    }
+                }
                 self.tabs.retain(|t| !ids.contains(&t.id));
                 if self.split.is_some_and(|s| ids.contains(&s)) {
                     self.split = None;
@@ -3495,6 +3573,578 @@ const i=l.indexOf(W[0]);return t.slice(Math.max(0,i-70),i+W[0].length+90).replac
 }
 
 // ------------------------------------------------------------ Windows glue
+// ------------------------------------------------------------------ 0.4.0
+// tab menu, closed tabs, back/forward state, shortcuts, updates
+
+/// The tab menu's page. The chrome sends the entries and its theme colours;
+/// this page only draws them. It lives in its own small view because the
+/// chrome is drawn under the tabs' pages and a menu must cover them.
+const MENU_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--menu-bg,#16261D);color:var(--text,#EEF7E8);font:13px/1.2 var(--font,"Segoe UI",sans-serif);user-select:none;cursor:default}
+#m{height:100%;padding:6px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line,rgba(255,255,255,.12)),inset 0 1px 0 var(--hi,rgba(255,255,255,.1));
+  background:linear-gradient(180deg,var(--hi,rgba(255,255,255,.06)),transparent 40%)}
+#m.in .it{animation:in .16s cubic-bezier(.2,.9,.3,1.2) both}
+@keyframes in{from{opacity:0;transform:translateY(-3px)}}
+.it{display:flex;align-items:center;gap:10px;height:30px;padding:0 10px;border-radius:8px;white-space:nowrap}
+.it .ic{width:16px;height:16px;flex:0 0 auto;display:grid;place-items:center;color:var(--muted,#8FAE9A)}
+.it .ic svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.it .l{flex:1;overflow:hidden;text-overflow:ellipsis}
+.it .k{color:var(--muted,#8FAE9A);font-size:11.5px;letter-spacing:.2px}
+.it:not(.off):hover,.it.sel{background:var(--accent,#C7F24E);color:var(--on-accent,#0B0B12)}
+.it:not(.off):hover .ic,.it:not(.off):hover .k,.it.sel .ic,.it.sel .k{color:inherit}
+.it.off{opacity:.38}
+.it.danger:not(.off):hover,.it.danger.sel{background:var(--berry,#E84148);color:#fff}
+.sep{height:1px;margin:4px 8px;background:var(--line,rgba(255,255,255,.12))}
+@media (prefers-reduced-motion:reduce){#m.in .it{animation:none}}
+</style></head><body><div id="m"></div><script>
+const send=m=>{try{window.ipc.postMessage(JSON.stringify(m))}catch(e){}};
+let P=null,SEQ=0,sel=-1;
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const items=()=>[...document.querySelectorAll('.it:not(.off)')];
+const mark=()=>items().forEach((e,i)=>e.classList.toggle('sel',i===sel));
+window.__m=(p,seq)=>{P=p;SEQ=seq;sel=-1;
+  document.documentElement.setAttribute('style',p.vars||'');
+  const m=document.getElementById('m');
+  m.innerHTML=p.items.map((it,i)=>it.sep?'<div class="sep"></div>':
+    `<div class="it ${it.off?'off':''} ${it.danger?'danger':''}" data-i="${i}" style="animation-delay:${Math.min(i,14)*8}ms"><span class="ic">${it.icon||''}</span><span class="l">${esc(it.label)}</span><span class="k">${esc(it.key||'')}</span></div>`).join('');
+  m.classList.remove('in');void m.offsetWidth;m.classList.add('in');
+  setTimeout(()=>window.focus(),0);
+};
+const pick=el=>{const it=P&&P.items[+el.dataset.i];if(!it||it.off)return;send({cmd:'tabAct',act:it.act,id:P.id,seq:SEQ})};
+document.addEventListener('click',e=>{const el=e.target.closest('.it');if(el)pick(el)});
+document.addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('blur',()=>send({cmd:'menuClose',seq:SEQ}));
+addEventListener('keydown',e=>{const L=items();
+  if(e.key==='Escape'){send({cmd:'menuClose',seq:SEQ,esc:true});return}
+  if(e.key==='ArrowDown'){sel=(sel+1)%L.length;mark();e.preventDefault()}
+  else if(e.key==='ArrowUp'){sel=(sel-1+L.length)%L.length;mark();e.preventDefault()}
+  else if(e.key==='Enter'&&L[sel])pick(L[sel]);});
+__INIT__
+</script></body></html>"##;
+
+impl App {
+    fn remember_closed(&mut self, idx: usize) {
+        let Some(t) = self.tabs.get(idx) else { return };
+        if t.url.is_empty() || t.url.starts_with("about:") {
+            return;
+        }
+        let icon = if t.favicon.len() < 4096 { t.favicon.clone() } else { String::new() };
+        self.closed.push((t.url.clone(), t.title.clone(), icon, idx));
+        if self.closed.len() > 25 {
+            self.closed.remove(0);
+        }
+    }
+
+    fn reopen_closed(&mut self) {
+        let Some((url, title, icon, idx)) = self.closed.pop() else {
+            self.toast("No closed tabs to reopen");
+            return;
+        };
+        let id = self.open_at(url, idx, true);
+        if let Some(i) = self.index_of(id) {
+            if self.tabs[i].title.is_empty() {
+                self.tabs[i].title = title;
+            }
+            if self.tabs[i].favicon.is_empty() {
+                self.tabs[i].favicon = icon;
+            }
+            self.push_state();
+        }
+    }
+
+    /// Open a tab at a given place in the strip; returns its id.
+    fn open_at(&mut self, url: String, at: usize, activate: bool) -> u64 {
+        self.bg_run = None;
+        let before = self.next_id;
+        self.open_tab_at(url, activate, true, None);
+        if self.next_id == before {
+            return 0; // locked: nothing opened
+        }
+        let id = self.next_id - 1;
+        if let Some(from) = self.index_of(id) {
+            self.move_tab(from, at.min(self.tabs.len() - 1));
+        }
+        id
+    }
+
+    /// Move a tab in the strip, keeping the same tab active.
+    fn move_tab(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
+            return;
+        }
+        let active_id = self.active_id();
+        let t = self.tabs.remove(from);
+        self.tabs.insert(to, t);
+        if let Some(a) = active_id.and_then(|a| self.index_of(a)) {
+            self.active = a;
+        }
+        self.dirty = true;
+        self.push_state();
+    }
+
+    fn nav_state(&self) -> serde_json::Value {
+        #[cfg(windows)]
+        let (b, f) = self.tabs.get(self.active).and_then(|t| t.view.as_ref()).map(win::can_go).unwrap_or((false, false));
+        #[cfg(not(windows))]
+        let (b, f) = (false, false);
+        serde_json::json!({ "back": b, "fwd": f })
+    }
+
+    fn nav_active(&mut self, back: bool) {
+        let Some(Some(v)) = self.tabs.get(self.active).map(|t| t.view.as_ref()) else { return };
+        #[cfg(windows)]
+        win::go(v, back);
+        #[cfg(not(windows))]
+        let _ = v.evaluate_script(if back { "history.back()" } else { "history.forward()" });
+    }
+
+    /// Everything a shortcut can do (keys.rs lists them).
+    fn run_action(&mut self, name: &str) {
+        let ui = |app: &Self, js: &str| {
+            let _ = app.ui.focus();
+            let _ = app.ui.evaluate_script(js);
+        };
+        let active = self.active_id().unwrap_or(0);
+        match name {
+            "new_tab" => self.on_ui(r#"{"cmd":"newTab"}"#),
+            "close_tab" => self.close(self.active),
+            "reopen_tab" => self.reopen_closed(),
+            "next_tab" => self.cycle(1),
+            "prev_tab" => self.cycle(-1),
+            "last_tab" => {
+                let n = self.tabs.len();
+                if n > 0 {
+                    self.select(n - 1);
+                }
+            }
+            n if n.starts_with("tab_") => {
+                if let Some(k) = n[4..].parse::<usize>().ok().filter(|k| *k >= 1 && *k <= self.tabs.len()) {
+                    self.select(k - 1);
+                }
+            }
+            "duplicate_tab" => self.tab_act(active, "duplicate"),
+            "pin_tab" => self.tab_act(active, "pin"),
+            "mute_tab" => self.tab_act(active, "mute"),
+            "close_other_tabs" => self.tab_act(active, "others"),
+            "new_window" => self.spawn_window(None),
+            "focus_address" => ui(self, "window.__focusUrl()"),
+            "reload" => self.reload_active(),
+            "back" => self.nav_active(true),
+            "forward" => self.nav_active(false),
+            "bookmark" => self.bookmark_active(),
+            "bookmarks_bar" => {
+                let on = !self.settings.show_bookmarks_bar;
+                self.patch_settings(&serde_json::json!({ "show_bookmarks_bar": on }));
+                self.push_state();
+            }
+            "library_bookmarks" => ui(self, "window.__open('library','bookmarks')"),
+            "history" => ui(self, "window.__open('library','history')"),
+            "search_tabs" => ui(self, "window.__toggleSearch&&window.__toggleSearch()"),
+            "split" => self.toggle_split(),
+            "fullscreen" => self.toggle_fullscreen(),
+            "monitor" => ui(self, "window.__open('monitor')"),
+            "settings" => ui(self, "window.__open('settings')"),
+            _ => {}
+        }
+    }
+
+    /// An entry of the tab menu, for the tab `id`.
+    fn tab_act(&mut self, id: u64, act: &str) {
+        let Some(idx) = self.index_of(id) else {
+            if act == "reopen" {
+                self.reopen_closed();
+            }
+            return;
+        };
+        let (url, title) = (self.tabs[idx].url.clone(), self.tabs[idx].title.clone());
+        let web = url.starts_with("http://") || url.starts_with("https://");
+        match act {
+            "new_right" => {
+                let home = self.settings.home_url.clone();
+                self.open_at(home, idx + 1, true);
+                let _ = self.ui.focus();
+                let _ = self.ui.evaluate_script("window.__focusUrl()");
+            }
+            "reload" => match &self.tabs[idx].view {
+                Some(v) => {
+                    let _ = v.reload();
+                }
+                None => {
+                    if idx == self.active {
+                        self.ensure_view(idx);
+                    }
+                }
+            },
+            "duplicate" => {
+                self.open_at(url, idx + 1, true);
+            }
+            "pin" => {
+                self.tabs[idx].pinned = !self.tabs[idx].pinned;
+                // pinned tabs line up at the start, like Chrome
+                let pinned_n = self.tabs.iter().filter(|t| t.pinned).count();
+                let to = if self.tabs[idx].pinned { pinned_n - 1 } else { pinned_n };
+                self.move_tab(idx, to.min(self.tabs.len() - 1));
+                self.dirty = true;
+                self.push_state();
+            }
+            "mute" => {
+                let site = blocker::site_key(&url);
+                if site.is_empty() {
+                    return;
+                }
+                let on = !self.muted_sites.remove(&site);
+                if on {
+                    self.muted_sites.insert(site.clone());
+                }
+                #[cfg(windows)]
+                for t in &self.tabs {
+                    if let Some(v) = &t.view {
+                        if blocker::site_key(&t.url) == site {
+                            win::set_muted(v, on);
+                        }
+                    }
+                }
+                self.toast(&format!("{} {site}", if on { "Muted" } else { "Unmuted" }));
+                self.push_state();
+            }
+            "close" => self.close(idx),
+            "others" | "right" | "left" => {
+                let ids: Vec<u64> = self
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, t)| {
+                        !t.pinned
+                            && match act {
+                                "others" => *i != idx,
+                                "right" => *i > idx,
+                                _ => *i < idx,
+                            }
+                    })
+                    .map(|(_, t)| t.id)
+                    .collect();
+                if ids.is_empty() {
+                    return;
+                }
+                let was_active = self.active_id();
+                let msg = serde_json::json!({ "cmd": "closeTabs", "ids": ids }).to_string();
+                self.on_ui(&msg);
+                if was_active.is_some_and(|a| ids.contains(&a)) {
+                    if let Some(i) = self.index_of(id) {
+                        self.select(i);
+                    }
+                }
+            }
+            "reopen" => self.reopen_closed(),
+            "copy" => {
+                #[cfg(windows)]
+                let ok = win::set_clipboard(&url);
+                #[cfg(not(windows))]
+                let ok = false;
+                self.toast(if ok { "Link copied" } else { "Could not copy the link" });
+            }
+            "window" => {
+                if web {
+                    self.spawn_window(Some(url));
+                    if let Some(i) = self.index_of(id) {
+                        self.close(i);
+                    }
+                }
+            }
+            "bookmark" => {
+                if !web {
+                    return;
+                }
+                if self.bookmarks.find_url(&url).is_some() {
+                    self.toast("Already in your bookmarks");
+                    return;
+                }
+                let t = if title.is_empty() { url.clone() } else { title };
+                self.bookmarks.add(store::BAR, &t, &url, false);
+                self.bookmarks.save();
+                self.push_bookmarks();
+                self.toast("Saved to the bookmarks bar");
+                self.push_state();
+            }
+            _ => {}
+        }
+    }
+
+    fn show_menu(&mut self, v: &serde_json::Value) {
+        let f = |k: &str| v[k].as_f64().unwrap_or(0.0);
+        let (x, y, w, h) = (f("x"), f("y"), f("w").clamp(120.0, 420.0), f("h").clamp(40.0, 800.0));
+        let seq = v["seq"].as_u64().unwrap_or(0);
+        let payload = v["menu"].to_string();
+        self.menu_seq = seq;
+        self.menu_open = true;
+        self.menu_used = Instant::now();
+        let r = rect(x, y, w, h);
+        let init = format!("window.__m({payload},{seq})");
+        if self.menu.is_none() {
+            let p = self.proxy.clone();
+            let bg = v["bg"].as_str().unwrap_or("#16261D").trim_start_matches('#').to_string();
+            let c = |i: usize| u8::from_str_radix(bg.get(i..i + 2).unwrap_or("20"), 16).unwrap_or(32);
+            let b = WebViewBuilder::new()
+                .with_html(MENU_HTML.replace("__INIT__", &init))
+                .with_bounds(r)
+                .with_background_color((c(0), c(2), c(4), 255))
+                .with_ipc_handler(move |req| {
+                    let _ = p.send_event(UserEvent::Ui(req.body().clone()));
+                });
+            #[cfg(windows)]
+            let b = {
+                use wry::WebViewBuilderExtWindows;
+                b.with_environment(self.env.clone()).with_default_context_menus(false).with_browser_accelerator_keys(false)
+            };
+            self.menu = b.build_as_child(&self.window).ok();
+            if self.menu.is_none() {
+                self.menu_open = false;
+                log("tab menu: could not create its view");
+                return;
+            }
+        } else if let Some(m) = &self.menu {
+            let _ = m.set_bounds(r);
+            let _ = m.evaluate_script(&init);
+            let _ = m.set_visible(true);
+        }
+        if let Some(m) = &self.menu {
+            #[cfg(windows)]
+            {
+                win::raise(m);
+                win::round_corners(m, w, h, 12.0, self.window.scale_factor());
+            }
+            let _ = m.focus();
+        }
+    }
+
+    fn hide_menu(&mut self) {
+        if !self.menu_open {
+            return;
+        }
+        self.menu_open = false;
+        self.menu_used = Instant::now();
+        if let Some(m) = &self.menu {
+            let _ = m.set_visible(false);
+        }
+        self.later("menu_gc", 60_000);
+    }
+
+    fn on_ui_v4(&mut self, cmd: &str, v: &serde_json::Value) -> bool {
+        match cmd {
+            "action" => {
+                if let Some(a) = v["name"].as_str() {
+                    let a = a.to_string();
+                    self.run_action(&a);
+                }
+            }
+            "tabMenu" => self.show_menu(v),
+            "menuClose" => {
+                if v["seq"].as_u64() == Some(self.menu_seq) && self.menu_open {
+                    self.hide_menu();
+                    // closed with Esc: the keyboard goes back to the page
+                    if v["esc"].as_bool() == Some(true) {
+                        if let Some(Some(view)) = self.tabs.get(self.active).map(|t| t.view.as_ref()) {
+                            let _ = view.focus();
+                        }
+                    }
+                }
+            }
+            "tabAct" => {
+                self.hide_menu();
+                let id = v["id"].as_u64().unwrap_or(0);
+                let act = v["act"].as_str().unwrap_or("").to_string();
+                self.tab_act(id, &act);
+                if act != "new_right" {
+                    if let Some(Some(view)) = self.tabs.get(self.active).map(|t| t.view.as_ref()) {
+                        let _ = view.focus();
+                    }
+                }
+            }
+            "toggleMute" => {
+                if let Some(id) = v["id"].as_u64() {
+                    self.tab_act(id, "mute");
+                }
+            }
+            "updateCheck" => {
+                self.push_update("checking", serde_json::json!({}));
+                self.start_check(true, 0);
+            }
+            "updateStart" => self.start_download(),
+            "updateApply" => self.apply_update(),
+            "updateSkip" => {
+                if let Some(r) = &self.upd {
+                    self.upd_memo.skip = r.version.clone();
+                    self.upd_memo.save();
+                    update::log(&format!("user skipped v{}", r.version));
+                }
+                self.push_state();
+            }
+            "updatePage" => {
+                let page = self.upd.as_ref().map(|r| r.page.clone()).filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| format!("https://github.com/{}/releases/latest", update::REPO));
+                self.open_tab(page, true);
+            }
+            "updateState" => {
+                if self.upd_busy {
+                    return true;
+                }
+                if self.upd_file.is_some() {
+                    self.push_update("ready", serde_json::json!({}));
+                } else if self.upd.is_some() {
+                    self.push_update("available", serde_json::json!({}));
+                } else {
+                    self.push_update("idle", serde_json::json!({}));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    // ---------------------------------------------------------- updates
+
+    fn auto_update_check(&mut self) {
+        if self.secondary || !self.settings.auto_update {
+            return;
+        }
+        if telemetry::now().saturating_sub(self.upd_memo.last_check) < 86_400 {
+            return;
+        }
+        self.start_check(false, 20);
+    }
+
+    fn start_check(&mut self, manual: bool, delay_secs: u64) {
+        self.upd_memo.last_check = telemetry::now();
+        self.upd_memo.save();
+        let port = self.bridge_port;
+        let p = self.proxy.clone();
+        update::log(&format!("checking GitHub for a new version ({}, this is v{} {})", if manual { "asked" } else { "daily" }, update::CURRENT, update::kind()));
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(delay_secs));
+            let r = update::check(port);
+            let _ = p.send_event(UserEvent::Update(update::Msg::Checked(r, manual)));
+        });
+    }
+
+    fn start_download(&mut self) {
+        if self.upd_busy {
+            return;
+        }
+        if self.upd_file.as_ref().is_some_and(|f| f.exists()) {
+            self.push_update("ready", serde_json::json!({}));
+            return;
+        }
+        let Some(rel) = self.upd.clone() else { return };
+        self.upd_busy = true;
+        self.push_update("downloading", serde_json::json!({ "done": 0, "total": rel.asset().map(|a| a.size).unwrap_or(0) }));
+        let port = self.bridge_port;
+        let p = self.proxy.clone();
+        std::thread::spawn(move || {
+            let pp = p.clone();
+            let r = update::download(port, &rel, &move |d, t| {
+                let _ = pp.send_event(UserEvent::Update(update::Msg::Progress(d, t)));
+            });
+            let _ = p.send_event(UserEvent::Update(update::Msg::Downloaded(r)));
+        });
+    }
+
+    fn apply_update(&mut self) {
+        let Some(file) = self.upd_file.clone().filter(|f| f.exists()) else {
+            self.start_download();
+            return;
+        };
+        self.push_update("installing", serde_json::json!({}));
+        match update::apply(&file, &self.profile.id) {
+            Ok(()) => {
+                self.save_session();
+                self.history.save();
+                if self.secondary {
+                    store::unregister_window();
+                }
+                update::log("closing for the update");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                update::log(&format!("could not install: {e}"));
+                self.push_update("error", serde_json::json!({ "error": e }));
+            }
+        }
+    }
+
+    fn on_update(&mut self, m: update::Msg) {
+        match m {
+            update::Msg::Checked(Ok(rel), manual) => {
+                update::log(&format!("latest release is v{} (this is v{})", rel.version, update::CURRENT));
+                if update::newer(&rel.version, update::CURRENT) {
+                    let skipped = rel.version == self.upd_memo.skip;
+                    if self.upd.as_ref().map(|r| &r.version) != Some(&rel.version) {
+                        self.upd_file = None;
+                    }
+                    self.upd = Some(rel);
+                    if manual || !skipped {
+                        self.push_update("available", serde_json::json!({ "open": manual }));
+                    }
+                    self.push_state();
+                } else {
+                    self.upd = None;
+                    if manual {
+                        self.push_update("none", serde_json::json!({}));
+                    }
+                    self.push_state();
+                }
+            }
+            update::Msg::Checked(Err(e), manual) => {
+                update::log(&format!("check failed: {e}"));
+                if manual {
+                    self.push_update("error", serde_json::json!({ "error": format!("Could not reach GitHub: {e}") }));
+                }
+            }
+            update::Msg::Progress(d, t) => {
+                if self.upd_busy {
+                    self.push_update("downloading", serde_json::json!({ "done": d, "total": t }));
+                }
+            }
+            update::Msg::Downloaded(r) => {
+                self.upd_busy = false;
+                match r {
+                    Ok(path) => {
+                        self.upd_file = Some(path);
+                        self.push_update("ready", serde_json::json!({}));
+                    }
+                    Err(e) => {
+                        update::log(&format!("download failed: {e}"));
+                        self.push_update("error", serde_json::json!({ "error": e }));
+                    }
+                }
+            }
+        }
+    }
+
+    fn push_update(&self, state: &str, extra: serde_json::Value) {
+        let mut j = serde_json::json!({
+            "state": state,
+            "current": update::CURRENT,
+            "kind": update::kind(),
+            "last": self.upd_memo.last_check,
+        });
+        if let Some(r) = &self.upd {
+            j["version"] = r.version.clone().into();
+            j["notes"] = r.notes.clone().into();
+            j["page"] = r.page.clone().into();
+            j["published"] = r.published.clone().into();
+            j["size"] = r.asset().map(|a| a.size).unwrap_or(0).into();
+            j["file"] = r.asset().map(|a| a.name.clone()).unwrap_or_default().into();
+        }
+        if let (Some(o), Some(e)) = (j.as_object_mut(), extra.as_object()) {
+            for (k, v) in e {
+                o.insert(k.clone(), v.clone());
+            }
+        }
+        let _ = self.ui.evaluate_script(&format!("window.__update&&window.__update({j})"));
+    }
+}
+
 #[cfg(windows)]
 mod win {
     use super::UserEvent;
@@ -3505,7 +4155,7 @@ mod win {
     use webview2_com::{
         take_pwstr, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
         ContainsFullScreenElementChangedEventHandler, ContextMenuRequestedEventHandler,
-        CustomItemSelectedEventHandler, FaviconChangedEventHandler,
+        CustomItemSelectedEventHandler, FaviconChangedEventHandler, HistoryChangedEventHandler,
         NavigationStartingEventHandler, NewWindowRequestedEventHandler,
         BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
         CallDevToolsProtocolMethodCompletedHandler,
@@ -3553,6 +4203,73 @@ mod win {
             }
         }
         false
+    }
+
+    /// (can go back, can go forward) for a tab's page
+    pub fn can_go(view: &WebView) -> (bool, bool) {
+        unsafe {
+            let wv = view.webview();
+            let (mut b, mut f) = (BOOL::default(), BOOL::default());
+            let _ = wv.CanGoBack(&mut b);
+            let _ = wv.CanGoForward(&mut f);
+            (b.as_bool(), f.as_bool())
+        }
+    }
+
+    pub fn go(view: &WebView, back: bool) {
+        unsafe {
+            let wv = view.webview();
+            let _ = if back { wv.GoBack() } else { wv.GoForward() };
+        }
+    }
+
+    pub fn set_muted(view: &WebView, muted: bool) {
+        unsafe {
+            if let Ok(w8) = view.webview().cast::<ICoreWebView2_8>() {
+                let _ = w8.SetIsMuted(muted);
+            }
+        }
+    }
+
+    /// Clip a small view (the tab menu) to a rounded rectangle.
+    pub fn round_corners(view: &WebView, w: f64, h: f64, r: f64, scale: f64) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+        unsafe {
+            let mut hwnd = HWND::default();
+            if view.controller().ParentWindow(&mut hwnd).is_ok() {
+                let (pw, ph, d) = ((w * scale).round() as i32, (h * scale).round() as i32, (2.0 * r * scale).round() as i32);
+                let rgn = CreateRoundRectRgn(0, 0, pw + 1, ph + 1, d, d);
+                SetWindowRgn(hwnd, Some(rgn), true);
+            }
+        }
+    }
+
+    /// Put text on the Windows clipboard.
+    pub fn set_clipboard(text: &str) -> bool {
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+        use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return false;
+            }
+            let mut ok = false;
+            if EmptyClipboard().is_ok() {
+                if let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) {
+                    let p = GlobalLock(mem) as *mut u16;
+                    if !p.is_null() {
+                        std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
+                        let _ = GlobalUnlock(mem);
+                        // CF_UNICODETEXT; the clipboard owns the memory now
+                        ok = SetClipboardData(13, Some(HANDLE(mem.0))).is_ok();
+                    }
+                }
+            }
+            let _ = CloseClipboard();
+            ok
+        }
     }
 
     /// Put a page above its sibling pages.
@@ -3812,6 +4529,15 @@ mod win {
             }));
             let mut token = 0i64;
             let _ = webview.add_NewWindowRequested(&nw, &mut token);
+
+            // ---- back / forward buttons follow the tab's history
+            let pnav = proxy.clone();
+            let hist = HistoryChangedEventHandler::create(Box::new(move |_, _| {
+                let _ = pnav.send_event(crate::UserEvent::Nav(id));
+                Ok(())
+            }));
+            let mut th = 0i64;
+            let _ = webview.add_HistoryChanged(&hist, &mut th);
 
             // ---- a video asked for full screen (or left it)
             let pfs = proxy.clone();

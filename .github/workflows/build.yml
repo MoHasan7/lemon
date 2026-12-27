@@ -1,14 +1,115 @@
 name: build
-on: [push, workflow_dispatch]
+# push to main: build and keep lemon.exe as an artifact
+# tag v*, or "Run workflow" with release ticked: also publish a GitHub Release
+#   with the portable zip, the installer and lemon-update.json (Lemon's
+#   in-app updater reads that release).
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, e.g. 0.4.1 (empty: the one in Cargo.toml)'
+        required: false
+        default: ''
+      release:
+        description: 'Publish a GitHub Release (marked Latest)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $toml = Get-Content Cargo.toml -Raw
+          $re = [regex]'(?m)^version\s*=\s*"([^"]+)"'
+          $cur = $re.Match($toml).Groups[1].Value
+          $v = "${{ github.event.inputs.version }}".Trim().TrimStart('v')
+          if ("${{ github.ref_type }}" -eq "tag") { $v = "${{ github.ref_name }}".TrimStart('v') }
+          if (-not $v) { $v = $cur }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "bad version '$v'" }
+          if ($v -ne $cur) {
+            Write-Host "Cargo.toml $cur -> $v"
+            $toml = $re.Replace($toml, "version = `"$v`"", 1)
+            Set-Content Cargo.toml $toml -NoNewline
+          }
+          $rel = ("${{ github.ref_type }}" -eq "tag") -or ("${{ github.event.inputs.release }}" -eq "true")
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "release=$($rel.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Package (portable zip, installer, manifest)
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          New-Item -ItemType Directory -Force dist, pkg | Out-Null
+          Copy-Item target/release/lemon.exe pkg/
+          Copy-Item README.md pkg/README.md
+          Set-Content pkg/portable.txt "Portable Lemon: it updates itself from GitHub Releases (Settings > About Lemon). Keep this file next to lemon.exe. Your settings, tabs and bookmarks live in %LOCALAPPDATA%\Lemon."
+          Compress-Archive -Path pkg/* -DestinationPath "dist/Lemon-$v-portable-x64.zip" -Force
+
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DAppVer=$v" installer\lemon.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+
+          $assets = [ordered]@{}
+          foreach ($f in Get-ChildItem dist -File) {
+            $assets[$f.Name] = [ordered]@{ size = $f.Length; sha256 = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower() }
+          }
+          [ordered]@{ name = "Lemon"; version = $v; tag = "v$v"; built = (Get-Date).ToUniversalTime().ToString("o"); assets = $assets } |
+            ConvertTo-Json -Depth 5 | Set-Content dist/lemon-update.json -Encoding utf8
+          Get-Content dist/lemon-update.json
+
+          $notes = "release-notes/$v.md"
+          if (Test-Path $notes) { Copy-Item $notes notes.md } else { "Lemon $v" | Set-Content notes.md -Encoding utf8 }
+          Get-ChildItem dist | Format-Table Name, Length
+
       - uses: actions/upload-artifact@v7
         with:
           name: lemon-windows-x64
           path: target/release/lemon.exe
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lemon-dist
+          path: dist/
+          if-no-files-found: error
+
+      - name: Publish release
+        if: steps.ver.outputs.release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Lemon ${{ steps.ver.outputs.version }}
+          body_path: notes.md
+          make_latest: 'true'
+          fail_on_unmatched_files: true
+          files: |
+            dist/Lemon-${{ steps.ver.outputs.version }}-portable-x64.zip
+            dist/Lemon-${{ steps.ver.outputs.version }}-setup-x64.exe
+            dist/lemon-update.json

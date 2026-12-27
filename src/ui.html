@@ -26,6 +26,10 @@ html,body{height:100%;background:transparent;color:var(--text);font:13px/1.25 va
 body{background:var(--bg)}
 button{font:inherit;color:inherit;background:none;border:0;cursor:default}
 .glass{background:linear-gradient(180deg,var(--hi),transparent 55%),var(--surface);box-shadow:inset 0 1px 0 var(--hi),inset 0 0 0 1px var(--line)}
+/* 0.4.0: one corner radius, hairline outlines and one spring for the toolbar */
+:root{--rc:12px;--hair:color-mix(in srgb,var(--text) 11%,transparent);--hair2:color-mix(in srgb,var(--text) 19%,transparent);
+  --sheen:inset 0 1px 0 color-mix(in srgb,#fff 7%,transparent);--spring:cubic-bezier(.34,1.56,.64,1)}
+.compact{--rc:10px}
 
 /* ---------- chrome layout ---------- */
 #chrome{position:fixed;inset:0;display:grid;grid-template-rows:auto auto auto auto auto 1fr;grid-template-columns:minmax(0,1fr);padding:8px 10px 0;gap:7px}
@@ -42,14 +46,34 @@ body.vertical #tabs{flex:1;flex-direction:column;align-items:stretch;overflow-y:
 body.vertical .tab{flex:0 0 34px;max-width:none;width:100%}
 body.vertical .tab.pinned{flex:0 0 34px;padding:0 10px;justify-content:flex-start}
 body.vertical .tab.pinned .t{display:block}
-body.vertical #new{width:100%;flex:0 0 34px;text-align:left;padding-left:14px;font-size:14px}
-body.vertical #new::after{content:"  New tab";font-size:13px;color:var(--muted)}
+
 
 /* tabs */
-#tabrow{display:flex;gap:6px;align-items:center;min-width:0}
-#tabs{display:flex;gap:6px;align-items:center;min-height:32px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0}
+#tabrow{display:flex;gap:6px;align-items:center;min-width:0;position:relative}
+#tabs{display:flex;gap:6px;align-items:center;min-height:32px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0;margin-right:38px;scroll-padding-inline:8px}
+/* more tabs than fit: the strip fades out just before the docked + */
+#tabs.ovf{-webkit-mask-image:linear-gradient(to left,transparent 0,#000 26px);mask-image:linear-gradient(to left,transparent 0,#000 26px)}
+.tab.enter{animation:tabin .34s var(--spring) both}@keyframes tabin{from{opacity:0;transform:scale(.6)}}
+/* the + for a new tab: outside the scrolling strip, so it is always there.
+   It rides right after the last tab while there is room and docks at the
+   end of the strip when the tabs overflow. */
+#new{position:absolute;left:0;top:50%;width:32px;height:32px;margin-top:-16px;border-radius:var(--rc);display:grid;place-items:center;color:var(--muted);z-index:2;
+  transform:translateX(var(--nx,0px));transition:transform .45s var(--spring),background .2s,box-shadow .25s,color .15s}
+#new.boot{transition:none}
+#new .pl{display:grid;place-items:center;transition:transform .35s var(--spring)}
+#new svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+#new:hover{color:var(--text);background:var(--surface2);box-shadow:inset 0 0 0 1px var(--hair)}
+#new:hover .pl{transform:rotate(90deg) scale(1.12)}
+#new:active .pl{transform:rotate(90deg) scale(.82);transition-duration:.1s}
+#new.dock{color:var(--text);background:linear-gradient(180deg,var(--hi),transparent 60%),var(--surface);box-shadow:inset 0 0 0 1px var(--hair2),0 4px 14px -6px rgba(0,0,0,.45)}
+#new.dock:hover{background:var(--accent);color:var(--on-accent);box-shadow:0 6px 18px -6px color-mix(in srgb,var(--accent) 75%,transparent)}
+.compact #new{width:26px;height:26px;margin-top:-13px}
+body.vertical #tabs{margin-right:0}
+body.vertical #new{position:static;transform:none;margin:0;width:100%;height:34px;flex:0 0 34px;display:flex;justify-content:flex-start;gap:9px;padding-left:12px}
+body.vertical #new::after{content:"New tab";font-size:13px;color:var(--muted)}
 /* Chrome's tab search button, at the end of the tab strip */
-#tsb{flex:0 0 auto;height:30px;min-width:30px;border-radius:10px;display:flex;align-items:center;justify-content:center;gap:4px;color:var(--muted);box-shadow:inset 0 0 0 1px var(--line);background:var(--surface2)}
+#tsb{flex:0 0 auto;height:30px;min-width:30px;border-radius:var(--rc);display:flex;align-items:center;justify-content:center;gap:4px;color:var(--muted);box-shadow:inset 0 0 0 1px var(--hair);background:var(--surface2);transition:box-shadow .2s,color .15s,background .2s}
+#tsb:hover{box-shadow:inset 0 0 0 1px var(--hair2)}
 #tsb:hover{color:var(--text)}#tsb.open{background:var(--accent);color:var(--on-accent);box-shadow:none}
 #tsb svg{transition:transform .2s}#tsb.open svg{transform:rotate(180deg)}
 #tsearch{display:none;border-radius:calc(var(--r) + 6px);padding:10px 12px;min-width:0;overflow:hidden;opacity:0;transform:translateY(-8px);transition:opacity .2s,transform .25s cubic-bezier(.2,.9,.3,1.1)}
@@ -70,9 +94,8 @@ html.mat-blur{background:var(--solid)}
 .tab.active .dot{background:var(--on-accent)}
 .dot.frozen{background:var(--mint)}.dot.discarded{background:transparent;box-shadow:inset 0 0 0 1.5px var(--muted)}
 .dot.loading{animation:p 1s infinite}@keyframes p{50%{opacity:.25}}
-.snd{font-size:11px}
+.snd{font-size:11px;border-radius:5px;padding:1px 2px;flex:0 0 auto}.snd:hover{background:rgba(0,0,0,.18)}
 .x{width:20px;height:20px;border-radius:7px;opacity:.6}.x:hover{opacity:1;background:rgba(0,0,0,.15)}
-#new{width:32px;height:32px;border-radius:calc(var(--r) - 2px);font-size:18px;flex:0 0 auto}
 /* site icons */
 .fav{width:16px;height:16px;border-radius:4px;flex:0 0 auto;object-fit:contain}
 .fav.discarded{opacity:.45;filter:grayscale(1)}.fav.frozen{opacity:.75}
@@ -101,7 +124,8 @@ html.mat-blur{background:var(--solid)}
 .bm img.ic{background:none}
 #bm-all{margin-left:auto;color:var(--muted)}
 #bmbar .empty{color:var(--muted);font-size:12px;padding:0 8px}
-#star{font-size:16px;width:26px;height:26px;border-radius:8px;flex:0 0 auto;color:var(--muted)}
+#star{font-size:16px;width:26px;height:26px;border-radius:8px;flex:0 0 auto;color:var(--muted);transition:transform .25s var(--spring),color .15s}
+#star:active{transform:scale(.85)}
 #star.on{color:var(--accent)}#star:hover{background:var(--surface2)}
 /* profile pill: avatar in a slowly turning colour ring, name beside it */
 #profb{--pc:var(--accent);flex:0 0 auto;display:flex;align-items:center;gap:8px;height:34px;padding:2px 12px 2px 2px;border-radius:99px;
@@ -117,32 +141,54 @@ html.mat-blur{background:var(--solid)}
 #profb .nm{font-weight:700;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
 #profb .lk{font-size:10px;opacity:.75}
 .compact #profb{padding-right:2px}.compact #profb .nm,.compact #profb .lk{display:none}
-#new:hover,.ib:hover{background:var(--surface2)}
+/* a new Lemon is ready */
+#updb{display:none;align-items:center;gap:6px;height:30px;padding:0 12px 0 9px;border-radius:99px;font-weight:700;font-size:12.5px;flex:0 0 auto;color:#0B0B12;
+  background:linear-gradient(135deg,var(--lemon),var(--accent));box-shadow:0 4px 16px -6px color-mix(in srgb,var(--accent) 80%,transparent),inset 0 1px 0 rgba(255,255,255,.4);transition:transform .25s var(--spring),filter .15s}
+#updb.on{display:flex;animation:updin .55s var(--spring)}@keyframes updin{from{opacity:0;transform:scale(.6)}}
+#updb svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+#updb:hover{filter:brightness(1.05);transform:translateY(-1px)}#updb:active{transform:scale(.95)}
 
 /* toolbar */
 #tool{display:flex;gap:6px;align-items:center;min-width:0}
-.ib{width:34px;height:34px;border-radius:calc(var(--r) - 3px);display:grid;place-items:center;font-size:15px;flex:0 0 auto}
-.ib.on{color:var(--accent)}
-.compact .ib{width:28px;height:28px}
-#addr{flex:1;display:flex;align-items:center;gap:8px;height:36px;border-radius:var(--r);padding:0 14px;min-width:120px}
-.compact #addr{height:30px}
-#addr:focus-within{box-shadow:inset 0 0 0 1.5px var(--accent),0 0 0 4px color-mix(in srgb,var(--accent) 18%,transparent)}
+.ib{width:34px;height:34px;border-radius:var(--rc);display:grid;place-items:center;flex:0 0 auto;color:color-mix(in srgb,var(--text) 84%,transparent);
+  transition:background .15s,box-shadow .15s,color .15s,opacity .2s,transform .22s var(--spring)}
+.ib svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;transition:transform .3s var(--spring)}
+.ib:hover{background:var(--surface2);box-shadow:inset 0 0 0 1px var(--hair);color:var(--text)}
+.ib:active{transform:scale(.9);background:color-mix(in srgb,var(--text) 12%,transparent)}
+/* back / forward with nowhere to go: dimmed and not clickable, like Chrome */
+.ib:disabled{opacity:.3;pointer-events:none;box-shadow:none;background:none}
+.ib.on{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 42%,transparent)}
+[data-theme$="light"] .ib.on{color:#3c7a00}
+#back:hover svg{transform:translateX(-2px)}#fwd:hover svg{transform:translateX(2px)}
+#rel:active svg{transform:rotate(-120deg)}
+.compact .ib{width:28px;height:28px}.compact .ib svg{width:16px;height:16px}
+#addr{flex:1;display:flex;align-items:center;gap:8px;height:34px;border-radius:var(--rc);padding:0 5px 0 6px;min-width:120px;transition:box-shadow .22s ease}
+.compact #addr{height:28px}
+#addr.glass,.chip.glass{box-shadow:inset 0 0 0 1px var(--hair),var(--sheen)}
+#addr:hover,button.chip.glass:hover,div.chip.glass:hover{box-shadow:inset 0 0 0 1px var(--hair2),var(--sheen)}
+/* focus: a soft inner glow in the accent instead of a hard ring */
+#addr:focus-within,div.chip.glass:focus-within{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 72%,transparent),inset 0 0 18px -6px color-mix(in srgb,var(--accent) 60%,transparent),0 0 0 3px color-mix(in srgb,var(--accent) 15%,transparent)}
 #addr input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--text);font:14px var(--font);user-select:text}
-#lock{font-size:12px;font-weight:600;padding:3px 8px;border-radius:99px;background:var(--surface2);white-space:nowrap}
+#lock{font-size:11.5px;font-weight:600;height:24px;display:inline-flex;align-items:center;padding:0 8px;border-radius:8px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--hair);white-space:nowrap}
+.compact #lock{height:20px}
 #lock.bad{background:var(--berry);color:#fff}
-.chip{display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:calc(var(--r) - 3px);font-weight:600;white-space:nowrap;flex:0 0 auto}
+.chip{display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:var(--rc);font-weight:600;white-space:nowrap;flex:0 0 auto;transition:box-shadow .2s,transform .22s var(--spring)}
+.compact .chip{height:28px}
+button.chip:active{transform:scale(.96)}
 .chip b{color:var(--accent)}
 #shieldb{cursor:pointer}#shieldb.off{opacity:.55}
 #ov-shield textarea{width:100%;background:var(--surface2);color:var(--text);border:0;border-radius:12px;padding:10px;font:13px ui-monospace,Consolas,monospace;box-shadow:inset 0 0 0 1px var(--line);resize:vertical}
 [data-theme$="light"] .chip b{color:#3c7a00}
-#pxmode{padding:3px 8px;border-radius:99px;background:var(--surface2);font-size:12px}
-#pxmode.live{background:var(--accent);color:var(--on-accent)}
+#pxmode{height:24px;padding:0 9px;border-radius:8px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--hair);font-size:12px;font-weight:600;transition:background .2s,transform .2s var(--spring)}
+#pxmode:active{transform:scale(.94)}.compact #pxmode{height:20px}
+div.chip:has(#pxmode){padding:0 5px}
+#pxmode.live{background:var(--accent);color:var(--on-accent);box-shadow:none}
 #pxport{width:52px;background:none;border:0;outline:0;color:var(--text);font:600 13px var(--font);user-select:text}
 
 /* ---------- overlays (content is hidden while one is open) ---------- */
 .ov{display:none;position:fixed;inset:0;padding:22px clamp(14px,3vw,34px);overflow:auto;overflow-x:hidden;background:var(--bg)}
 .ov>*{max-width:980px;margin-left:auto;margin-right:auto}
-body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="diag"] #ov-diag,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield,body[data-ov="library"] #ov-library,body[data-ov="profiles"] #ov-profiles,body[data-ov="lock"] #ov-lock{display:block}
+body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="diag"] #ov-diag,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield,body[data-ov="library"] #ov-library,body[data-ov="profiles"] #ov-profiles,body[data-ov="lock"] #ov-lock,body[data-ov="update"] #ov-update{display:block}
 body[data-ov] #chrome{visibility:hidden}
 h1{font-size:clamp(24px,3.2vw,34px);font-weight:800;letter-spacing:-.5px;margin-bottom:18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;min-width:0}
 h1>span{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-width:0}
@@ -312,28 +358,60 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
 .ext .n{flex:1;font-weight:600}
 .ext .n small{display:block;color:var(--muted);font-weight:400;font-size:11px;margin-top:2px}
 .drop{border:1.5px dashed var(--line);border-radius:var(--r);padding:22px;text-align:center;color:var(--muted);margin-top:12px}
+/* update dialog */
+.upd{max-width:580px;margin:7vh auto 0;border-radius:calc(var(--r) + 10px);padding:26px}
+.upd .hd{display:flex;gap:14px;align-items:center;margin-bottom:16px}
+.upd .lm{width:54px;height:54px;flex:0 0 auto;filter:drop-shadow(0 6px 14px rgba(0,0,0,.35))}
+.upd .hd h2{font-size:22px;letter-spacing:-.3px;text-transform:none;color:var(--text);margin:0}
+.upd .hd .sub{color:var(--muted);font-size:12.5px;margin-top:4px}
+.upd .notes{max-height:min(40vh,340px);overflow:auto;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--hair);border-radius:12px;padding:12px 16px;font-size:13px;line-height:1.55;user-select:text}
+.upd .notes h3{font-size:13.5px;margin:10px 0 4px}.upd .notes h3:first-child{margin-top:0}.upd .notes ul{padding-left:18px}.upd .notes p{margin:4px 0}
+.upd .notes code{font:12px ui-monospace,Consolas,monospace;background:var(--surface2);padding:0 4px;border-radius:4px}
+.upd .bar{height:8px;border-radius:99px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--hair);overflow:hidden;margin:16px 0 6px}
+.upd .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--lemon),var(--accent));border-radius:inherit;transition:width .25s ease}
+.upd .pill.close::before{display:none}.upd .pill.close{min-width:0}
+.upd .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px;justify-content:flex-end}
+.upd .msg{font-size:13px;color:var(--muted);margin-top:6px;font-variant-numeric:tabular-nums}.upd .msg.err{color:var(--berry)}
+.upd .spin{display:inline-block;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+/* keyboard shortcuts */
+.kb{display:grid;grid-template-columns:minmax(0,1fr) auto 28px;align-items:center;gap:6px 10px;padding:6px 0;border-top:1px solid var(--line)}
+.kb:first-child{border-top:0}
+.kb .lb{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kb .cust{color:var(--accent);font-size:10.5px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;margin-left:8px}
+[data-theme$="light"] .kb .cust{color:#3c7a00}
+.kbd{min-width:96px;height:28px;padding:0 10px;border-radius:8px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--hair),inset 0 -1.5px 0 var(--hair);font:600 12px ui-monospace,Consolas,monospace;color:var(--text);white-space:nowrap;transition:box-shadow .2s,background .2s}
+.kbd:hover{box-shadow:inset 0 0 0 1px var(--hair2),inset 0 -1.5px 0 var(--hair2)}
+.kbd.none{color:var(--muted);font:500 12px var(--font)}
+.kbd.rec{background:color-mix(in srgb,var(--accent) 16%,transparent);box-shadow:inset 0 0 0 1.5px var(--accent);animation:recp 1.2s ease-in-out infinite;font-family:var(--font)}
+@keyframes recp{50%{box-shadow:inset 0 0 0 1.5px var(--accent),0 0 0 4px color-mix(in srgb,var(--accent) 20%,transparent)}}
+.kb .rs{width:28px;height:28px;border-radius:8px;color:var(--muted);font-size:14px}.kb .rs:hover{background:var(--surface2);color:var(--text)}
+.kb .rs.hide{visibility:hidden}
+.kconf{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--berry) 14%,transparent);font-size:12.5px}
+.kconf.hint{background:var(--surface2)}
+.kconf .grow{flex:1}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
 <body>
 <div id="chrome">
-  <div id="tabrow"><div id="tabs"></div><button id="tsb" title="Search tabs (Ctrl+Shift+A)"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+  <div id="tabrow"><div id="tabs"></div><button id="new" class="boot" title="New tab (Ctrl+T). Shift+click: in the background"><span class="pl"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span></button><button id="tsb" title="Search tabs (Ctrl+Shift+A)"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
   <div id="tool">
-    <button class="ib" id="back" title="Back (Alt+Left)">&#x2190;</button>
-    <button class="ib" id="fwd" title="Forward">&#x2192;</button>
-    <button class="ib" id="rel" title="Reload (F5)">&#x21bb;</button>
+    <button class="ib" id="back" title="Back (Alt+Left)" disabled><svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 18l-6-6 6-6"/></svg></button>
+    <button class="ib" id="fwd" title="Forward (Alt+Right)" disabled><svg viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></button>
+    <button class="ib" id="rel" title="Reload (F5)"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg></button>
     <div id="addr" class="glass"><span id="lock">&#x1f512;</span><input id="url" spellcheck="false" placeholder="Search or enter address"><button id="star" title="Bookmark this page (Ctrl+D)">&#x2606;</button></div>
     <div class="chip glass" title="Proxy: click the mode to switch, type a port and press Enter">
       <button id="pxmode">Direct</button><input id="pxport" inputmode="numeric" maxlength="5">
     </div>
     <button class="chip glass" id="statb" title="RAM and CPU right now: click for details"><span class="bolt">&#x26a1;</span><b id="st-ram">-</b><span class="cpu" id="st-cpu"></span><span id="freedpill"></span></button>
     <button class="chip glass" id="shieldb" title="Ad blocker: this site, pause, allow list">&#x1f6e1; <b id="blocked">0</b></button>
-    <button class="ib" id="splitb" title="Split view (Ctrl+Shift+S)">&#x25eb;</button>
-    <button class="ib" id="srch" title="Search tabs (Ctrl+Shift+A)">&#x2315;</button>
-    <button class="ib" id="libb" title="Bookmarks and history (Ctrl+H)">&#x1f4da;</button>
-    <button class="ib" id="extb" title="Extensions">&#x1f9e9;</button>
-    <button class="ib" id="mon" title="Monitor">&#x1f4c8;</button>
-    <button class="ib" id="gear" title="Settings">&#x2699;</button>
+    <button class="ib" id="splitb" title="Split view (Ctrl+Shift+S)"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M12 4.5v15"/></svg></button>
+    <button class="ib" id="srch" title="Search tabs (Ctrl+Shift+A)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></button>
+    <button class="ib" id="libb" title="Bookmarks and history (Ctrl+H)"><svg viewBox="0 0 24 24"><path d="M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v15.5l-6.5-4-6.5 4V5A1.5 1.5 0 0 1 7 3.5z"/></svg></button>
+    <button class="ib" id="extb" title="Extensions"><svg viewBox="0 0 24 24"><path d="M10 4.5a2 2 0 1 1 4 0V6h3a1.5 1.5 0 0 1 1.5 1.5v3H17a2 2 0 1 0 0 4h1.5v3A1.5 1.5 0 0 1 17 19h-3v-1.5a2 2 0 1 0-4 0V19H7a1.5 1.5 0 0 1-1.5-1.5v-3H7a2 2 0 1 0 0-4H5.5v-3A1.5 1.5 0 0 1 7 6h3z"/></svg></button>
+    <button class="ib" id="mon" title="Monitor (Shift+Esc)"><svg viewBox="0 0 24 24"><path d="M4 19.5h16"/><path d="M6.5 15.5l3.5-4.5 3 2.5 4.5-6.5"/></svg></button>
+    <button class="ib" id="gear" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+    <button id="updb" title="A new Lemon is ready: click for what is new"><svg viewBox="0 0 24 24"><path d="M12 19V6"/><path d="M6.5 11.5L12 6l5.5 5.5"/></svg><span id="updv"></span></button>
     <button id="profb" title="Profiles"><span class="ring"><span class="av"></span></span><span class="nm"></span><span class="lk"></span></button>
   </div>
   <div id="bmbar"></div>
@@ -515,7 +593,13 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
   <div class="card glass"><h2>Tabs and windows</h2>
     <div class="row"><div>Switch to tabs opened from links<small>Off: middle click, Ctrl+click and "Open link in new tab" open in the background, like Chrome. Shift+Ctrl+click always opens in front</small></div><button class="sw" data-k="switch_to_new_tabs"></button></div>
     <div class="row"><div>Show the bookmarks bar<small>Ctrl+Shift+B</small></div><button class="sw" data-k="show_bookmarks_bar"></button></div>
-    <p class="note">Ctrl+T new tab, Ctrl+N new window, Ctrl+D bookmark, Ctrl+H history, Ctrl+Shift+A search tabs. Right-click a link for new tab, new tab in front, new window. Right-click a tab to pin it.</p>
+    <p class="note">Right-click a link for new tab, new tab in front, new window. Right-click a tab for its menu: reload, duplicate, pin, mute, close others and more.</p>
+  </div>
+
+  <div class="card glass" id="keycard"><h2>Keyboard shortcuts</h2>
+    <div class="tools"><input class="txt" id="k-q" placeholder="Find an action or a shortcut" spellcheck="false"><span class="grow"></span><button class="pill sm ghost" id="k-resetall">Reset all</button></div>
+    <p class="note" style="margin:0 0 8px">Click a shortcut, then press the new keys. Two steps: press the first combo, let go, then press the second key within a second (for example Ctrl+K, then X). Backspace removes a shortcut, Esc cancels. Shortcuts follow the key's place on the keyboard, so they work with the Persian layout too.</p>
+    <div id="keylist"></div>
   </div>
 
   <div class="card glass"><h2>Proxy</h2>
@@ -559,7 +643,15 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <div class="row"><div>Disable GPU<small>Only for very old graphics drivers</small></div><button class="sw" data-k="disable_gpu"></button></div>
     <p class="note">Engine changes apply after restarting Lemon.</p>
   </div>
+
+  <div class="card glass"><h2>About Lemon</h2>
+    <div class="row"><div>Version<small id="ab-ver"></small></div><button class="pill" id="ab-check">Check for update</button></div>
+    <div class="row"><div>Look for updates by itself<small>Once a day when Lemon starts, on GitHub Releases. Nothing is downloaded until you say so</small></div><button class="sw" data-k="auto_update"></button></div>
+  </div>
 </div>
+
+<!-- update -->
+<div class="ov" id="ov-update"><div class="card glass upd" id="upd"></div></div>
 
 <div class="toast glass" id="toast"></div>
 
@@ -597,7 +689,9 @@ function setOverlay(name,sub){
   if(name==="lock")setTimeout(()=>$("lk-pw").focus(),0);
   if(name==="shield"&&S){renderShield(S);renderPickCard(S)}
   if(name==="monitor")send({cmd:"monitor",range});
-  if(name==="settings"&&S)fillSettings(S.settings);
+  if(name==="settings"&&S){fillSettings(S.settings);renderKeys();fillAbout()}
+  if(name==="update"){if(!UPD||UPD.state!=="checking")send({cmd:"updateState"});renderUpdate()}
+  if(name!=="settings"&&REC){clearTimeout(REC.t);REC=null}
 }
 let _tabsKey="",_setKey="",_extKey="";
 function render(s){
@@ -606,11 +700,15 @@ function render(s){
   if(setKey!==_setKey){_setKey=setKey;applyLook(s.settings);if(document.body.dataset.ov==="settings"||!_tabsKey)fillSettings(s.settings)}
   const tabsKey=JSON.stringify(s.tabs);
   if(tabsKey!==_tabsKey){_tabsKey=tabsKey;
-  $("tabs").innerHTML=s.tabs.map(t=>`<div class="tab ${t.active?"active":""} ${t.split?"split":""} ${t.pinned?"pinned":""}" data-id="${t.id}" title="${esc(t.title||t.url)}">
-    ${t.icon&&!t.loading?`<img class="fav ${t.state}" src="${esc(t.icon)}" onerror="this.remove()">`:""}<span class="dot ${t.loading?"loading":t.state}"></span>${t.audio?'<span class="snd">&#x1f50a;</span>':""}<span class="t">${esc(t.title||t.url||"New tab")}</span>
-    <button class="x" data-close="${t.id}" title="Close tab">&#x2715;</button></div>`).join("")+`<button id="new" title="New tab (Ctrl+T). Shift+click: in the background">+</button>`;
-  $("new").onclick=e=>send({cmd:e.shiftKey?"newTabBg":"newTab"});
-  fitTabs();}
+  const oldIds=new Set([...$("tabs").querySelectorAll(".tab")].map(e=>+e.dataset.id));
+  $("tabs").innerHTML=s.tabs.map(t=>`<div class="tab ${t.active?"active":""} ${t.split?"split":""} ${t.pinned?"pinned":""} ${oldIds.size&&!oldIds.has(t.id)?"enter":""}" data-id="${t.id}" title="${esc(t.title||t.url)}">
+    ${t.icon&&!t.loading?`<img class="fav ${t.state}" src="${esc(t.icon)}" onerror="this.remove()">`:""}<span class="dot ${t.loading?"loading":t.state}"></span>${t.muted?`<span class="snd" data-mute="${t.id}" title="Unmute site">&#x1f507;</span>`:t.audio?`<span class="snd" data-mute="${t.id}" title="Mute site">&#x1f50a;</span>`:""}<span class="t">${esc(t.title||t.url||"New tab")}</span>
+    <button class="x" data-close="${t.id}" title="Close tab">&#x2715;</button></div>`).join("");
+  fitTabs();
+  const act=$("tabs").querySelector(".tab.active");if(act&&$("tabs").classList.contains("ovf"))act.scrollIntoView({block:"nearest",inline:"nearest"});
+  placeNew();}
+  const nv=s.nav||{};$("back").disabled=!nv.back;$("fwd").disabled=!nv.fwd;
+  const ub=$("updb");ub.classList.toggle("on",!!s.update_new&&!s.locked);if(s.update_new)$("updv").textContent=s.update_new;
   if(document.body.dataset.ov==="lock"&&!s.locked)setOverlay(null);
   else if(s.locked&&document.body.dataset.ov!=="lock")setOverlay("lock");
   if(s.locked){const p=s.profile;paintAv($("lk-av"),p);$("lk-name").textContent=p.name}
@@ -740,10 +838,28 @@ function fitTabs(){
   const el=$("tabs");if(!el)return;
   const vertical=document.body.classList.contains("vertical");
   const n=el.querySelectorAll(".tab:not(.pinned)").length;
-  const free=el.clientWidth-44-el.querySelectorAll(".tab.pinned").length*50;
+  const free=el.clientWidth-el.querySelectorAll(".tab.pinned").length*50;
   el.classList.toggle("dense",!vertical&&n>0&&free/n<118);
+  el.classList.toggle("ovf",!vertical&&el.scrollWidth>el.clientWidth+1);
+  placeNew();
 }
 addEventListener("resize",fitTabs);
+/* the + rides after the last tab and docks at the end of the strip */
+const NEWB=$("new");
+function placeNew(){
+  if(document.body.classList.contains("vertical")){NEWB.classList.remove("dock");return}
+  const el=$("tabs"),row=$("tabrow");const rr=row.getBoundingClientRect(),tr=el.getBoundingClientRect();
+  const last=el.lastElementChild;const end=last?last.getBoundingClientRect().right:tr.left;
+  const max=tr.right+6-rr.left;let x=Math.min(end+6-rr.left,max);if(!last)x=tr.left-rr.left;
+  const dock=x>=max-0.5;
+  NEWB.style.setProperty("--nx",Math.round(x)+"px");NEWB.classList.toggle("dock",dock&&!!last);
+}
+new ResizeObserver(()=>placeNew()).observe($("tabs"));
+$("tabs").addEventListener("transitionend",e=>{if(e.target.classList&&e.target.classList.contains("tab"))placeNew()});
+$("tabs").addEventListener("mouseover",()=>requestAnimationFrame(placeNew));
+$("tabs").addEventListener("mouseleave",()=>setTimeout(placeNew,180));
+NEWB.onclick=e=>send({cmd:e.shiftKey?"newTabBg":"newTab"});
+requestAnimationFrame(()=>{placeNew();requestAnimationFrame(()=>NEWB.classList.remove("boot"))});
 
 /* ---- bookmarks bar ---- */
 let BM={open:false,nodes:[]};
@@ -981,6 +1097,7 @@ function renderMonitor(m){
 document.addEventListener("click",e=>{
   const g=k=>e.target.closest(k);
   let c;
+  if(c=g("[data-mute]")){send({cmd:"toggleMute",id:+c.dataset.mute});return}
   if(c=g("[data-close]")){
     // a second close within a moment is usually a click meant for the tab that slid under the mouse
     if(c.closest("#tabs")&&Date.now()-lastClose<450)return;
@@ -999,7 +1116,7 @@ document.addEventListener("click",e=>{
   if(c=g(".close")){if(document.body.dataset.ov==="settings")pickEngine();setOverlay(null);return}
 });
 document.addEventListener("auxclick",e=>{const t=e.target.closest(".tab");if(t&&e.button===1)send({cmd:"closeTab",id:+t.dataset.id})});
-document.addEventListener("contextmenu",e=>{const t=e.target.closest(".tab");e.preventDefault();if(t)send({cmd:"pin",id:+t.dataset.id})});
+document.addEventListener("contextmenu",e=>{const t=e.target.closest(".tab");e.preventDefault();if(t)tabMenu(+t.dataset.id,e.clientX,e.clientY)});
 $("radius").oninput=e=>set({radius:+e.target.value});
 $("glass").oninput=e=>set({glass:+e.target.value});
 const pickEngine=()=>{const v=$("search").value;if(S&&v&&v!==S.settings.search_url)set({search_url:v})};
@@ -1030,24 +1147,196 @@ const u=$("url");
 u.onfocus=()=>{editing=true;setTimeout(()=>u.select(),0)};
 u.onblur=()=>{editing=false};
 u.onkeydown=e=>{if(e.key==="Enter"){send({cmd:"navigate",url:u.value});u.blur()}else if(e.key==="Escape"){u.blur();if(S)render(S)}};
+/* ---- keyboard: every shortcut comes from one table (Settings > Keyboard shortcuts) ---- */
+/*__COMBO_JS__*/
+let kPend=null;
+function keyTable(){if(!S||!S.keys)return[];const H=S.settings.hotkeys||{};return S.keys.map(a=>({id:a.id,label:a.label,def:a.def,keys:(a.id in H?H[a.id]:a.def)}))}
+const splitK=b=>String(b||"").split(",").map(x=>x.trim()).filter(Boolean);
+const lc=x=>x.toLowerCase();
 document.addEventListener("keydown",e=>{
+  if(REC){recKey(e);return}
   const k=e.key.toLowerCase();
-  if(e.ctrlKey&&e.shiftKey&&k==="a"){e.preventDefault();toggleTS()}
-  else if(e.ctrlKey&&e.shiftKey&&k==="s"){e.preventDefault();send({cmd:"split"})}
-  else if(e.ctrlKey&&e.shiftKey&&k==="b"){e.preventDefault();if(S)set({show_bookmarks_bar:!S.settings.show_bookmarks_bar})}
-  else if(e.ctrlKey&&e.shiftKey&&k==="o"){e.preventDefault();setOverlay("library","bookmarks")}
-  else if(e.ctrlKey&&k==="n"){e.preventDefault();send({cmd:"newWindow"})}
-  else if(e.ctrlKey&&k==="d"){e.preventDefault();send({cmd:"bmToggle"})}
-  else if(e.ctrlKey&&k==="h"){e.preventDefault();setOverlay("library","history")}
-  else if(e.ctrlKey&&k==="t"){e.preventDefault();send({cmd:"newTab"})}
-  else if(e.ctrlKey&&k==="w"){e.preventDefault();send({cmd:"closeActive"})}
-  else if(e.ctrlKey&&k==="l"){e.preventDefault();u.focus()}
-  else if(e.ctrlKey&&k==="tab"){e.preventDefault();send({cmd:"cycle",dir:e.shiftKey?-1:1})}
-  else if(k==="f5"||(e.ctrlKey&&k==="r")){e.preventDefault();send({cmd:"reload"})}
-  else if(k==="f11"){e.preventDefault();send({cmd:"fullscreen"})}
-  else if(k==="escape"&&tsOpen&&!document.body.dataset.ov)toggleTS(false);
-  else if(k==="escape"&&document.body.dataset.ov&&document.body.dataset.ov!=="lock")setOverlay(null);
+  if(k==="escape"&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){kPend=null;
+    if(tsOpen&&!document.body.dataset.ov)toggleTS(false);
+    else if(document.body.dataset.ov&&document.body.dataset.ov!=="lock")setOverlay(null);
+    return}
+  if(!S||S.locked)return;
+  const c=__lemonCombo(e);if(!c)return;
+  const T=keyTable();const find=b=>T.find(a=>splitK(a.keys).some(x=>lc(x)===lc(b)));
+  if(kPend&&Date.now()-kPend.t<1500){const full=kPend.c+" "+c;kPend=null;const a=find(full);if(a){e.preventDefault();runKey(a.id)}else e.preventDefault();return}
+  kPend=null;
+  if(T.some(a=>splitK(a.keys).some(x=>lc(x).startsWith(lc(c)+" ")))){e.preventDefault();kPend={c,t:Date.now()};return}
+  const a=find(c);if(!a)return;
+  // typing keys stay with the text box; only combos with Ctrl/Alt or F-keys act there
+  const typing=/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement||{}).tagName||"");
+  if(typing&&!/(Ctrl|Alt|Win)\+|^(Shift\+)?F\d/.test(c))return;
+  e.preventDefault();runKey(a.id);
+},true);
+function runKey(id){
+  // the chrome's own panels open here at once; the rest goes to Lemon
+  if(id==="search_tabs"){toggleTS();return}
+  if(id==="focus_address"){u.focus();return}
+  if(id==="settings"){setOverlay("settings");return}
+  if(id==="monitor"){setOverlay("monitor");return}
+  if(id==="library_bookmarks"){setOverlay("library","bookmarks");return}
+  if(id==="history"){setOverlay("library","history");return}
+  send({cmd:"action",name:id});
+}
+const KEYNAME={Comma:",",Period:".",Slash:"/",Backslash:"\\",Minus:"-",Equal:"=",Semicolon:";",Quote:"'",Backquote:"`",BracketLeft:"[",BracketRight:"]",Left:"\u2190",Right:"\u2192",Up:"\u2191",Down:"\u2193"};
+const prettyKey=b=>splitK(b).map(x=>x.split(" ").map(p=>p.split("+").map(q=>KEYNAME[q]||q).join("+")).join(" then ")).join("  /  ");
+const keyOf=id=>{const a=keyTable().find(x=>x.id===id);const f=a&&splitK(a.keys)[0];return f?prettyKey(f):""};
+
+/* ---- settings: record a shortcut ---- */
+let REC=null,kConf=null,kQ="",kArm=0;
+function renderKeys(){
+  if(!S||!S.keys)return;const H=S.settings.hotkeys||{};const q=lc(kQ);
+  const rows=keyTable().filter(a=>!q||lc(a.label).includes(q)||lc(a.keys).includes(q)||lc(prettyKey(a.keys)).includes(q));
+  $("keylist").innerHTML=rows.map(a=>{
+    const rec=REC&&REC.id===a.id;const none=!splitK(a.keys).length;
+    const txt=rec?(REC.first?`${esc(prettyKey(REC.first))} then\u2026`:"Press keys\u2026"):none?"None":esc(prettyKey(a.keys));
+    const conf=kConf&&kConf.id===a.id?(kConf.hint?`<div class="kconf hint">${esc(kConf.hint)}</div>`:`<div class="kconf"><span><b>${esc(prettyKey(kConf.b))}</b> is used by \u201c${esc(kConf.other.map(o=>o.label).join("\u201d, \u201c"))}\u201d.</span><span class="grow"></span><button class="pill sm warn" data-kreplace="1">Use it here</button><button class="pill sm ghost" data-kcancel="1">Cancel</button></div>`):"";
+    return `<div class="kb"><div class="lb">${esc(a.label)}${a.id in H?'<span class="cust">custom</span>':""}</div><button class="kbd ${none&&!rec?"none":""} ${rec?"rec":""}" data-krec="${a.id}" title="Click and press the new keys">${txt}</button><button class="rs ${a.id in H?"":"hide"}" data-kreset="${a.id}" title="Back to ${esc(a.def?prettyKey(a.def):"none")}">&#x21ba;</button>${conf}</div>`}).join("")||`<p class="note">No action matches.</p>`;
+}
+function saveKey(id,b){
+  const H=Object.assign({},S.settings.hotkeys||{});const a=S.keys.find(x=>x.id===id);
+  if(a&&b===a.def)delete H[id];else H[id]=b;set({hotkeys:H});renderKeys();
+}
+function commitKey(id,b){
+  REC=null;
+  const mine=lc(b),first=lc(b.split(" ")[0]);
+  const other=keyTable().filter(a=>a.id!==id&&splitK(a.keys).some(x=>{const y=lc(x);return y===mine||y===first||y.startsWith(mine+" ")}));
+  if(other.length){kConf={id,b,other};renderKeys();return}
+  kConf=null;saveKey(id,b);toast(`${keyTable().find(a=>a.id===id).label}: ${prettyKey(b)}`);
+}
+function recKey(e){
+  e.preventDefault();e.stopPropagation();
+  const k=e.key;
+  if(k==="Escape"&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){clearTimeout(REC.t);if(REC.first){const f=REC.first;commitKey(REC.id,f)}else{REC=null;renderKeys()}return}
+  const c=__lemonCombo(e);if(!c)return;
+  if(!REC.first&&(k==="Backspace"||k==="Delete")&&!e.ctrlKey&&!e.altKey){const id=REC.id;REC=null;kConf=null;saveKey(id,"");toast("Shortcut removed");return}
+  if(REC.first){clearTimeout(REC.t);const b=REC.first+" "+c;commitKey(REC.id,b);return}
+  if(!/(Ctrl|Alt|Win)\+/.test(c)&&!/^(Shift\+)?F\d{1,2}$/.test(c)&&c!=="Shift+Esc"){kConf={id:REC.id,hint:"Use Ctrl, Alt or an F key, so typing in pages still works"};renderKeys();return}
+  kConf=null;REC.first=c;renderKeys();
+  REC.t=setTimeout(()=>{if(REC&&REC.first===c)commitKey(REC.id,c)},1000);
+}
+$("keylist").addEventListener("click",e=>{
+  const r=e.target.closest("[data-krec]"),z=e.target.closest("[data-kreset]");
+  if(r){const id=r.dataset.krec;if(REC&&REC.id===id){clearTimeout(REC.t);REC=null}else{if(REC)clearTimeout(REC.t);REC={id,first:""};kConf=null}renderKeys();return}
+  if(z){const H=Object.assign({},S.settings.hotkeys||{});delete H[z.dataset.kreset];kConf=null;set({hotkeys:H});renderKeys();return}
+  if(e.target.closest("[data-kreplace]")&&kConf&&kConf.b){
+    const H=Object.assign({},S.settings.hotkeys||{});const mine=lc(kConf.b),first=lc(kConf.b.split(" ")[0]);
+    for(const o of kConf.other){H[o.id]=splitK(o.keys).filter(x=>{const y=lc(x);return!(y===mine||y===first||y.startsWith(mine+" "))}).join(", ")}
+    const id=kConf.id,b=kConf.b;const a=S.keys.find(x=>x.id===id);if(a&&b===a.def)delete H[id];else H[id]=b;
+    kConf=null;set({hotkeys:H});renderKeys();toast("Shortcut moved");return}
+  if(e.target.closest("[data-kcancel]")){kConf=null;renderKeys()}
 });
+$("k-q").oninput=e=>{kQ=e.target.value;renderKeys()};
+$("k-resetall").onclick=()=>{if(!kArm||Date.now()-kArm>3000){kArm=Date.now();$("k-resetall").textContent="Click again to reset all";setTimeout(()=>{$("k-resetall").textContent="Reset all"},3000);return}
+  kArm=0;$("k-resetall").textContent="Reset all";REC=null;kConf=null;set({hotkeys:{}});renderKeys();toast("All shortcuts are back to the defaults")};
+document.addEventListener("mousedown",e=>{if(REC&&!e.target.closest("[data-krec]")){clearTimeout(REC.t);REC=null;renderKeys()}},true);
+
+/* ---- tab menu: drawn by Lemon in a small view above the pages ---- */
+const MI={
+  plus:'<path d="M12 5v14M5 12h14"/>',reload:'<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/>',
+  dup:'<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/>',
+  pin:'<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/>',
+  mute:'<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+  sound:'<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9a4.5 4.5 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>',
+  link:'<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
+  star:'<path d="M12 4l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 16.4 7.2 18.9l.9-5.4-3.9-3.8 5.4-.8z"/>',
+  win:'<rect x="3.5" y="5" width="13" height="11" rx="2"/><path d="M20.5 9v8.5a2 2 0 0 1-2 2H8"/>',
+  x:'<path d="M6 6l12 12M18 6L6 18"/>',others:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9l6 6M15 9l-6 6"/>',
+  right:'<path d="M4 12h12"/><path d="M11 7l5 5-5 5"/><path d="M20 5v14"/>',left:'<path d="M20 12H8"/><path d="M13 7l-5 5 5 5"/><path d="M4 5v14"/>',
+  undo:'<path d="M9 14l-5-5 5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'};
+const svgI=k=>`<svg viewBox="0 0 24 24">${MI[k]}</svg>`;
+let menuSeq=0;
+function cssVars(){
+  const cs=getComputedStyle(document.documentElement);const v=n=>cs.getPropertyValue(n).trim();
+  const probe=document.createElement("div");document.body.appendChild(probe);
+  const col=c=>{probe.style.color="";probe.style.color=c;const m=getComputedStyle(probe).color.match(/[\d.]+/g)||[0,0,0,1];return m.map(Number)};
+  const sol=col(v("--solid")),sur=col(v("--surface"));probe.remove();const a=sur.length>3?sur[3]:1;
+  const mix=[0,1,2].map(i=>Math.round(sur[i]*a+sol[i]*(1-a)));
+  const hex="#"+mix.map(x=>x.toString(16).padStart(2,"0")).join("");
+  const vars=["--text","--muted","--line","--hi","--accent","--on-accent","--berry","--font"].map(n=>`${n}:${v(n)}`).join(";")+`;--menu-bg:${hex}`;
+  return {vars,hex};
+}
+function tabMenu(id,x,y){
+  if(!S)return;const i=S.tabs.findIndex(t=>t.id===id);if(i<0)return;const t=S.tabs[i];
+  const web=/^https?:/i.test(t.url||"");const others=S.tabs.filter((o,j)=>j!==i&&!o.pinned).length;
+  const right=S.tabs.filter((o,j)=>j>i&&!o.pinned).length,left=S.tabs.filter((o,j)=>j<i&&!o.pinned).length;
+  const items=[
+    {act:"new_right",label:"New tab to the right",icon:svgI("plus")},
+    {sep:1},
+    {act:"reload",label:"Reload",icon:svgI("reload"),key:keyOf("reload")},
+    {act:"duplicate",label:"Duplicate",icon:svgI("dup"),key:keyOf("duplicate_tab")},
+    {act:"pin",label:t.pinned?"Unpin":"Pin",icon:svgI("pin"),key:keyOf("pin_tab")},
+    {act:"mute",label:t.muted?"Unmute site":"Mute site",icon:svgI(t.muted?"sound":"mute"),key:keyOf("mute_tab"),off:!web},
+    {sep:1},
+    {act:"copy",label:"Copy link",icon:svgI("link"),off:!web},
+    {act:"bookmark",label:"Add to bookmarks",icon:svgI("star"),off:!web},
+    {act:"window",label:"Move to new window",icon:svgI("win"),off:!web},
+    {sep:1},
+    {act:"close",label:"Close",icon:svgI("x"),key:keyOf("close_tab"),danger:1},
+    {act:"others",label:"Close other tabs",icon:svgI("others"),key:keyOf("close_other_tabs"),off:!others,danger:1},
+    {act:"right",label:"Close tabs to the right",icon:svgI("right"),off:!right,danger:1},
+    {act:"left",label:"Close tabs to the left",icon:svgI("left"),off:!left,danger:1},
+    {sep:1},
+    {act:"reopen",label:"Reopen closed tab",icon:svgI("undo"),key:keyOf("reopen_tab"),off:!S.closed_n},
+  ];
+  const w=264,h=12+items.reduce((n,it)=>n+(it.sep?9:30),0);
+  const W=innerWidth,H=innerHeight;
+  let mx=Math.max(6,Math.min(x,W-w-6)),my=y+2;if(my+h>H-6)my=Math.max(6,Math.min(y-h,H-h-6));
+  const {vars,hex}=cssVars();
+  send({cmd:"tabMenu",x:mx,y:my,w,h,seq:++menuSeq,bg:hex,menu:{id,items,vars}});
+}
+
+/* ---- update ---- */
+let UPD=null;
+const lemonSvg=`<svg class="lm" viewBox="0 0 64 64"><defs><radialGradient id="lg" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#FFF6A8"/><stop offset=".6" stop-color="#F5E663"/><stop offset="1" stop-color="#D9C21E"/></radialGradient></defs><ellipse cx="32" cy="34" rx="25" ry="20" fill="url(#lg)" transform="rotate(-20 32 34)"/><path d="M52 16c3-1 5 0 6 2-2 1-4 1-6-2z" fill="#9BCB3C"/><circle cx="24" cy="28" r="3" fill="#fff" opacity=".55"/></svg>`;
+function mdLite(t){
+  const out=[];let list=false;
+  for(const raw of String(t||"").replace(/\r/g,"").split("\n")){
+    const l=raw.trimEnd();let h=esc(l).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`([^`]+)`/g,"<code>$1</code>");
+    if(/^\s*[-*]\s+/.test(l)){if(!list){out.push("<ul>");list=true}out.push("<li dir=\"auto\">"+h.replace(/^\s*[-*]\s+/,"")+"</li>");continue}
+    if(list){out.push("</ul>");list=false}
+    if(/^#{1,6}\s/.test(l))out.push("<h3 dir=\"auto\">"+h.replace(/^#{1,6}\s+/,"")+"</h3>");else if(l.trim())out.push("<p dir=\"auto\">"+h+"</p>");
+  }
+  if(list)out.push("</ul>");return out.join("")||"<p>No notes for this release.</p>";
+}
+const fmtSize=b=>b>=1048576?(b/1048576).toFixed(1)+" MB":Math.max(1,Math.round(b/1024))+" KB";
+function renderUpdate(){
+  const u=UPD||{state:"idle",current:S&&S.version};const el=$("upd");
+  const head=(t,sub)=>`<div class="hd">${lemonSvg}<div><h2>${t}</h2><div class="sub">${sub}</div></div></div>`;
+  const kind=u.kind==="installed"?"installed":"portable";
+  let h="";
+  if(u.state==="checking")h=head("Looking for a new Lemon\u2026",`You have ${esc(u.current)} \u00b7 ${kind}`)+`<div class="msg"><span class="spin">\u25dc</span> Asking GitHub</div><div class="acts"><button class="pill ghost close">Close</button></div>`;
+  else if(u.state==="none")h=head("Lemon is up to date",`${esc(u.current)} is the newest version \u00b7 ${kind}`)+`<div class="acts"><button class="pill close">Done</button></div>`;
+  else if(u.state==="error")h=head("The update did not work",`You have ${esc(u.current)} \u00b7 ${kind}`)+`<div class="msg err">${esc(u.error||"Unknown error")}</div><p class="note">The proxy setting applies here too. Details are in lemon.log under [update].</p><div class="acts"><button class="pill ghost" data-upd="page">Open the release page</button><button class="pill ghost close">Close</button><button class="pill" data-upd="${u.version?"start":"check"}">Try again</button></div>`;
+  else if(u.version){
+    const sub=`You have ${esc(u.current)} \u00b7 ${kind}${u.size?` \u00b7 ${fmtSize(u.size)} download`:""}`;
+    const notes=`<div class="notes">${mdLite(u.notes)}</div>`;
+    if(u.state==="downloading"){const p=u.total?Math.min(100,u.done*100/u.total):0;
+      h=head(`Lemon ${esc(u.version)}`,sub)+notes+`<div class="bar"><i style="width:${p.toFixed(1)}%"></i></div><div class="msg">Downloading\u2026 ${fmtSize(u.done||0)}${u.total?` of ${fmtSize(u.total)} \u00b7 ${Math.floor(p)}%`:""}</div><div class="acts"><button class="pill ghost close">Hide</button></div>`}
+    else if(u.state==="ready")h=head(`Lemon ${esc(u.version)} is ready`,sub)+notes+`<div class="bar"><i style="width:100%"></i></div><div class="msg">Downloaded and checked. Lemon closes, ${kind==="installed"?"runs the installer quietly":"swaps its files"} and opens again with your tabs.</div><div class="acts"><button class="pill ghost close">Later</button><button class="pill" data-upd="apply">Restart and update</button></div>`;
+    else if(u.state==="installing")h=head(`Installing Lemon ${esc(u.version)}\u2026`,sub)+`<div class="msg"><span class="spin">\u25dc</span> Lemon will open again in a moment</div>`;
+    else h=head(`Lemon ${esc(u.version)} is here`,sub)+notes+`<div class="acts"><button class="pill ghost" data-upd="skip">Skip this version</button><button class="pill ghost close">Later</button><button class="pill" data-upd="start">Update now</button></div>`;
+  } else h=head("Updates",`You have ${esc(u.current||"")} \u00b7 ${kind}`)+`<div class="acts"><button class="pill ghost close">Close</button><button class="pill" data-upd="check">Check for update</button></div>`;
+  if(el._h!==h){
+    // keep the notes' scroll position while the progress bar moves
+    const sc=el.querySelector(".notes");const top=sc?sc.scrollTop:0;
+    if(u.state==="downloading"&&el.querySelector(".bar i")&&el._st==="downloading"){const p=u.total?Math.min(100,u.done*100/u.total):0;el.querySelector(".bar i").style.width=p.toFixed(1)+"%";el.querySelector(".msg").textContent=`Downloading\u2026 ${fmtSize(u.done||0)}${u.total?` of ${fmtSize(u.total)} \u00b7 ${Math.floor(p)}%`:""}`}
+    else{el.innerHTML=h;const n=el.querySelector(".notes");if(n)n.scrollTop=top}
+    el._h=h;el._st=u.state;
+  }
+}
+window.__update=u=>{UPD=u;if(u.open&&document.body.dataset.ov!=="update")setOverlay("update");if(document.body.dataset.ov==="update")renderUpdate();fillAbout()};
+$("upd").addEventListener("click",e=>{const b=e.target.closest("[data-upd]");if(!b)return;const a=b.dataset.upd;
+  if(a==="start")send({cmd:"updateStart"});else if(a==="apply")send({cmd:"updateApply"});else if(a==="check")send({cmd:"updateCheck"});
+  else if(a==="page"){setOverlay(null);send({cmd:"updatePage"})}else if(a==="skip"){send({cmd:"updateSkip"});setOverlay(null);toast(`Lemon ${UPD&&UPD.version} skipped. Settings \u203a Check for update still finds it`)}});
+$("updb").onclick=()=>setOverlay("update");
+$("ab-check").onclick=()=>{UPD=Object.assign({},UPD||{},{state:"checking"});setOverlay("update");send({cmd:"updateCheck"})};
+function fillAbout(){if(!S)return;const last=S.update_last?new Date(S.update_last*1000).toLocaleString():"never";$("ab-ver").textContent=`${S.version} \u00b7 ${S.install_kind==="installed"?"installed":"portable"} \u00b7 last checked ${last}`}
+
 /* ---- usage card ---- */
 let L=null,statsOpen=false,_lastH=-1;
 const MB=v=>v>=1024?`${(v/1024).toFixed(2)} GB`:`${Math.round(v)} MB`;
@@ -1104,6 +1393,7 @@ window.__freed=freed;
 window.__state=render;
 window.__monitor=renderMonitor;
 window.__toast=toast;
+window.__toggleSearch=()=>toggleTS();
 window.__focusUrl=()=>u.focus();
 window.__open=(name,sub)=>setOverlay(name,sub);
 send({cmd:"ready"});

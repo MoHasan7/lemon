@@ -113,6 +113,13 @@ pub struct Settings {
     pub telemetry: bool,
     /// seconds between samples
     pub telemetry_every: u64,
+
+    // ---- 0.4.0
+    /// the user's own shortcuts: action id -> binding ("" = none); actions
+    /// not listed use their default (see keys.rs)
+    pub hotkeys: std::collections::BTreeMap<String, String>,
+    /// look for a new Lemon on GitHub at start, at most once a day
+    pub auto_update: bool,
 }
 
 impl Default for Settings {
@@ -163,6 +170,8 @@ impl Default for Settings {
             idm: true,
             telemetry: true,
             telemetry_every: 30,
+            hotkeys: Default::default(),
+            auto_update: true,
         }
     }
 }
