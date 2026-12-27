@@ -1,0 +1,27 @@
+[package]
+name = "lemonblock"
+version = "0.4.1"
+edition = "2021"
+publish = false
+description = "Brave's adblock-rust engine for Lemon for Android (JNI)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "build_engine"
+path = "src/bin/build_engine.rs"
+
+[dependencies]
+# Same engine and features as Lemon for Windows (Cargo.toml at the repo root).
+adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+jni = { version = "0.21", default-features = false }
+serde_json = "1"
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "unwind"

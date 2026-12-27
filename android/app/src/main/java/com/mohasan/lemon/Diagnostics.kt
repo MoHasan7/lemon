@@ -43,7 +43,8 @@ object Diagnostics {
         sb.appendLine()
         sb.appendLine("settings: engine=${s.engine.name} newTabsFront=${s.switchToNewTabs.value} desktopDefault=${s.desktopByDefault.value}")
         sb.appendLine("proxy: on=${s.proxyOn.value} type=${s.proxyType.value} host=${s.proxyHost.value} port=${s.proxyPort.value} applied=${ProxyState.applied}")
-        sb.appendLine("adblock: on=${s.adblockOn.value} popupGuard=${s.popupGuard.value} tables=${AdBlock.status} offSites=${s.offSites().size} pausedUntil=${s.adblockPausedUntil.value} listsUpdated=${s.listsUpdated.value}")
+        sb.appendLine("adblock: on=${s.adblockOn.value} popupGuard=${s.popupGuard.value} rules=${AdBlock.status} ready=${AdBlock.ready} native=${Native.ok} learned=${AdBlock.learnedCount()} offSites=${s.offSites().size} pausedUntil=${s.adblockPausedUntil.value} listsUpdated=${s.listsUpdated.value}")
+        sb.appendLine("adblock memory: ${AdBlock.memLine}")
         sb.appendLine("update: auto=${s.autoUpdate.value} lastCheck=${s.lastUpdateCheck.value} state=${Updater.state}")
         if (browser != null) {
             sb.appendLine("tabs: ${browser.tabs.size} (live ${browser.tabs.count { it.webView != null }})")

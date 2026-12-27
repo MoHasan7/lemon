@@ -143,6 +143,14 @@ fun SettingsScreen(b: Browser, ui: UiState) {
                 }
             }
             if (AdBlock.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 18.dp), color = C.accent, trackColor = C.surface2)
+            val learned = s.autoBlock.value.lines().count { it.contains('|') }
+            if (learned > 0) {
+                ItemRow(Ic.shield, stringResource(R.string.learned_sources), stringResource(R.string.learned_sources_sub, learned)) {
+                    AdBlock.clearLearned()
+                    b.refreshScripts()
+                    ui.toast(ctx.getString(R.string.learned_cleared))
+                }
+            }
             val off = s.offSites()
             if (off.isNotEmpty()) {
                 Text(stringResource(R.string.allowed_sites), color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 18.dp, top = 8.dp))

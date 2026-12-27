@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Downloads Lemon's ad-block lists and writes the lines the app can use to a gzip asset.
+"""Downloads Lemon's ad-block lists (the same set as Lemon for Windows plus EasyPrivacy) into a folder.
 
-The app parses the same ABP/uBO syntax itself (AdBlock.kt), so this only drops what it would skip
-anyway (comments, generic hiding, regex and wildcard rules) to keep the APK small.
-Usage: bundle_filters.py OUT.gz
+CI compiles them with native/ (build_engine, Brave's adblock-rust) into the serialized engine the
+app ships; nothing is filtered out here, the engine understands the full syntax.
+Usage: bundle_filters.py OUTDIR   (writes 00.txt, 01.txt, ... and lists.txt with their URLs)
 """
-import gzip, re, sys, time, urllib.request
+import os, sys, time, urllib.request
 
 LISTS = [
     ("https://ublockorigin.github.io/uAssets/thirdparties/easylist.txt", "https://easylist.to/easylist/easylist.txt"),
@@ -33,38 +33,23 @@ def get(url):
             time.sleep(2 + attempt * 3)
     return None
 
-def useful(line):
-    if not line or line[0] in "![":
-        return False
-    i = line.find("##")
-    if i >= 0:
-        return i > 0 and line[i - 1] != "@" and not line[i + 2:].startswith(("+js", "^"))
-    return line.startswith("||") or line.startswith("@@||")
-
 def main():
     out = sys.argv[1]
-    kept, ok = [], 0
-    for url, mirror in LISTS:
+    os.makedirs(out, exist_ok=True)
+    ok, names = 0, []
+    for i, (url, mirror) in enumerate(LISTS):
         text = get(url) or (get(mirror) if mirror else None)
-        if text is None:
+        if text is None or len(text) < 200:
             print(f"::warning::list not downloaded: {url}")
             continue
         ok += 1
-        n = 0
-        for raw in text.splitlines():
-            line = raw.strip()
-            if useful(line):
-                kept.append(line); n += 1
-        print(f"{url}: {n} lines")
+        name = os.path.join(out, f"{i:02d}.txt")
+        open(name, "w", encoding="utf-8").write(text)
+        names.append(url)
+        print(f"{url}: {len(text.splitlines())} lines")
     if ok < 3:
         sys.exit(f"only {ok} lists downloaded")
-    seen, uniq = set(), []
-    for l in kept:
-        if l not in seen:
-            seen.add(l); uniq.append(l)
-    data = ("! Lemon bundled filters " + time.strftime("%Y-%m-%d") + "\n" + "\n".join(uniq) + "\n").encode()
-    with gzip.open(out, "wb", compresslevel=9) as f:
-        f.write(data)
-    print(f"{len(uniq)} lines from {ok}/{len(LISTS)} lists -> {out}")
+    open(os.path.join(out, "lists.txt"), "w").write("\n".join(names) + "\n")
+    print(f"{ok}/{len(LISTS)} lists -> {out}")
 
 main()

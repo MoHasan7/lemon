@@ -4,5 +4,8 @@ app/build/
 local.properties
 *.jks
 *.keystore
-# made by CI (ci/bundle_filters.py)
+# made by CI: the compiled ad-block engine, its resources (from ../assets/adblock) and native libraries
 app/src/main/assets/filters.txt.gz
+app/src/main/assets/adblock/
+app/src/main/jniLibs/
+native/target/

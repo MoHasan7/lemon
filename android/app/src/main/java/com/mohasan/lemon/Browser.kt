@@ -38,13 +38,64 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 fun hostOf(url: String): String = try {
     Uri.parse(url).host?.lowercase() ?: ""
 } catch (_: Throwable) {
     ""
+}
+
+/** "https://a.b.com:8443/x" -> "https://a.b.com:8443", the form document-start script rules take. */
+fun originOf(u: Uri): String? {
+    val scheme = u.scheme?.lowercase() ?: return null
+    if (scheme != "http" && scheme != "https") return null
+    val host = u.host?.lowercase() ?: return null
+    if (host.isEmpty() || host.contains(':')) return null
+    val port = u.port
+    return if (port == -1 || (scheme == "https" && port == 443) || (scheme == "http" && port == 80)) "$scheme://$host" else "$scheme://$host:$port"
+}
+
+/**
+ * The adblock request type of a sub-resource. WebView does not say what a request is for, so this
+ * reads Sec-Fetch-Dest when present, then Accept, then the file extension.
+ */
+fun requestKind(req: WebResourceRequest): String {
+    var dest: String? = null
+    var accept: String? = null
+    for ((k, v) in req.requestHeaders) {
+        when (k.lowercase()) {
+            "sec-fetch-dest" -> dest = v
+            "accept" -> accept = v
+        }
+    }
+    when (dest) {
+        "iframe", "frame", "document" -> return "subdocument"
+        "script", "worker", "sharedworker", "serviceworker" -> return "script"
+        "style" -> return "stylesheet"
+        "image" -> return "image"
+        "font" -> return "font"
+        "audio", "video", "track" -> return "media"
+        "object", "embed" -> return "object"
+        "empty" -> return "xmlhttprequest"
+    }
+    val a = accept ?: ""
+    if (a.startsWith("text/html")) return "subdocument"
+    if (a.startsWith("text/css")) return "stylesheet"
+    if (a.startsWith("image/")) return "image"
+    val seg = req.url.lastPathSegment ?: ""
+    return when (seg.substringAfterLast('.', "").lowercase()) {
+        "js", "mjs" -> "script"
+        "css" -> "stylesheet"
+        "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "avif", "bmp" -> "image"
+        "woff", "woff2", "ttf", "otf", "eot" -> "font"
+        "mp4", "webm", "m3u8", "ts", "m4s", "mp3", "aac", "m4a", "ogg", "mpd" -> "media"
+        "json" -> "xmlhttprequest"
+        else -> "other"
+    }
 }
 
 class Tab(val id: Long, url: String, title: String = "", pinned: Boolean = false) {
@@ -67,6 +118,10 @@ class Tab(val id: Long, url: String, title: String = "", pinned: Boolean = false
     var createdAt = System.currentTimeMillis()
     var lastUsed = System.currentTimeMillis()
     @Volatile var topHost: String = hostOf(url)
+    @Volatile var topUrl: String = url
+    /** frame origin -> its document-start script (null: the origin has no rules of its own) */
+    val hostScripts = LinkedHashMap<String, ScriptHandler?>()
+    @Volatile var scriptSite: String = ""
     val blockedCount = AtomicInteger()
     @Volatile var flushQueued = false
     var scripts: List<ScriptHandler> = emptyList()
@@ -248,6 +303,7 @@ class Browser(private val act: Activity, private val host: BrowserHost) {
         val t = active ?: newTab(url)
         t.url = url
         t.topHost = hostOf(url)
+        t.topUrl = url
         val wv = t.webView ?: ensureWebView(t, false)
         wv.loadUrl(url)
         if (t.webView != null && webHost.indexOfChild(wv) < 0) select(t)
@@ -279,13 +335,75 @@ class Browser(private val act: Activity, private val host: BrowserHost) {
     private fun installScripts(t: Tab, wv: WebView) {
         t.scripts.forEach { runCatching { it.remove() } }
         t.scripts = emptyList()
+        clearHostScripts(t)
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         val list = ArrayList<ScriptHandler>()
         if (settings.popupGuard.value && settings.adblockOn.value) {
-            list += WebViewCompat.addDocumentStartJavaScript(wv, Scripts.popupGuard(settings.offSites()), setOf("*"))
+            list += WebViewCompat.addDocumentStartJavaScript(wv, Scripts.popupGuard(settings.offSites(), AdBlock.badMapJson()), setOf("*"))
         }
         if (settings.adblockOn.value) list += WebViewCompat.addDocumentStartJavaScript(wv, Scripts.COSMETIC, setOf("*"))
         t.scripts = list
+    }
+
+    private fun clearHostScripts(t: Tab) {
+        synchronized(t.hostScripts) {
+            t.hostScripts.values.forEach { h -> h?.let { runCatching { it.remove() } } }
+            t.hostScripts.clear()
+        }
+        t.scriptSite = ""
+    }
+
+    /**
+     * Gives a frame (or the page itself) its own hiding rules and uBO scriptlets before its
+     * document starts: called from shouldInterceptRequest for every document request, it registers
+     * a document-start script for exactly that origin and holds the request until it is in place
+     * (at most 400 ms), so the scriptlets run before the frame's own scripts, as on Windows.
+     */
+    private fun prepareFrame(t: Tab, view: WebView, u: Uri, mainFrame: Boolean) {
+        if (!AdBlock.ready || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        val origin = originOf(u) ?: return
+        val newSite = if (mainFrame) AdBlock.site(u.host ?: "") else ""
+        val reset = mainFrame && newSite != t.scriptSite
+        if (!reset) synchronized(t.hostScripts) { if (t.hostScripts.containsKey(origin)) return }
+        val c = AdBlock.cosmetic(u.toString())
+        val script = c?.let { Scripts.hostScript(it) }
+        if (script == null && !reset) {
+            synchronized(t.hostScripts) { t.hostScripts[origin] = null }
+            return
+        }
+        val latch = CountDownLatch(1)
+        main.post {
+            try {
+                if (t.webView === view) {
+                    if (reset) {
+                        clearHostScripts(t)
+                        t.scriptSite = newSite
+                    }
+                    synchronized(t.hostScripts) {
+                        if (!t.hostScripts.containsKey(origin)) {
+                            t.hostScripts[origin] = script?.let { WebViewCompat.addDocumentStartJavaScript(view, it, setOf(origin)) }
+                            if (script != null) {
+                                L.i("AdBlock", "frame ${u.host}: ${c?.optJSONArray("s")?.length() ?: 0} hiding rules, scriptlets ${(c?.optString("j")?.length ?: 0) / 1024} KB" +
+                                    if (c?.optBoolean("g") == true) ", generichide" else "")
+                            }
+                            // a tab keeps the rules of its last 32 frame origins
+                            while (t.hostScripts.size > 32) {
+                                val k = t.hostScripts.keys.first()
+                                t.hostScripts.remove(k)?.let { runCatching { it.remove() } }
+                            }
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                L.w("AdBlock", "frame script for $origin: ${e.message}")
+            } finally {
+                latch.countDown()
+            }
+        }
+        try {
+            latch.await(400, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+        }
     }
 
     fun ensureWebView(t: Tab, load: Boolean): WebView {
@@ -322,20 +440,52 @@ class Browser(private val act: Activity, private val host: BrowserHost) {
                 val data = message.data ?: return@addWebMessageListener
                 val o = try { JSONObject(data) } catch (_: Throwable) { return@addWebMessageListener }
                 when (o.optString("t")) {
-                    "css" -> {
-                        val h = o.optString("h")
-                        if (!settings.blockingActive(AdBlock.site(t.topHost))) return@addWebMessageListener
+                    // generic hiding for the classes/ids a frame uses (+ its own rules the first time)
+                    "gen" -> {
+                        if (!settings.blockingActive(AdBlock.site(t.topHost))) {
+                            runCatching { reply.postMessage("{\"t\":\"css\",\"stop\":true}") }
+                            return@addWebMessageListener
+                        }
+                        val u = o.optString("u")
+                        val sp = o.optBoolean("sp")
+                        val cls = o.optJSONArray("c")
+                        val ids = o.optJSONArray("i")
                         bg.execute {
-                            val sel = AdBlock.cosmetic(h)
-                            main.post {
-                                runCatching { reply.postMessage(JSONObject().put("t", "css").put("s", JSONArray(sel)).toString()) }
+                            val sel = JSONArray()
+                            var js = ""
+                            var stop = false
+                            if (sp) AdBlock.cosmetic(u)?.let { c ->
+                                c.optJSONArray("s")?.let { a -> for (k in 0 until a.length()) sel.put(a.optString(k)) }
+                                js = c.optString("j")
+                                stop = c.optBoolean("g")
                             }
+                            if (!stop) {
+                                val join = { a: JSONArray? -> if (a == null) "" else (0 until a.length()).joinToString("\n") { a.optString(it) } }
+                                AdBlock.generic(u, join(cls), join(ids))?.let { a -> for (k in 0 until a.length()) sel.put(a.optString(k)) }
+                            }
+                            if (sel.length() == 0 && js.isEmpty() && !stop) return@execute
+                            val msg = JSONObject().put("t", "css").put("s", sel).put("stop", stop)
+                            if (js.isNotEmpty()) msg.put("j", js)
+                            main.post { runCatching { reply.postMessage(msg.toString()) } }
                         }
                     }
                     "pop" -> {
                         t.popups++
-                        L.i("PopGuard", "blocked ${o.optString("u").take(120)} on ${o.optString("h")}: ${o.optString("r")} (script ${o.optString("s").take(100)})")
+                        val src = o.optString("s")
+                        L.i("PopGuard", "blocked ${o.optString("u").take(120)} on ${o.optString("h")}: ${o.optString("r")} (script ${src.take(100)})")
                         if (t.id == activeId) host.toast(act.getString(R.string.popup_blocked))
+                        AdBlock.learn(src, o.optString("h"), t.topHost)?.let { learned ->
+                            host.toast(act.getString(R.string.learned_source, learned))
+                            refreshScripts()
+                            val js = "window.__lemonBadMap=${AdBlock.badMapJson()};"
+                            tabs.forEach { x -> x.webView?.evaluateJavascript(js, null) }
+                        }
+                    }
+                    // a script or frame of a learned ad source was not created
+                    "badsrc" -> {
+                        t.blockedCount.incrementAndGet()
+                        flushCount(t)
+                        L.i("PopGuard", "ad source not loaded: ${o.optString("u").take(120)} in ${o.optString("h")}")
                     }
                 }
             }
@@ -344,6 +494,7 @@ class Browser(private val act: Activity, private val host: BrowserHost) {
         t.webView = wv
         if (load) {
             t.topHost = hostOf(t.url)
+            t.topUrl = t.url
             wv.loadUrl(t.url)
         }
         return wv
@@ -368,6 +519,20 @@ class Browser(private val act: Activity, private val host: BrowserHost) {
     }
 
     private val empty get() = WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+
+    /** A uBO redirect resource ("data:mime;base64,...") as the answer, like Windows' NET_STANDIN. */
+    private fun standIn(data: String): WebResourceResponse? = try {
+        val comma = data.indexOf(',')
+        val meta = data.substring(5, comma)
+        val b64 = meta.endsWith(";base64")
+        val mimeFull = meta.removeSuffix(";base64")
+        val mime = mimeFull.substringBefore(';').ifBlank { "text/plain" }
+        val payload = data.substring(comma + 1)
+        val body = if (b64) android.util.Base64.decode(payload, android.util.Base64.DEFAULT) else Uri.decode(payload).toByteArray()
+        WebResourceResponse(mime, "utf-8", 200, "OK", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(body))
+    } catch (_: Throwable) {
+        null
+    }
 
     private fun flushCount(t: Tab) {
         if (t.flushQueued) return
@@ -400,16 +565,31 @@ class Browser(private val act: Activity, private val host: BrowserHost) {
 
     private inner class Client(val t: Tab) : WebViewClient() {
         override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
-            if (req.isForMainFrame) return null
             val u = req.url
+            val scheme = u.scheme ?: return null
+            if (scheme != "http" && scheme != "https") return null
             val h = u.host?.lowercase() ?: return null
+            if (req.isForMainFrame) {
+                // a new page: its own scriptlets and hiding rules go in before it starts
+                if (settings.blockingActive(AdBlock.site(h))) prepareFrame(t, view, u, true)
+                return null
+            }
             val top = t.topHost
             if (!settings.blockingActive(AdBlock.site(top))) return null
-            if (AdBlock.shouldBlock(h, u.encodedPath ?: "/", top)) {
+            if (AdBlock.userBlocked(h, top)) {
                 t.blockedCount.incrementAndGet()
                 flushCount(t)
                 return empty
             }
+            val url = u.toString()
+            val kind = requestKind(req)
+            val v = AdBlock.check(url, t.topUrl.ifEmpty { "https://$top/" }, kind)
+            if (v != null) {
+                t.blockedCount.incrementAndGet()
+                flushCount(t)
+                return if (v.startsWith("R")) standIn(v.substring(1)) ?: empty else empty
+            }
+            if (kind == "subdocument") prepareFrame(t, view, u, false)
             return null
         }
 
@@ -418,8 +598,9 @@ class Browser(private val act: Activity, private val host: BrowserHost) {
             val scheme = req.url.scheme?.lowercase() ?: ""
             if (scheme == "http" || scheme == "https") {
                 if (req.isForMainFrame) {
-                    if (closeIfPopupAd(t, req.url.host ?: "")) return true
+                    if (closeIfPopupAd(t, url)) return true
                     t.topHost = req.url.host?.lowercase() ?: ""
+                    t.topUrl = url
                 }
                 return false
             }
@@ -432,9 +613,10 @@ class Browser(private val act: Activity, private val host: BrowserHost) {
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-            if (closeIfPopupAd(t, hostOf(url))) return
+            if (closeIfPopupAd(t, url)) return
             t.url = url
             t.topHost = hostOf(url)
+            t.topUrl = url
             t.loading = true
             t.blockedCount.set(0)
             t.blocked = 0
@@ -473,13 +655,15 @@ class Browser(private val act: Activity, private val host: BrowserHost) {
         }
     }
 
-    /** A tab the page itself opened that lands on a pop-up ad host within 15 s is closed. */
-    private fun closeIfPopupAd(t: Tab, h: String): Boolean {
+    /** A tab the page itself opened that lands on a listed pop-up ad within 15 s is closed. */
+    private fun closeIfPopupAd(t: Tab, url: String): Boolean {
+        val h = hostOf(url)
         if (!t.openedByPage || h.isEmpty() || System.currentTimeMillis() - t.createdAt > 15_000) return false
         if (!settings.popupGuard.value || !settings.adblockOn.value) return false
         val opener = tabs.firstOrNull { it.id == t.openerId }
         if (opener != null && !settings.blockingActive(AdBlock.site(opener.topHost))) return false
-        if (!AdBlock.isPopupHost(h.lowercase())) return false
+        val from = opener?.topUrl ?: ""
+        if (!(AdBlock.userBlocked(h, opener?.topHost ?: "") || AdBlock.isPopupUrl(url, from))) return false
         L.i("PopGuard", "closed a page-opened tab to $h")
         opener?.let { it.popups++ }
         main.post {

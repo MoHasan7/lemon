@@ -98,6 +98,10 @@
     <string name="update_lists">Update ad-block lists</string>
     <string name="updating">Updating…</string>
     <string name="lists_updated">Updated %1$s (refreshes weekly)</string>
+    <string name="learned_source">Learned an ad source (%1$s). Blocked from the next page load</string>
+    <string name="learned_sources">Learned ad sources</string>
+    <string name="learned_sources_sub">%1$d scripts that kept opening pop-ups. Tap to forget them</string>
+    <string name="learned_cleared">Learned ad sources cleared</string>
     <string name="lists_ok">Lists updated</string>
     <string name="lists_failed">Lists could not be downloaded</string>
     <string name="allowed_sites">Sites where blocking is off</string>

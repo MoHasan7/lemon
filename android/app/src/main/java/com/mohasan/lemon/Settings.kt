@@ -51,6 +51,7 @@ class Settings(ctx: Context) {
     val adblockOff = str("adblock_off", "") // sites, one per line
     val adblockPausedUntil = long("adblock_paused_until", 0L)
     val listsUpdated = long("lists_updated", 0L)
+    val autoBlock = str("auto_block", "") // learned ad sources, "site|host" per line (as auto_block on Windows)
 
     val autoUpdate = bool("auto_update", true)
     val lastUpdateCheck = long("last_update_check", 0L)

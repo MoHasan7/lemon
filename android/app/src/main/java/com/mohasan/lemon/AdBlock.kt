@@ -1,33 +1,59 @@
 package com.mohasan.lemon
 
 import android.content.Context
-import android.util.LruCache
+import android.os.Debug
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import java.io.BufferedReader
-import java.io.DataInputStream
-import java.io.DataOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
-import java.io.InputStreamReader
-import java.io.RandomAccessFile
-import java.util.zip.GZIPInputStream
 
 /**
- * A light ad blocker: EasyList, EasyPrivacy, uBlock Origin and AdGuard lists boiled down to what a
- * phone can check fast in shouldInterceptRequest:
- *  - network rules on hosts (`||host^`, with `@@` exceptions and `$document` site exceptions) and
- *    on host + path prefix (`||host/path`), kept as sorted 64-bit hashes (about 1 MB for 100k rules);
- *  - per-site element hiding (`site.com##selector`), indexed by site and read from disk on demand;
- *  - `$popup` rules: tabs a page opens to these hosts are closed.
- * Rules that need more (regexes, wildcards, `domain=`, redirects, scriptlets) are skipped.
- * The app ships the lists (assets/filters.txt.gz, refreshed by CI); Settings › Ad blocking ›
- * Update lists downloads fresh ones (through the proxy), and they refresh weekly on their own.
+ * Brave's adblock-rust engine (MPL-2.0) in native/, the same crate, version and features as Lemon
+ * for Windows. All functions are thread-safe; a panic inside returns "allow".
+ */
+object Native {
+    val ok: Boolean = try {
+        System.loadLibrary("lemonblock")
+        true
+    } catch (e: Throwable) {
+        L.e("AdBlock", "native engine missing for ${android.os.Build.SUPPORTED_ABIS.joinToString()}", e)
+        false
+    }
+
+    @JvmStatic external fun setResources(redirects: String, scriptlets: String): Long
+    /** "ok <bytes>" or "error <why>". */
+    @JvmStatic external fun loadFile(path: String): String
+    /** JSON {"bytes","net","cos","lists"} or {"error"}. */
+    @JvmStatic external fun compileFiles(paths: Array<String>, dest: String): String
+    @JvmStatic external fun unload()
+    /** null = allow, "B" = block, "R" + data URL = answer with a stand-in. */
+    @JvmStatic external fun check(url: String, source: String, kind: String): String?
+    /** JSON {"s":[selectors], "j":"scriptlets", "g":generichide} or null. */
+    @JvmStatic external fun cosmetic(url: String): String?
+    /** JSON array of generic hiding selectors for these classes and ids (newline-separated) or null. */
+    @JvmStatic external fun generic(url: String, classes: String, ids: String): String?
+    @JvmStatic external fun memInfo(): String?
+}
+
+/**
+ * Lemon's ad blocker, at parity with Lemon for Windows:
+ *  - full network filtering (domain=, $third-party, wildcards, regexes, @@ exceptions, $important,
+ *    $redirect stand-ins) through adblock-rust;
+ *  - per-site hiding and uBO scriptlets for every frame, injected at document start (Browser.kt);
+ *  - generic hiding for the classes and ids a page uses (Brave's way);
+ *  - learned ad sources: a script from another site that keeps opening pop-ups is blocked on that
+ *    site (network + script/frame creation in the pop-up guard), like Windows' auto_block.
+ *
+ * The engine is compiled from the lists in CI and shipped in the APK (assets/adblock/engine.dat);
+ * it is copied to files/adblock once and memory-mapped, so its ~15 MB of rules are clean,
+ * file-backed pages rather than app heap. The lists are downloaded and compiled again weekly.
  */
 object AdBlock {
     private const val TAG = "AdBlock"
-    private const val MAGIC = 0x4C4D4E32
 
+    /** The same lists as ci/bundle_filters.py (and Lemon for Windows' set plus EasyPrivacy). */
     val LISTS = listOf(
         "https://ublockorigin.github.io/uAssets/thirdparties/easylist.txt",
         "https://ublockorigin.github.io/uAssets/thirdparties/easyprivacy.txt",
@@ -43,57 +69,59 @@ object AdBlock {
         "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/2_without_easylist.txt",
     )
 
-    /** Element hiding that holds on every site (common ad containers). */
-    val GENERIC = listOf(
-        "ins.adsbygoogle", ".adsbygoogle", "[id^=\"div-gpt-ad\"]", "[id^=\"google_ads_iframe\"]", "amp-ad", "amp-embed[type=\"taboola\"]",
-        "[data-ad-slot]", "[data-ad-unit-path]", ".ad-banner", ".banner-ad", ".ad-slot", ".ad-container", ".adthrive-ad",
-        ".ezoic-ad", "[id^=\"taboola-\"]", ".trc_rbox_container", ".OUTBRAIN", "[id^=\"mgid_\"]", "[id^=\"ScriptRoot\"]",
-        "div[id^=\"AdThrive_\"]", ".sticky-ad", ".adsbox", "iframe[src*=\"/ads/\"]",
-    )
+    /** GitHub copies, for networks where a list's own site fails (same as Windows). */
+    private fun mirror(url: String): String? = when {
+        url.startsWith("https://ublockorigin.github.io/uAssets/thirdparties/") ->
+            "https://easylist.to/easylist/" + url.substringAfterLast('/')
+        url.startsWith("https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/") ->
+            "https://filters.adtidy.org/extension/ublock/filters/" + url.substringAfterLast('/')
+        url.startsWith("https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/") ->
+            "https://ublockorigin.pages.dev/" + url.substringAfter("/master/")
+        else -> null
+    }
 
-    private val PROCEDURAL = listOf(
-        ":has-text(", ":-abp-", ":xpath(", ":upward(", ":matches-css", ":remove(", ":style(", ":watch-attr(",
-        ":min-text-length(", ":others(", ":matches-path(", ":matches-attr(", ":matches-prop(", ":contains(", ":nth-ancestor(",
-        ":-ext-", ":if(", ":if-not(", ":remove-attr(", ":remove-class(",
-    )
-
-    private val IGNORED_TYPES = setOf(
-        "third-party", "3p", "script", "image", "stylesheet", "css", "subdocument", "frame", "xmlhttprequest", "xhr",
-        "media", "object", "font", "ping", "websocket", "other", "important", "all", "match-case", "beacon",
-    )
-
-    private class Tables(
-        val block: LongArray,
-        val exc: LongArray,
-        val allowSite: LongArray,
-        val popup: LongArray,
-        val paths: Map<Long, Array<String>>,
-        val excPaths: Map<Long, Array<String>>,
-        val cosHash: LongArray,
-        val cosOff: IntArray,
-        val cosLen: IntArray,
-    )
-
-    @Volatile private var t: Tables? = null
-    private var dir: File? = null
-    private val cosCache = LruCache<String, List<String>>(48)
-    private val lock = Any()
-
-    /** Shown in Settings: (network rules, hiding rules) or a status line. */
+    /** Shown in Settings: "network / hiding" rule counts, or a status line. */
     var status by mutableStateOf("")
         private set
     var busy by mutableStateOf(false)
         private set
-    val ready: Boolean get() = t != null
+    @Volatile var ready = false
+        private set
+    /** Rule data size and what loading it cost, for the diagnostics report. */
+    @Volatile var memLine = ""
+        private set
+
+    private var dir: File? = null
+    private val engineFile get() = File(dir, "engine.dat")
+    private val metaFile get() = File(dir, "engine.json")
 
     fun init(ctx: Context) {
         val d = File(ctx.filesDir, "adblock").apply { mkdirs() }
         dir = d
         Thread({
             try {
-                val net = File(d, "net.bin")
-                if (net.exists() && load(d)) return@Thread
-                compile(ctx, listOf(bundled(ctx)), d)
+                if (!Native.ok) {
+                    status = "error: native engine missing"
+                    return@Thread
+                }
+                // the old (0.4.0) Kotlin tables
+                listOf("net.bin", "cosm.dat").forEach { File(d, it).delete() }
+                val t0 = System.currentTimeMillis()
+                val red = ctx.assets.open("adblock/redirects.json").bufferedReader().use { it.readText() }
+                val scr = ctx.assets.open("adblock/scriptlets.json").bufferedReader().use { it.readText() }
+                val n = Native.setResources(red, scr)
+                L.i(TAG, "resources: $n redirects + scriptlets in ${System.currentTimeMillis() - t0} ms")
+                val bundled = JSONObject(ctx.assets.open("adblock/engine.json").bufferedReader().use { it.readText() })
+                val local = readMeta()
+                if (!engineFile.exists() || local == null || local.optLong("built") < bundled.optLong("built")) {
+                    copyBundled(ctx, bundled)
+                }
+                if (load()) return@Thread
+                L.w(TAG, "engine unusable, using the bundled one again")
+                copyBundled(ctx, bundled)
+                if (load()) return@Thread
+                status = "error: engine"
+                updateLists(ctx)
             } catch (e: Throwable) {
                 L.e(TAG, "init failed", e)
                 status = "error: ${e.message}"
@@ -101,62 +129,116 @@ object AdBlock {
         }, "lemon-adblock").apply { priority = Thread.MIN_PRIORITY }.start()
     }
 
-    /** The lists shipped in the APK. The build tools unpack assets/filters.txt.gz to filters.txt. */
-    private fun bundled(ctx: Context): java.io.InputStream = try {
-        ctx.assets.open("filters.txt")
-    } catch (_: java.io.FileNotFoundException) {
-        GZIPInputStream(ctx.assets.open("filters.txt.gz"))
+    private fun readMeta(): JSONObject? = try {
+        JSONObject(metaFile.readText())
+    } catch (_: Throwable) {
+        null
     }
 
-    /** Downloads the lists again and rebuilds the tables. Runs on the caller's (background) thread. */
+    private fun copyBundled(ctx: Context, meta: JSONObject) {
+        val tmp = File(dir, "engine.dat.tmp")
+        ctx.assets.open("adblock/engine.dat").use { i -> tmp.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
+        // rename, never overwrite: a mapped engine keeps reading its own (old) file
+        tmp.renameTo(engineFile)
+        metaFile.writeText(meta.toString())
+        LemonApp.settings.listsUpdated.value = meta.optLong("built") * 1000
+        L.i(TAG, "bundled engine installed (${engineFile.length() shr 10} KB, lists of ${java.util.Date(meta.optLong("built") * 1000)})")
+    }
+
+    private fun mem(): JSONObject = try {
+        JSONObject(Native.memInfo() ?: "{}")
+    } catch (_: Throwable) {
+        JSONObject()
+    }
+
+    private fun mb(kb: Long) = String.format(java.util.Locale.US, "%.1f MB", kb / 1024.0)
+
+    private fun load(): Boolean {
+        val m0 = mem()
+        val heap0 = Debug.getNativeHeapAllocatedSize()
+        val t0 = System.currentTimeMillis()
+        val r = Native.loadFile(engineFile.path)
+        val ms = System.currentTimeMillis() - t0
+        if (!r.startsWith("ok")) {
+            L.w(TAG, "engine load failed: $r")
+            return false
+        }
+        val m1 = mem()
+        val heap1 = Debug.getNativeHeapAllocatedSize()
+        ready = true
+        report(readMeta())
+        memLine = "engine ${mb(engineFile.length() shr 10)} mapped in $ms ms; RSS +${mb(m1.optLong("rss_kb") - m0.optLong("rss_kb"))} " +
+            "(file-backed +${mb(m1.optLong("rss_file_kb") - m0.optLong("rss_file_kb"))}, private +${mb(m1.optLong("private_dirty_kb") - m0.optLong("private_dirty_kb"))}), " +
+            "native heap +${mb((heap1 - heap0) shr 10)}; process RSS ${mb(m1.optLong("rss_kb"))}"
+        L.i(TAG, "$memLine; rules $status")
+        return true
+    }
+
+    private fun report(meta: JSONObject?) {
+        status = if (meta != null) "${meta.optInt("net")} / ${meta.optInt("cos")}" else "?"
+    }
+
+    /** Downloads the lists again and compiles a new engine. Runs on the caller's (background) thread. */
     fun updateLists(ctx: Context): Boolean {
         val d = dir ?: return false
-        if (busy) return false
+        if (busy || !Native.ok) return false
         busy = true
+        val tmp = File(ctx.cacheDir, "lists").apply { mkdirs() }
         try {
-            val tmp = File(ctx.cacheDir, "lists").apply { mkdirs() }
             val got = ArrayList<File>()
             for ((i, url) in LISTS.withIndex()) {
                 val f = File(tmp, "l$i.txt")
-                try {
-                    Net.download(url, f)
-                    got.add(f)
-                } catch (e: Throwable) {
-                    L.w(TAG, "list failed: $url: ${e.message}")
+                for (u in listOfNotNull(url, mirror(url))) {
+                    try {
+                        Net.download(u, f)
+                        if (f.length() > 200) {
+                            got.add(f)
+                            break
+                        }
+                    } catch (e: Throwable) {
+                        L.w(TAG, "list failed: $u: ${e.message}")
+                    }
                 }
             }
             if (got.size < 3) {
                 status = "update failed (${got.size}/${LISTS.size} lists)"
                 return false
             }
-            compile(ctx, got.map { it.inputStream() }, d)
-            got.forEach { it.delete() }
+            val m0 = mem()
+            val t0 = System.currentTimeMillis()
+            val r = JSONObject(Native.compileFiles(got.map { it.path }.toTypedArray(), engineFile.path))
+            val ms = System.currentTimeMillis() - t0
+            if (r.has("error")) {
+                L.w(TAG, "compile failed: ${r.optString("error")}")
+                status = "update failed: ${r.optString("error")}"
+                return false
+            }
+            val meta = JSONObject().put("adblock", "0.14.0").put("bytes", r.optLong("bytes")).put("net", r.optInt("net"))
+                .put("cos", r.optInt("cos")).put("lists", r.optInt("lists")).put("built", System.currentTimeMillis() / 1000).put("on_device", true)
+            metaFile.writeText(meta.toString())
+            ready = true
+            report(meta)
+            val m1 = mem()
+            memLine = "engine ${mb(r.optLong("bytes") shr 10)} compiled on device in $ms ms (peak process RSS ${mb(m1.optLong("peak_kb"))}, " +
+                "was ${mb(m0.optLong("rss_kb"))}, now ${mb(m1.optLong("rss_kb"))})"
             LemonApp.settings.listsUpdated.value = System.currentTimeMillis()
-            L.i(TAG, "lists updated: ${got.size}/${LISTS.size}")
+            L.i(TAG, "lists updated: ${got.size}/${LISTS.size}; $memLine; rules $status")
             return true
         } catch (e: Throwable) {
             L.e(TAG, "update failed", e)
             status = "update failed: ${e.message}"
             return false
         } finally {
+            tmp.listFiles()?.forEach { it.delete() }
             busy = false
         }
     }
 
-    // ---------------------------------------------------------------- hashing / sites
-
-    fun hash(s: String, from: Int = 0): Long {
-        var h = -0x340d631b7bdddcdbL // FNV-1a 64 offset basis
-        for (i in from until s.length) {
-            h = h xor s[i].code.toLong()
-            h *= 0x100000001b3L
-        }
-        return h
-    }
+    // ---------------------------------------------------------------- sites
 
     private val SLD = setOf("co", "com", "net", "org", "ac", "gov", "edu", "or", "ne", "go")
 
-    /** "www.news.bbc.co.uk" -> "bbc.co.uk" (the same rule as the Windows pop-up guard). */
+    /** "www.news.bbc.co.uk" -> "bbc.co.uk" (the same rule as the pop-up guard's site()). */
     fun site(host: String): String {
         val h = host.lowercase().removePrefix("www.")
         val p = h.split('.')
@@ -165,259 +247,101 @@ object AdBlock {
         return if (sl.length <= 3 && sl in SLD) p.takeLast(3).joinToString(".") else p.takeLast(2).joinToString(".")
     }
 
-    private inline fun suffixes(host: String, f: (Int) -> Boolean): Boolean {
-        var i = 0
-        while (true) {
-            if (f(i)) return true
-            val n = host.indexOf('.', i)
-            if (n < 0) return false
-            i = n + 1
-        }
+    // ---------------------------------------------------------------- queries
+
+    /** null = allow, "B" = block, "R<data URL>" = stand-in. [kind] is an adblock request type. */
+    fun check(url: String, source: String, kind: String): String? = if (ready) Native.check(url, source, kind) else null
+
+    /** A tab or window the page opened that goes to a listed ad (same three types as Windows' POP_LIST). */
+    fun isPopupUrl(url: String, opener: String): Boolean {
+        if (!ready) return false
+        val src = opener.ifEmpty { url }
+        return listOf("popup", "document", "subdocument").any { Native.check(url, src, it) != null }
     }
 
-    // ---------------------------------------------------------------- matching
-
-    /** True when a sub-resource at [host]/[path] should be blocked on a page of [topHost]. */
-    fun shouldBlock(host: String, path: String, topHost: String): Boolean {
-        val tb = t ?: return false
-        if (host.isEmpty()) return false
-        if (topHost.isNotEmpty()) {
-            if (site(host) == site(topHost)) return false
-            if (suffixes(topHost) { tb.allowSite.binarySearch(hash(topHost, it)) >= 0 }) return false
-        }
-        if (suffixes(host) { i ->
-                val h = hash(host, i)
-                tb.exc.binarySearch(h) >= 0 || (tb.excPaths[h]?.any { path.startsWith(it) } == true)
-            }) return false
-        return suffixes(host) { i ->
-            val h = hash(host, i)
-            tb.block.binarySearch(h) >= 0 || (tb.paths[h]?.any { path.startsWith(it) } == true)
-        }
+    fun cosmetic(url: String): JSONObject? = if (!ready) null else try {
+        Native.cosmetic(url)?.let { JSONObject(it) }
+    } catch (_: Throwable) {
+        null
     }
 
-    /** True when a page-opened tab to [host] is a known pop-up ad (or an ad host at all). */
-    fun isPopupHost(host: String): Boolean {
-        val tb = t ?: return false
-        return suffixes(host) { i -> val h = hash(host, i); tb.popup.binarySearch(h) >= 0 || tb.block.binarySearch(h) >= 0 }
+    fun generic(url: String, classes: String, ids: String): JSONArray? = if (!ready) null else try {
+        Native.generic(url, classes, ids)?.let { JSONArray(it) }
+    } catch (_: Throwable) {
+        null
     }
 
-    /** Hiding selectors for a page on [host]: its own site rules plus the generic set. */
-    fun cosmetic(host: String): List<String> {
-        val h = host.lowercase()
-        cosCache.get(h)?.let { return it }
-        val tb = t
-        val out = ArrayList<String>(GENERIC)
-        val d = dir
-        if (tb != null && d != null && tb.cosHash.isNotEmpty()) {
-            try {
-                RandomAccessFile(File(d, "cosm.dat"), "r").use { raf ->
-                    suffixes(h) { i ->
-                        val k = tb.cosHash.binarySearch(hash(h, i))
-                        if (k >= 0) {
-                            val b = ByteArray(tb.cosLen[k])
-                            raf.seek(tb.cosOff[k].toLong())
-                            raf.readFully(b)
-                            String(b, Charsets.UTF_8).split('\n').filterTo(out) { it.isNotEmpty() }
-                        }
-                        false
-                    }
-                }
-            } catch (e: Throwable) {
-                L.w(TAG, "cosmetic read failed: ${e.message}")
-            }
+    // ---------------------------------------------------------------- learned ad sources
+
+    /** Libraries many sites load (a player, jQuery): never learned as ad sources (same list as Windows). */
+    private val SHARED_CDN = listOf(
+        "cdnjs.cloudflare.com", "cdn.jsdelivr.net", "unpkg.com", "ajax.googleapis.com", "code.jquery.com",
+        "gstatic.com", "googleapis.com", "challenges.cloudflare.com", "jwpcdn.com", "vjs.zencdn.net",
+        "cdn.plyr.io", "ssl.p.jwpcdn.com",
+    )
+
+    private fun under(h: String, d: String) = h == d || h.endsWith(".$d")
+
+    @Volatile private var autoCache: Pair<String, Map<String, List<String>>> = "" to emptyMap()
+
+    /** site ("*" = everywhere) -> blocked hosts, from Settings.autoBlock ("site|host" lines). */
+    private fun autoMap(): Map<String, List<String>> {
+        val raw = LemonApp.settings.autoBlock.value
+        val c = autoCache
+        if (c.first == raw) return c.second
+        val m = HashMap<String, MutableList<String>>()
+        raw.lines().forEach { l ->
+            val i = l.indexOf('|')
+            if (i > 0) m.getOrPut(l.substring(0, i).trim()) { ArrayList() }.add(l.substring(i + 1).trim().removePrefix("www.").lowercase())
         }
-        cosCache.put(h, out)
-        return out
+        autoCache = raw to m
+        return m
     }
 
-    // ---------------------------------------------------------------- compile
+    fun learnedCount(): Int = LemonApp.settings.autoBlock.value.lines().count { it.contains('|') }
 
-    private class Builder {
-        val block = HashSet<Long>(1 shl 17)
-        val exc = HashSet<Long>()
-        val allowSite = HashSet<Long>()
-        val popup = HashSet<Long>()
-        val paths = HashMap<Long, MutableList<String>>()
-        val excPaths = HashMap<Long, MutableList<String>>()
-        val cos = HashMap<String, LinkedHashSet<String>>()
+    /** A host blocked on this page's site by a learned rule. */
+    fun userBlocked(host: String, topHost: String): Boolean {
+        val m = autoMap()
+        if (m.isEmpty()) return false
+        val h = host.removePrefix("www.")
+        return (m[site(topHost)].orEmpty() + m["*"].orEmpty()).any { under(h, it) }
     }
 
-    private fun parse(raw: String, b: Builder) {
-        val line = raw.trim()
-        if (line.isEmpty() || line[0] == '!' || line[0] == '[') return
-        val ci = line.indexOf("##")
-        if (ci >= 0) {
-            if (ci > 0 && line[ci - 1] == '@') return
-            val sel = line.substring(ci + 2).trim()
-            if (sel.isEmpty() || sel.startsWith("+js") || sel.startsWith("^") || sel.startsWith("+")) return
-            val doms = line.substring(0, ci)
-            if (doms.isEmpty()) return // generic: Lemon uses its own short GENERIC list
-            if (PROCEDURAL.any { sel.contains(it) }) return
-            for (d0 in doms.split(',')) {
-                val d = d0.trim().lowercase()
-                if (d.isEmpty() || d[0] == '~' || d.contains('*') || d.contains('/')) continue
-                b.cos.getOrPut(d) { LinkedHashSet() }.add(sel)
-            }
-            return
-        }
-        if (line.contains("#@#") || line.contains("#?#") || line.contains("#$#") || line.contains("#%#") || line.contains("$$")) return
-        val exception = line.startsWith("@@")
-        val body = if (exception) line.substring(2) else line
-        if (!body.startsWith("||")) return
-        val dollar = body.indexOf('$')
-        val pattern = if (dollar >= 0) body.substring(2, dollar) else body.substring(2)
-        var popupOnly = false
-        var hasTypes = false
-        var document = false
-        if (dollar >= 0) {
-            for (o0 in body.substring(dollar + 1).lowercase().split(',')) {
-                val o = o0.trim()
-                when {
-                    o.isEmpty() -> {}
-                    o == "popup" -> popupOnly = true
-                    o == "document" || o == "doc" -> document = true
-                    o.startsWith("~") && o.substring(1) in IGNORED_TYPES && o != "~third-party" && o != "~3p" -> hasTypes = true
-                    o in IGNORED_TYPES -> hasTypes = true
-                    else -> return // first-party only, domain=, redirect, csp, generichide, badfilter, ...
-                }
-            }
-        }
-        var n = 0
-        while (n < pattern.length) {
-            val c = pattern[n]
-            if (c in 'a'..'z' || c in '0'..'9' || c == '.' || c == '-' || c == '_' || c in 'A'..'Z') n++ else break
-        }
-        if (n == 0) return
-        val host = pattern.substring(0, n).lowercase().trim('.')
-        if (!host.contains('.') && !exception) return
-        val rest = pattern.substring(n)
-        val hostOnly = rest.isEmpty() || rest == "^" || rest == "^|" || rest == "*" || rest == "^*" || rest == "|"
-        var pathPrefix: String? = null
-        if (!hostOnly) {
-            if (!rest.startsWith("/") && !rest.startsWith(":")) return
-            if (rest.startsWith(":")) return
-            val p = rest.trimEnd('^', '*', '|')
-            if (p.contains('*') || p.contains('^') || p.contains('|') || p.length < 2) return
-            pathPrefix = p
-        }
-        val h = hash(host)
-        if (exception) {
-            if (document && pathPrefix == null) b.allowSite.add(h)
-            else if (pathPrefix != null) b.excPaths.getOrPut(h) { ArrayList() }.add(pathPrefix)
-            else if (!popupOnly || hasTypes) b.exc.add(h)
-            return
-        }
-        if (popupOnly) {
-            if (pathPrefix == null) b.popup.add(h)
-            if (!hasTypes) return
-        }
-        if (pathPrefix != null) b.paths.getOrPut(h) { ArrayList() }.add(pathPrefix) else b.block.add(h)
+    /** {"site": [hosts], "*": [...]} for the pop-up guard (its BADMAP). */
+    fun badMapJson(): String {
+        val o = JSONObject()
+        autoMap().forEach { (k, v) -> o.put(k, JSONArray(v)) }
+        return o.toString()
     }
 
-    private fun compile(ctx: Context, inputs: List<java.io.InputStream>, d: File) {
-        synchronized(lock) {
-            busy = true
-            val t0 = System.currentTimeMillis()
-            status = "…"
-            val b = Builder()
-            var lines = 0
-            for (inp in inputs) {
-                BufferedReader(InputStreamReader(inp, Charsets.UTF_8), 1 shl 16).use { r ->
-                    while (true) {
-                        val l = r.readLine() ?: break
-                        lines++
-                        parse(l, b)
-                    }
-                }
-            }
-            // cosmetic blob
-            val keys = b.cos.keys.map { it to hash(it) }.sortedBy { it.second }
-            val cosHash = LongArray(keys.size)
-            val cosOff = IntArray(keys.size)
-            val cosLen = IntArray(keys.size)
-            val datTmp = File(d, "cosm.dat.tmp")
-            var off = 0
-            datTmp.outputStream().buffered().use { out ->
-                for ((i, kv) in keys.withIndex()) {
-                    val bytes = b.cos[kv.first]!!.joinToString("\n").toByteArray(Charsets.UTF_8)
-                    out.write(bytes)
-                    cosHash[i] = kv.second
-                    cosOff[i] = off
-                    cosLen[i] = bytes.size
-                    off += bytes.size
-                }
-            }
-            val tables = Tables(
-                b.block.toLongArray().also { it.sort() },
-                b.exc.toLongArray().also { it.sort() },
-                b.allowSite.toLongArray().also { it.sort() },
-                b.popup.toLongArray().also { it.sort() },
-                b.paths.mapValues { it.value.toTypedArray() },
-                b.excPaths.mapValues { it.value.toTypedArray() },
-                cosHash, cosOff, cosLen,
-            )
-            val netTmp = File(d, "net.bin.tmp")
-            DataOutputStream(netTmp.outputStream().buffered()).use { o ->
-                o.writeInt(MAGIC)
-                for (a in listOf(tables.block, tables.exc, tables.allowSite, tables.popup, tables.cosHash)) {
-                    o.writeInt(a.size)
-                    a.forEach { o.writeLong(it) }
-                }
-                for (a in listOf(tables.cosOff, tables.cosLen)) a.forEach { o.writeInt(it) }
-                for (m in listOf(tables.paths, tables.excPaths)) {
-                    o.writeInt(m.size)
-                    for ((k, v) in m) {
-                        o.writeLong(k)
-                        o.writeInt(v.size)
-                        v.forEach { o.writeUTF(it) }
-                    }
-                }
-            }
-            synchronized(cosCache) { cosCache.evictAll() }
-            datTmp.renameTo(File(d, "cosm.dat"))
-            netTmp.renameTo(File(d, "net.bin"))
-            t = tables
-            cosCache.evictAll()
-            report(tables)
-            busy = false
-            L.i(TAG, "compiled $lines lines in ${System.currentTimeMillis() - t0} ms: $status")
-        }
+    private val learnCounts = HashMap<String, Int>()
+
+    /**
+     * A script that keeps opening pop-ups from inside a frame, and is from neither that frame's
+     * site nor the page's, is an ad source: after it has been caught twice it is blocked on this
+     * site from the next page load (Windows' learn_ad_source). Returns the host when it was learned.
+     */
+    fun learn(script: String, frameHost: String, topHost: String): String? {
+        val s = LemonApp.settings
+        if (script.isEmpty() || !script.contains("://") || !s.popupGuard.value) return null
+        val host = hostOf(script).removePrefix("www.")
+        if (host.isEmpty() || SHARED_CDN.any { under(host, it) }) return null
+        val page = site(topHost)
+        val ss = site(host)
+        if (page.isEmpty() || ss == page || ss == site(frameHost)) return null
+        val line = "$page|$host"
+        val cur = s.autoBlock.value.lines().filter { it.isNotBlank() }
+        if (line in cur) return null
+        val n = synchronized(learnCounts) { (learnCounts[line] ?: 0) + 1 }.also { synchronized(learnCounts) { learnCounts[line] = it } }
+        if (n < 2) return null
+        s.autoBlock.value = (cur + line).takeLast(500).joinToString("\n")
+        L.i(TAG, "learned ad source $host for $page")
+        return host
     }
 
-    private fun load(d: File): Boolean = try {
-        val t0 = System.currentTimeMillis()
-        DataInputStream(File(d, "net.bin").inputStream().buffered(1 shl 16)).use { i ->
-            if (i.readInt() != MAGIC) return false
-            fun longs(): LongArray = LongArray(i.readInt()) { i.readLong() }
-            val block = longs()
-            val exc = longs()
-            val allow = longs()
-            val popup = longs()
-            val cosHash = longs()
-            val cosOff = IntArray(cosHash.size) { i.readInt() }
-            val cosLen = IntArray(cosHash.size) { i.readInt() }
-            fun map(): Map<Long, Array<String>> {
-                val n = i.readInt()
-                val m = HashMap<Long, Array<String>>(n * 2)
-                repeat(n) {
-                    val k = i.readLong()
-                    m[k] = Array(i.readInt()) { i.readUTF() }
-                }
-                return m
-            }
-            val tables = Tables(block, exc, allow, popup, map(), map(), cosHash, cosOff, cosLen)
-            t = tables
-            report(tables)
-        }
-        L.i(TAG, "loaded in ${System.currentTimeMillis() - t0} ms: $status")
-        true
-    } catch (e: Throwable) {
-        L.w(TAG, "cached tables unreadable, rebuilding: ${e.message}")
-        false
-    }
-
-    private fun report(tb: Tables) {
-        val net = tb.block.size + tb.paths.values.sumOf { it.size }
-        status = "$net / ${tb.cosHash.size}"
+    fun clearLearned() {
+        LemonApp.settings.autoBlock.value = ""
+        synchronized(learnCounts) { learnCounts.clear() }
     }
 }

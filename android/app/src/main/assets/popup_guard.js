@@ -1,8 +1,10 @@
-// Lemon pop-up guard, shared with Lemon for Windows (src/main.rs POPUP_JS). OFF lists the sites where it is switched off.
+// Lemon pop-up guard, the same script as Lemon for Windows (src/main.rs POPUP_JS); only how it reports
+// differs (window.__lemon instead of postMessage to the top frame). __OFF__: sites where it is off;
+// __BAD__: ad sources the user blocked or Lemon learned, by site.
 (()=>{
 try { if (window.__lpg) return; Object.defineProperty(window, '__lpg', {value:1}); } catch (e) { return; }
 const OFF = __OFF__;
-const BADMAP = {};
+const BADMAP = __BAD__;
 const site = h => { h = String(h || '').toLowerCase().replace(/^www\./, ''); const p = h.split('.'); if (p.length <= 2 || /^\d+$/.test(p[p.length - 1])) return h;
   const sl = p[p.length - 2]; return (sl.length <= 3 && ['co','com','net','org','ac','gov','edu','or','ne','go'].includes(sl)) ? p.slice(-3).join('.') : p.slice(-2).join('.'); };
 let topHost = location.hostname;
@@ -85,7 +87,7 @@ const badHost = u => { const B = curBad(); if (!B.length) return false; try { re
 // was this call made by a blocked script (anywhere in the call stack)?
 const badCaller = () => { const B = curBad(); if (!B.length) return false; try {
   for (const m of String(new Error().stack || '').matchAll(/https?:\/\/([^\/\s):]+)/g)) if (isBad(m[1].replace(/^www\./, ''), B)) return true; } catch (e) {} return false; };
-const noteBad = u => {};
+const noteBad = u => { try { if (window.__lemon) window.__lemon.postMessage(JSON.stringify({t:'badsrc', u:String(u).slice(0, 300), h:location.hostname})); } catch (e) {} };
 for (const [C, prop] of [[HTMLScriptElement, 'src'], [HTMLIFrameElement, 'src']]) {
   const d = Object.getOwnPropertyDescriptor(C.prototype, prop); if (!d || !d.set) continue;
   const set = function (v) { if (badHost(v)) { noteBad(v); return; } return d.set.call(this, v); };

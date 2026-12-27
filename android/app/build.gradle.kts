@@ -6,7 +6,7 @@ plugins {
 
 // versionCode = 400000 + the CI run number, so every build installs over the last one.
 val runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInt()
-val lemonVersion = (findProperty("lemonVersion") as String?)?.takeIf { it.isNotBlank() } ?: "0.4.0"
+val lemonVersion = (findProperty("lemonVersion") as String?)?.takeIf { it.isNotBlank() } ?: "0.4.1"
 val keystoreFile = System.getenv("LEMON_KEYSTORE_FILE")
 
 android {
@@ -43,8 +43,9 @@ android {
         }
     }
 
-    // No native code, so both APKs hold the same app; the arm64 one is what the updater picks on
-    // arm64 phones, the universal one is for everything else.
+    // Native code: the ad-block engine (native/, built by CI with cargo-ndk into src/main/jniLibs).
+    // The arm64 APK is what the updater picks on arm64 phones; the universal one also carries the
+    // armeabi-v7a and x86_64 (emulator) libraries.
     splits {
         abi {
             isEnable = true
@@ -70,6 +71,8 @@ android {
         checkReleaseBuilds = false
     }
     packaging {
+        // compressed in the APK (smaller download); Android unpacks the library once at install
+        jniLibs.useLegacyPackaging = true
         resources.excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "DebugProbesKt.bin", "/META-INF/*.version", "kotlin/**")
     }
     dependenciesInfo {
