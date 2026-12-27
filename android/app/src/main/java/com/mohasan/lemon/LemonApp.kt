@@ -65,7 +65,8 @@ class LemonApp : Application() {
         L.i("App", "start ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         // the bundled lists count as fresh; they refresh a week after install
         if (settings.listsUpdated.value == 0L) settings.listsUpdated.value = System.currentTimeMillis()
-        applyProxy()
+        // only when on: setting it wakes the WebView engine, which Lemon otherwise loads with the first page
+        if (settings.proxyOn.value) applyProxy()
         AdBlock.init(this)
     }
 }

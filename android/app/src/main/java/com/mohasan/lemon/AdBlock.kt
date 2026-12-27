@@ -93,12 +93,19 @@ object AdBlock {
             try {
                 val net = File(d, "net.bin")
                 if (net.exists() && load(d)) return@Thread
-                compile(ctx, ctx.assets.open("filters.txt.gz").let { listOf(GZIPInputStream(it)) }, d)
+                compile(ctx, listOf(bundled(ctx)), d)
             } catch (e: Throwable) {
                 L.e(TAG, "init failed", e)
                 status = "error: ${e.message}"
             }
         }, "lemon-adblock").apply { priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    /** The lists shipped in the APK. The build tools unpack assets/filters.txt.gz to filters.txt. */
+    private fun bundled(ctx: Context): java.io.InputStream = try {
+        ctx.assets.open("filters.txt")
+    } catch (_: java.io.FileNotFoundException) {
+        GZIPInputStream(ctx.assets.open("filters.txt.gz"))
     }
 
     /** Downloads the lists again and rebuilds the tables. Runs on the caller's (background) thread. */
