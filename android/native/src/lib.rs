@@ -152,7 +152,13 @@ pub fn compile_files(paths: &[String], out: &str) -> Result<String, String> {
     let lists = texts.len();
     let (bytes, net, cos) = compile(texts);
     let tmp = format!("{out}.tmp");
-    std::fs::write(&tmp, &bytes).map_err(|e| format!("write: {e}"))?;
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp).map_err(|e| format!("write: {e}"))?;
+        f.write_all(&bytes).map_err(|e| format!("write: {e}"))?;
+        // written out before it is mapped, so its pages are clean and the system can drop them
+        let _ = f.sync_all();
+    }
     std::fs::rename(&tmp, out).map_err(|e| format!("rename: {e}"))?;
     let size = bytes.len();
     drop(bytes);
@@ -447,6 +453,16 @@ example.com#@#.adsbygoogle
         assert!(g.contains(".ad-banner") && g.contains(".adsbygoogle") && !g.contains(".content"));
         let g2 = generic("https://example.com/", &["adsbygoogle".into()], &[]);
         assert!(g2.is_none() || !g2.unwrap().contains(".adsbygoogle"));
+
+        // the weekly on-device refresh: list files -> engine file -> loaded
+        let dir = std::env::temp_dir();
+        let lp = dir.join(format!("lemon-list-{}.txt", std::process::id()));
+        std::fs::write(&lp, format!("{LIST}\n||weekly.example^\n")).unwrap();
+        let out = dir.join(format!("lemon-weekly-{}.dat", std::process::id()));
+        let r: serde_json::Value = serde_json::from_str(&compile_files(&[lp.to_str().unwrap().to_string()], out.to_str().unwrap()).unwrap()).unwrap();
+        assert_eq!(r["net"], 9);
+        assert!(blocked("https://weekly.example/a.js", "https://foo.com/", "script"));
+        assert!(compile_files(&["/nonexistent".into()], out.to_str().unwrap()).is_err());
 
         // a bad request never panics
         assert!(!blocked("https://", "", "script"));

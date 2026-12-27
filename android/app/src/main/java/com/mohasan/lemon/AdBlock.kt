@@ -137,7 +137,13 @@ object AdBlock {
 
     private fun copyBundled(ctx: Context, meta: JSONObject) {
         val tmp = File(dir, "engine.dat.tmp")
-        ctx.assets.open("adblock/engine.dat").use { i -> tmp.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
+        ctx.assets.open("adblock/engine.dat").use { i ->
+            java.io.FileOutputStream(tmp).use { o ->
+                i.copyTo(o, 1 shl 16)
+                // on disk before it is mapped: clean pages the system can drop instead of dirty ones
+                runCatching { o.fd.sync() }
+            }
+        }
         // rename, never overwrite: a mapped engine keeps reading its own (old) file
         tmp.renameTo(engineFile)
         metaFile.writeText(meta.toString())

@@ -4,6 +4,27 @@ use std::io::Write;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    // build_engine --query ENGINE.dat cosmetic URL | generic URL CLASSES IDS | check URL SOURCE TYPE
+    // (comma-separated classes/ids): for script tests against the real engine
+    if a.len() >= 4 && a[0] == "--query" {
+        let red = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/adblock/redirects.json")).unwrap_or_default();
+        let scr = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/adblock/scriptlets.json")).unwrap_or_default();
+        lemonblock::set_resources(&[&red, &scr]);
+        lemonblock::load_file(&a[1]).expect("load");
+        let split = |x: &str| x.split(',').filter(|v| !v.is_empty()).map(String::from).collect::<Vec<_>>();
+        let out = match a[2].as_str() {
+            "cosmetic" => lemonblock::cosmetic(&a[3]),
+            "generic" if a.len() >= 6 => lemonblock::generic(&a[3], &split(&a[4]), &split(&a[5])),
+            "check" if a.len() >= 6 => Some(match lemonblock::check(&a[3], &a[4], &a[5]) {
+                lemonblock::Verdict::Allow => "allow".into(),
+                lemonblock::Verdict::Block => "block".into(),
+                lemonblock::Verdict::Redirect(d) => format!("redirect {}", &d[..d.len().min(80)]),
+            }),
+            _ => None,
+        };
+        println!("{}", out.unwrap_or_else(|| "null".into()));
+        return;
+    }
     if a.len() == 2 && a[0] == "--probe" {
         let before = lemonblock::mem_info();
         lemonblock::load_file(&a[1]).expect("load");

@@ -116,6 +116,13 @@ jobs:
           cat app/src/main/assets/adblock/engine.json; echo
           ls -l app/src/main/assets/adblock
 
+      - name: Page script tests (pop-up guard, scriptlets, hiding; headless Chromium)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pw"
+          "$RUNNER_TEMP/pw/bin/pip" install --quiet playwright
+          "$RUNNER_TEMP/pw/bin/python" -m playwright install --with-deps chromium >/dev/null
+          "$RUNNER_TEMP/pw/bin/python" ci/test_page_scripts.py native/target/release/build_engine app/src/main/assets/adblock/engine.dat
+
       - name: Strings
         run: python3 ci/strings.py
 
