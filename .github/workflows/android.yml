@@ -161,5 +161,5 @@ jobs:
           [ -f "$NOTES" ] || { echo "Lemon for Android $V" > /tmp/notes.md; NOTES=/tmp/notes.md; }
           gh release create "$TAG" ../dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Lemon for Android $V" --notes-file "$NOTES" --latest=false
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isLatest,assets --jq '.url, "latest=\(.isLatest)", (.assets[] | "\(.name) \(.size)")'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets --jq '.url, (.assets[] | "\(.name) \(.size)")'
           echo "releases/latest is still: $(gh api repos/$GITHUB_REPOSITORY/releases/latest --jq .tag_name)"
