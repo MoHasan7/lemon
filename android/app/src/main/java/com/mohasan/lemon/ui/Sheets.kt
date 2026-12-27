@@ -121,7 +121,7 @@ fun MenuSheet(b: Browser, ui: UiState) {
     val close = { ui.sheet = null }
     LemonSheet(close) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Chip(Ic.bolt, stringResource(R.string.ram_mb, ui.ramMb)) { }
+            if (s.showUsage.value) Chip(Ic.bolt, stringResource(R.string.ram_mb, ui.ramMb)) { }
             if (t != null) {
                 val on = s.blockingActive(AdBlock.site(t.topHost))
                 Chip(Ic.shield, if (on) (t.blocked + t.popups).toString() else stringResource(R.string.off), on) { ui.sheet = "shield" }
