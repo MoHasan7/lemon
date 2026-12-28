@@ -362,8 +362,10 @@ pub fn cosmetic_script(engine: &Engine, url: &str) -> Option<String> {
     let res = engine.url_cosmetic_resources(url);
     let mut js = String::new();
     if !res.hide_selectors.is_empty() {
-        let mut selectors: Vec<&String> = res.hide_selectors.iter().collect();
-        selectors.truncate(4000);
+        // the site's own rules first, then at most 3000 generic ones
+        let generic = generic_misc(engine);
+        let mut selectors: Vec<&String> = res.hide_selectors.iter().filter(|s| !generic.contains(*s)).collect();
+        selectors.extend(res.hide_selectors.iter().filter(|s| generic.contains(*s)).take(3000));
         let css = format!(
             "{}{{display:none!important}}",
             selectors
@@ -392,26 +394,70 @@ pub fn cosmetic_script(engine: &Engine, url: &str) -> Option<String> {
 /// the page's own scripts; 0.2.x ran them at DOMContentLoaded, which is why
 /// pop-unders on video sites got through. The script only runs on documents
 /// of the same site, because it stays registered for the tab's later pages.
-pub fn early_scriptlets(engine: &Engine, url: &str, extra_css: &[String]) -> Option<(String, usize, usize)> {
+pub fn early_scriptlets(engine: &Engine, url: &str, extra_css: &[String], frame: bool) -> Option<(String, usize, usize)> {
     let res = engine.url_cosmetic_resources(url);
-    let mut sel: Vec<&str> = res.hide_selectors.iter().map(|s| s.as_str()).take(4000).collect();
+    // 0.4.1: hide_selectors is the site's own rules PLUS every generic
+    // non-class rule of the lists (thousands of `a[href^=...]` selectors).
+    // 0.4.0 took a random 4000 of them for every frame, which (a) could drop
+    // the site's own rules and (b) put a huge style sheet in every player and
+    // ad frame, making each DOM change there cost style work. Now the site's
+    // own rules always go first; the generic ones only go to top pages.
+    let generic = generic_misc(engine);
+    let mut sel: Vec<&str> = res.hide_selectors.iter().filter(|s| !generic.contains(*s)).map(|s| s.as_str()).collect();
+    let specific = sel.len();
+    if !frame && !res.generichide {
+        sel.extend(res.hide_selectors.iter().filter(|s| generic.contains(*s)).map(|s| s.as_str()).take(3000));
+    }
     sel.extend(extra_css.iter().map(|s| s.as_str()));
     if res.injected_script.is_empty() && sel.is_empty() {
         return None;
     }
+    let _ = specific;
     let site = serde_json::to_string(&site_key(url)).ok()?;
     // one rule per selector: a selector the engine does not understand only
-    // drops its own rule, not the whole sheet
+    // drops its own rule, not the whole sheet. The rules travel as one string
+    // (cheap to parse for frames of other sites, where the script returns at
+    // once) and the scriptlets sit in an inner function V8 compiles lazily.
     let css = serde_json::to_string(&sel.iter().map(|s| format!("{s}{{display:none!important}}")).collect::<Vec<_>>()).ok()?;
+    let css = serde_json::to_string(&css).ok()?;
     let js = format!(
         "(function(){{const h=location.hostname.replace(/^www\\./,'');const s={site};if(h!==s&&!h.endsWith('.'+s))return;\
-const C={css};if(C.length){{const add=()=>{{const st=document.createElement('style');st.setAttribute('data-lemon','');(document.head||document.documentElement).appendChild(st);for(const r of C){{try{{st.sheet.insertRule(r,st.sheet.cssRules.length)}}catch(e){{}}}}}};if(document.documentElement)add();else document.addEventListener('readystatechange',add,{{once:true}});}}\
+const C=JSON.parse({css});if(C.length){{const add=()=>{{const st=document.createElement('style');st.setAttribute('data-lemon','');(document.head||document.documentElement).appendChild(st);for(const r of C){{try{{st.sheet.insertRule(r,st.sheet.cssRules.length)}}catch(e){{}}}}}};if(document.documentElement)add();else document.addEventListener('readystatechange',add,{{once:true}});}}\
 if(!{has_js})return;try{{Object.defineProperty(window,'__lsl',{{value:1}})}}catch(e){{}}\
-const scriptletGlobals={{}};\n{}\n}})();",
+function run(){{const scriptletGlobals={{}};\n{}\n}}run();}})();",
         res.injected_script,
         has_js = !res.injected_script.is_empty()
     );
     Some((js, res.injected_script.len(), sel.len()))
+}
+
+thread_local! {
+    /// the lists' generic non-class selectors, per engine (by address)
+    static GENERIC: std::cell::RefCell<(usize, std::rc::Rc<std::collections::HashSet<String>>)> = Default::default();
+}
+
+/// Generic "misc" selectors: what url_cosmetic_resources returns for an
+/// address no rule names.
+fn generic_misc(engine: &Engine) -> std::rc::Rc<std::collections::HashSet<String>> {
+    let key = engine as *const Engine as usize;
+    GENERIC.with(|g| {
+        let mut g = g.borrow_mut();
+        if g.0 != key {
+            let r = engine.url_cosmetic_resources("https://lemon-generic-probe.invalid/");
+            *g = (key, std::rc::Rc::new(r.hide_selectors));
+        }
+        g.1.clone()
+    })
+}
+
+/// Captcha and bot-check hosts: Lemon injects nothing there.
+pub fn is_challenge(url: &str) -> bool {
+    let h = host_of(url);
+    let h = h.as_str();
+    ["challenges.cloudflare.com", "hcaptcha.com", "recaptcha.net", "arkoselabs.com", "funcaptcha.com"]
+        .iter()
+        .any(|d| h == *d || h.ends_with(&format!(".{d}")))
+        || ((h == "www.google.com" || h == "google.com") && url.contains("/recaptcha"))
 }
 
 /// Generic cosmetic rules (`##.ad-banner`) for the classes and ids the page

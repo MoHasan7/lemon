@@ -134,7 +134,11 @@ html.mat-blur{background:var(--solid)}
   backdrop-filter:blur(12px);transition:box-shadow .25s,transform .2s;max-width:180px}
 #profb:hover{transform:translateY(-1px);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pc) 70%,transparent),0 8px 26px -6px color-mix(in srgb,var(--pc) 75%,transparent)}
 #profb .ring{position:relative;width:30px;height:30px;border-radius:50%;flex:0 0 auto;padding:2px;
-  background:conic-gradient(from var(--ang,0deg),var(--pc),color-mix(in srgb,var(--pc) 30%,#fff),var(--mint),var(--pc));animation:ring 9s linear infinite}
+  background:conic-gradient(from var(--ang,0deg),var(--pc),color-mix(in srgb,var(--pc) 30%,#fff),var(--mint),var(--pc))}
+/* 0.4.1: the ring turns only under the mouse. Turning all the time repainted
+   the chrome every frame (an animated custom property cannot run on the
+   compositor): ~2-3% CPU in the about:blank chrome process plus GPU work. */
+#profb:hover .ring{animation:ring 9s linear infinite}
 @property --ang{syntax:'<angle>';inherits:false;initial-value:0deg}
 @keyframes ring{to{--ang:360deg}}
 #profb .av{width:100%;height:100%;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:12.5px;letter-spacing:.3px;outline:1.5px solid var(--solid)}
@@ -544,7 +548,8 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
 <!-- diagnostics -->
 <div class="ov" id="ov-diag">
   <h1><span>Diagnostics <span class="sub" id="dg-site"></span></span>
-    <span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="pill ghost" id="dg-clear">Clear and start over</button><button class="pill" id="dg-export">Export report</button><button class="pill close">Done</button></span></h1>
+    <span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="pill ghost perfbtn">Performance report · گزارش کارایی</button><button class="pill ghost" id="dg-clear">Clear and start over</button><button class="pill" id="dg-export">Export report</button><button class="pill close">Done</button></span></h1>
+  <p class="note" data-perf-st></p>
   <div class="card glass"><h2>This tab</h2><div class="dkp" id="dg-kpi"></div><p class="note" id="dg-env"></p></div>
   <div class="two">
     <div class="card glass"><h2>Other sites this page loads from (not blocked)</h2><div id="dg-tp"></div><p class="note">An ad that still shows almost always comes from one of the top rows.</p></div>
@@ -611,10 +616,11 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
   </div>
 
   <div class="card glass"><h2>Tab sleeping</h2>
+    <div class="row"><div>Lower memory of hidden tabs after<small>Memory target Low: the page trims its caches but keeps running</small></div><span><input class="num" type="number" min="3" data-n="low_after_secs"> s</span></div>
     <div class="row"><div>Freeze hidden tabs after<small>Timers and scripts stop, memory is trimmed</small></div><span><input class="num" type="number" min="5" data-n="sleep_after_secs"> s</span></div>
     <div class="row"><div>Discard hidden tabs after<small>Renderer is closed, only the address is kept</small></div><span><input class="num" type="number" min="30" data-n="discard_after_secs"> s</span></div>
     <div class="row"><div>Live background tabs at most<small>Older ones are discarded first</small></div><input class="num" type="number" min="0" max="20" data-n="max_live_background"></div>
-    <div class="row"><div>Keep pinned tabs in memory<small>They are still frozen</small></div><button class="sw" data-k="keep_pinned_alive"></button></div>
+    <div class="row"><div>Keep pinned tabs awake<small>Never frozen or discarded (chat, music)</small></div><button class="sw" data-k="keep_pinned_alive"></button></div>
     <p class="note">Tabs playing audio and the tabs in split view are never frozen or discarded.</p>
   </div>
 
@@ -642,6 +648,10 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <div class="row"><div>Low memory mode<small>Fewer engine processes, no back-forward page cache. Pictures keep full quality. Restart to apply</small></div><button class="sw" data-k="low_memory"></button></div>
     <div class="row"><div>Disable GPU<small>Only for very old graphics drivers</small></div><button class="sw" data-k="disable_gpu"></button></div>
     <p class="note">Engine changes apply after restarting Lemon.</p>
+  </div>
+
+  <div class="card glass"><h2>Diagnostics · عیب‌یابی</h2>
+    <div class="row"><div>Performance report · گزارش کارایی<small>45 s of memory and CPU per engine process, each tab's state, start/close timings and the log. Saved as one .txt in Downloads; no passwords, cookies, history or bookmarks · ۴۵ ثانیه رم و CPU هر پردازش، وضعیت تب‌ها و زمان باز و بسته شدن؛ در Downloads ذخیره می‌شود</small><small data-perf-st></small></div><button class="pill perfbtn">Start · شروع</button></div>
   </div>
 
   <div class="card glass"><h2>About Lemon</h2>
@@ -1144,9 +1154,39 @@ $("extb").onclick=()=>setOverlay("ext");
 $("splitb").onclick=()=>send({cmd:"split"});
 $("export").onclick=()=>send({cmd:"exportReport"});
 const u=$("url");
-u.onfocus=()=>{editing=true;setTimeout(()=>u.select(),0)};
-u.onblur=()=>{editing=false};
-u.onkeydown=e=>{if(e.key==="Enter"){send({cmd:"navigate",url:u.value});u.blur()}else if(e.key==="Escape"){u.blur();if(S)render(S)}};
+/* ---- address bar suggestions (0.4.1): history by frecency, open tabs and
+   bookmarks; the best site is completed inline like Chrome. The list itself
+   is a small page Lemon draws under the address bar. */
+let oSeq=0,oRows=[],oSel=0,oInline=null,oTyped="",oOpen=false,oInlineOn=false,oNoInline=false,oGeoKey="",oVars=null;
+function omniGeo(){const r=$("addr").getBoundingClientRect();const k=(S&&JSON.stringify(S.settings&&[S.settings.theme,S.settings.accent,S.settings.glass]))||"";
+  if(k!==oGeoKey||!oVars){oGeoKey=k;oVars=cssVars()}return {x:r.left,y:r.bottom+6,w:r.width,vars:oVars.vars,bg:oVars.hex}}
+function omniAsk(){if(!oTyped.trim()){omniClose();return}send(Object.assign({cmd:"omni",q:oTyped,seq:++oSeq},omniGeo()))}
+function omniClose(){oInlineOn=false;if(oOpen||oRows.length){oOpen=false;oRows=[];send({cmd:"omniHide"})}}
+const rowText=r=>r.kind==="search"?oTyped:r.url;
+window.__omni=d=>{if(d.seq!==oSeq||document.activeElement!==u)return;oRows=d.rows||[];oInline=d.inline;oOpen=oRows.length>0;oSel=0;oInlineOn=false;
+  if(!oNoInline&&d.inline&&u.value===d.q&&u.selectionStart===u.value.length){
+    const t=d.q,tl=t.toLowerCase();let c=d.inline.c;if(tl.startsWith("www.")&&!c.startsWith("www."))c="www."+c;
+    if(c.toLowerCase().startsWith(tl)&&c.length>t.length){u.value=t+c.slice(t.length);u.setSelectionRange(t.length,u.value.length);oInlineOn=true}}};
+window.__omniDone=()=>{oOpen=false;oRows=[];oInlineOn=false;u.blur()};
+window.__omniAgain=()=>{if(document.activeElement===u){u.value=oTyped;oNoInline=true;omniAsk()}};
+u.onfocus=()=>{if(!editing){editing=true;setTimeout(()=>u.select(),0)}};
+u.onblur=()=>{setTimeout(()=>{if(!document.hasFocus()||document.activeElement!==u){editing=false;omniClose()}},160)};
+u.addEventListener("input",e=>{oTyped=u.value;oNoInline=!!(e.inputType&&e.inputType.startsWith("delete"));omniAsk()});
+u.onkeydown=e=>{
+  if((e.key==="ArrowDown"||e.key==="ArrowUp")&&oOpen&&oRows.length){e.preventDefault();
+    oSel=(oSel+(e.key==="ArrowDown"?1:-1)+oRows.length)%oRows.length;
+    if(oSel===0){u.value=oTyped;if(oInlineOn&&oInline){const c=oInline.c;u.value=oTyped+c.slice(oTyped.length);u.setSelectionRange(oTyped.length,u.value.length)}}
+    else{u.value=rowText(oRows[oSel]);u.setSelectionRange(u.value.length,u.value.length)}
+    send({cmd:"omniSel",i:oSel});return}
+  if(e.key==="Delete"&&oOpen&&oRows[oSel]&&oRows[oSel].del&&(e.shiftKey||(oSel>0&&u.selectionStart===u.value.length))){e.preventDefault();send({cmd:"omniDel",i:oSel});return}
+  if(e.key==="Enter"){e.preventDefault();
+    if(oOpen&&oSel>0)send({cmd:"omniPick",i:oSel,mid:e.altKey});
+    else if(oInlineOn&&oInline&&u.selectionEnd===u.value.length&&u.value.toLowerCase().replace(/^www\./,"")===oInline.c.toLowerCase().replace(/^www\./,""))send({cmd:"navigate",url:oInline.url});
+    else send({cmd:"navigate",url:u.value});
+    oOpen=false;oRows=[];oInlineOn=false;u.blur();return}
+  if(e.key==="Escape"){e.preventDefault();e.stopPropagation();
+    if(oOpen||oInlineOn){u.value=oTyped;omniClose();return}
+    u.blur();if(S)render(S)}};
 /* ---- keyboard: every shortcut comes from one table (Settings > Keyboard shortcuts) ---- */
 /*__COMBO_JS__*/
 let kPend=null;
@@ -1395,6 +1435,14 @@ window.__monitor=renderMonitor;
 window.__toast=toast;
 window.__toggleSearch=()=>toggleTS();
 window.__focusUrl=()=>u.focus();
+/* ---- performance report (0.4.1) */
+let PERF={state:"idle"};
+document.querySelectorAll(".perfbtn").forEach(b=>b.addEventListener("click",()=>send(PERF.state==="running"?{cmd:"perfCancel"}:{cmd:"perfReport",secs:45})));
+window.__perf=p=>{PERF=p;
+  const t=p.state==="running"?`Collecting\u2026 ${p.left} s left \u00b7 \u062f\u0631 \u062d\u0627\u0644 \u062c\u0645\u0639\u200c\u0622\u0648\u0631\u06cc\u2026 ${p.left} \u062b\u0627\u0646\u06cc\u0647`
+    :p.state==="done"?`Saved \u00b7 \u0630\u062e\u06cc\u0631\u0647 \u0634\u062f: ${p.path}`:p.state==="error"?"Could not save the report \u00b7 \u0630\u062e\u06cc\u0631\u0647 \u0646\u0634\u062f":"";
+  document.querySelectorAll("[data-perf-st]").forEach(e=>e.textContent=t);
+  document.querySelectorAll(".perfbtn").forEach(b=>{if(!b.dataset.l)b.dataset.l=b.textContent;b.textContent=p.state==="running"?"Cancel \u00b7 \u0644\u063a\u0648":b.dataset.l})};
 window.__open=(name,sub)=>setOverlay(name,sub);
 send({cmd:"ready"});
 </script>

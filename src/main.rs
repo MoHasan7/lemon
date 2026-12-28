@@ -12,6 +12,11 @@
 //!               destroyed and only the URL and title are kept
 //!   audio / split view -> never frozen or discarded
 //!
+//! 0.4.1: a hidden tab gets the Low memory target after `low_after_secs`
+//! (before it is suspended, so the renderer still runs to trim), pinned tabs
+//! stay awake when `keep_pinned_alive` is on, and startup / shutdown phases
+//! are timed into lemon.log ([startup] / [shutdown]).
+//!
 //! Also: Brave's ad blocker, a proxy bridge that switches without restart,
 //! .crx install, IDM hand-off, a local usage monitor, vertical tabs, tab
 //! search and split view.
@@ -22,6 +27,8 @@ mod blocker;
 mod crx;
 mod diag;
 mod keys;
+mod omni;
+mod perf;
 mod proxy;
 mod settings;
 mod store;
@@ -125,7 +132,19 @@ const add = el => {
 };
 const flush = () => { timer = 0; if (!qc.length && !qi.length) return; send({t:'cls', c:qc.splice(0, 3000), i:qi.splice(0, 3000)}); if (qc.length || qi.length) timer = setTimeout(flush, 300); };
 const scan = root => { if (!root || seenC.size + seenI.size > 30000) return; add(root); if (root.querySelectorAll) root.querySelectorAll('[id],[class]').forEach(add); if (!timer) timer = setTimeout(flush, 150); };
-new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) scan(n); }).observe(document, {childList:true, subtree:true});
+// 0.4.1: added nodes are queued and scanned in idle time, a few hundred at a
+// time, instead of one querySelectorAll per mutation; the observer stops
+// once the page has shown enough names (pages that rebuild their DOM all the
+// time no longer keep a core busy here).
+let pendN = [], busy = false, mo = null;
+const idle = typeof requestIdleCallback === 'function' ? f => requestIdleCallback(f, {timeout:1500}) : f => setTimeout(f, 300);
+const drain = () => { busy = false; const list = pendN.splice(0, 300); for (const n of list) if (n.isConnected) scan(n);
+  if (seenC.size + seenI.size > 30000) { if (mo) mo.disconnect(); pendN = []; return; }
+  if (pendN.length) { busy = true; idle(drain); } };
+mo = new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) pendN.push(n);
+  if (pendN.length > 4000) pendN = pendN.slice(-4000);
+  if (!busy && pendN.length) { busy = true; idle(drain); } });
+mo.observe(document, {childList:true, subtree:true});
 document.addEventListener('DOMContentLoaded', () => { send({t:'cos'}); scan(document.documentElement); }, {once:true});
 })();"#;
 
@@ -304,6 +323,12 @@ let topHost = location.hostname;
 try { const a = location.ancestorOrigins; if (a && a.length) topHost = new URL(a[a.length - 1]).hostname; } catch (e) {}
 const TOP = site(topHost), HERE = site(location.hostname);
 if (OFF.some(s => site(s) === TOP)) return;
+// 0.4.1: never touch captcha and bot-check frames (Cloudflare Turnstile,
+// hCaptcha, reCAPTCHA). They test that the browser's own functions are
+// untouched; a patched window.open or Function.toString can make them run
+// their checks again and again.
+if (/(^|\.)(challenges\.cloudflare\.com|hcaptcha\.com|recaptcha\.net|arkoselabs\.com|funcaptcha\.com)$/.test(location.hostname)
+  || (/(^|\.)google\.com$/.test(location.hostname) && location.pathname.startsWith('/recaptcha'))) return;
 const SIGNIN = /(^|\.)(google\.com|youtube\.com|facebook\.com|apple\.com|microsoftonline\.com|live\.com|microsoft\.com|github\.com|twitter\.com|x\.com|discord\.com|paypal\.com|stripe\.com|telegram\.org|t\.me|linkedin\.com|whatsapp\.com|reddit\.com|pinterest\.com)$/;
 const mine = h => { const s = site(h); return s === HERE || s === TOP; };
 const httpish = u => u.protocol === 'http:' || u.protocol === 'https:';
@@ -379,8 +404,17 @@ const curBad = () => { const m = window.__lemonBadMap || BADMAP; return [...(m[T
 const isBad = (h, B) => B.some(d => h === d || h.endsWith('.' + d));
 const badHost = u => { const B = curBad(); if (!B.length) return false; try { return isBad(new URL(String(u), location.href).hostname.replace(/^www\./, ''), B); } catch (e) { return false; } };
 // was this call made by a blocked script (anywhere in the call stack)?
-const badCaller = () => { const B = curBad(); if (!B.length) return false; try {
-  for (const m of String(new Error().stack || '').matchAll(/https?:\/\/([^\/\s):]+)/g)) if (isBad(m[1].replace(/^www\./, ''), B)) return true; } catch (e) {} return false; };
+// 0.4.1: cheap first: the running <script> tag; the call stack (slow) only
+// for callbacks, and at most 150 times a second per frame, so a player that
+// inserts nodes all the time does not pay for a stack trace on each one.
+// Within one task (a loop that inserts many nodes) the answer is kept.
+let budT = 0, budN = 0, memo = null;
+const badCaller = () => { if (memo !== null) return memo; const B = curBad(); if (!B.length) return false;
+  const cs = document.currentScript; if (cs && cs.src) { try { return isBad(new URL(cs.src, location.href).hostname.replace(/^www\./, ''), B); } catch (e) {} }
+  const t = Date.now(); if (t - budT > 1000) { budT = t; budN = 0; } if (++budN > 150) return false;
+  let r = false;
+  try { for (const m of String(new Error().stack || '').matchAll(/https?:\/\/([^\/\s):]+)/g)) if (isBad(m[1].replace(/^www\./, ''), B)) { r = true; break; } } catch (e) {}
+  memo = r; queueMicrotask(() => { memo = null; }); return r; };
 const noteBad = u => { try { (window.top || window).postMessage({__lemonPop:3, u:String(u).slice(0, 300), h:location.hostname}, '*'); } catch (e) {} };
 for (const [C, prop] of [[HTMLScriptElement, 'src'], [HTMLIFrameElement, 'src']]) {
   const d = Object.getOwnPropertyDescriptor(C.prototype, prop); if (!d || !d.set) continue;
@@ -392,13 +426,15 @@ for (const [C, prop] of [[HTMLScriptElement, 'src'], [HTMLIFrameElement, 'src']]
 // are simply not inserted.
 for (const [P, name] of [[Node.prototype, 'appendChild'], [Node.prototype, 'insertBefore'], [Element.prototype, 'append'], [Element.prototype, 'prepend'], [Element.prototype, 'insertAdjacentElement'], [Element.prototype, 'after'], [Element.prototype, 'before']]) {
   const orig = P[name]; if (typeof orig !== 'function') continue;
-  P[name] = mask(function () { if (badCaller()) { noteBad('dom:' + name); return name === 'appendChild' || name === 'insertBefore' ? arguments[0] : (name === 'insertAdjacentElement' ? null : undefined); } return orig.apply(this, arguments); }, orig);
+  P[name] = mask(function () { const a0 = name === 'insertAdjacentElement' ? arguments[1] : arguments[0]; if (a0 && (a0.nodeType === 1 || a0.nodeType === 11) && badCaller()) { noteBad('dom:' + name); return name === 'appendChild' || name === 'insertBefore' ? arguments[0] : (name === 'insertAdjacentElement' ? null : undefined); } return orig.apply(this, arguments); }, orig);
 }
 { const sa = Element.prototype.setAttribute;
   Element.prototype.setAttribute = mask(function (n, v) { if ((this instanceof HTMLScriptElement || this instanceof HTMLIFrameElement) && String(n).toLowerCase() === 'src' && badHost(v)) { noteBad(v); return; } return sa.call(this, n, v); }, sa); }
 // frames added by script get the guard at once, so frames[0].open() is covered too
-const patchFrames = n => { try { if (!n || n.nodeType !== 1) return; const list = n.tagName === 'IFRAME' || n.tagName === 'FRAME' ? [n] : n.querySelectorAll ? n.querySelectorAll('iframe,frame') : [];
-  for (const f of list) { try { patch(f.contentWindow); } catch (e) {} } } catch (e) {} };
+const patchFrames = n => { try { if (!n || n.nodeType !== 1) return;
+  if (n.tagName === 'IFRAME' || n.tagName === 'FRAME') { patch(n.contentWindow); return; }
+  if (!n.firstElementChild) return; const l = n.getElementsByTagName('iframe');
+  for (let i = 0; i < l.length; i++) { try { patch(l[i].contentWindow); } catch (e) {} } } catch (e) {} };
 // (frames[n].open right after adding a frame is caught by the engine-level check)
 new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) patchFrames(n); }).observe(document, {childList:true, subtree:true});
 for (const prop of ['contentWindow', 'contentDocument']) {
@@ -457,6 +493,23 @@ enum UserEvent {
     /// a tab's back/forward history changed
     Nav(u64),
     Update(update::Msg),
+    /// the cached ad-block engine from the loader thread: (engine and stale,
+    /// lists changed, ms)
+    EngineLoaded(Box<Opaque<Option<(adblock::Engine, bool)>>>, bool, u64),
+    /// history and usage samples from the loader thread
+    DataLoaded(Box<Opaque<(store::History, telemetry::Store)>>, u64),
+    /// performance report: engine processes with their frames
+    PerfProcs(Vec<perf::ProcRow>),
+    /// performance report: (tab, json of the page's frames)
+    PerfTab(u64, String),
+}
+
+/// Carries a value without Debug through UserEvent.
+pub struct Opaque<T>(pub T);
+impl<T> std::fmt::Debug for Opaque<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("..")
+    }
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -479,6 +532,10 @@ struct Tab {
     page_url: Rc<RefCell<String>>,
     favicon: String,
     hooks: Rc<TabHooks>,
+    /// the memory target is Low (hidden a while); back to Normal when shown
+    low: bool,
+    /// TrySuspend refused (page busy, media...): next try not before this
+    suspend_retry: Option<Instant>,
 }
 
 /// Shared with the tab's engine callbacks.
@@ -492,6 +549,8 @@ pub struct TabHooks {
     /// (url, user initiated, source frame url) of new-window requests, read
     /// by wry's handler which runs a moment later
     pub pending_new: RefCell<Vec<(String, bool, String)>>,
+    /// result of the last TrySuspend: 0 waiting / none, 1 suspended, -1 refused
+    pub suspend: Cell<i8>,
 }
 
 pub fn now_ms() -> u64 {
@@ -609,6 +668,34 @@ struct App {
     upd_busy: bool,
     upd_memo: update::Memo,
     just_updated: bool,
+
+    // ---- 0.4.1
+    /// the cached ad-block engine is still being read: tab pages wait
+    engine_wait: bool,
+    /// the window has been shown (after the chrome's first paint)
+    shown: bool,
+    /// history and usage samples arrived from the loader thread
+    data_loaded: bool,
+    last_hist_save: Instant,
+    /// the Chromium switches the engine started with (for the report)
+    engine_args: String,
+    perf_run: Option<perf::Run>,
+    /// address-bar suggestions: a small page drawn under the address bar
+    omni: Option<WebView>,
+    omni_open: bool,
+    omni_used: Instant,
+    omni_seq: u64,
+    omni_rows_now: Vec<omni::Row>,
+    first_load_logged: bool,
+    close_t0: Option<Instant>,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        if let Some(t0) = self.close_t0 {
+            phase("shutdown", "process ending", t0.elapsed().as_millis() as u64);
+        }
+    }
 }
 
 struct FreedProbe {
@@ -629,6 +716,30 @@ fn idm_path() -> Option<PathBuf> {
     .iter()
     .map(PathBuf::from)
     .find(|p| p.exists())
+}
+
+static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+static PHASES: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+
+/// Milliseconds since Lemon started.
+pub fn since_start() -> u64 {
+    T0.get().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0)
+}
+
+/// One timed step of starting (ms since the process began) or closing (ms
+/// since the X was pressed): written to lemon.log as "[startup] name 123 ms"
+/// and kept for the performance report.
+pub fn phase(kind: &str, name: &str, ms: u64) {
+    log(&format!("[{kind}] {name} {ms} ms"));
+    if let Ok(mut p) = PHASES.lock() {
+        if p.len() < 200 {
+            p.push((format!("{kind}: {name}"), ms));
+        }
+    }
+}
+
+pub fn phases() -> Vec<(String, u64)> {
+    PHASES.lock().map(|p| p.clone()).unwrap_or_default()
 }
 
 /// Append a line to %LOCALAPPDATA%\Lemon\lemon.log (kept small).
@@ -707,6 +818,7 @@ fn use_bundled_runtime() {
 }
 
 fn main() {
+    let _ = T0.set(Instant::now());
     #[cfg(windows)]
     win_crash::install();
     std::panic::set_hook(Box::new(|info| {
@@ -726,6 +838,7 @@ fn main() {
     let settings = Settings::load();
     let session = Session::load();
     let new_window_url = arg("--new-window");
+    phase("startup", "settings and session read", since_start());
 
     // A profile that is already open: join it as another window, with its
     // engine switches and its proxy bridge.
@@ -756,6 +869,9 @@ fn main() {
     let title = if profile.id == "default" { "Lemon".to_string() } else { format!("Lemon - {}", profile.name) };
     let window = WindowBuilder::new()
         .with_title(title)
+        // 0.4.1: the window appears only once the chrome has drawn itself
+        // (see "ready"), not as an empty frame while the engine starts
+        .with_visible(false)
         .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 360.0))
         .with_transparent(true)
@@ -766,6 +882,7 @@ fn main() {
         .build(&event_loop)
         .expect("window");
     let material = apply_material(&window, &settings);
+    phase("startup", "window created (hidden)", since_start());
 
     // ---- the chrome is one transparent WebView under the page views
     let folder = |attempt: u32| {
@@ -822,6 +939,7 @@ fn main() {
         match ui_builder.build_as_child(&window) {
             Ok(v) => {
                 log(&format!("engine started (attempt {attempt})"));
+                phase("startup", "WebView2 engine + chrome view created", since_start());
                 #[cfg(windows)]
                 let _ = win::frame_infos_safe();
                 ui = Some(v);
@@ -870,41 +988,33 @@ fn main() {
         });
     }
 
-    // ---- ad blocker: cached engine now, refresh in the background if stale
+    // ---- ad blocker. 0.4.1: the cached engine (several MB) is read and
+    // decoded on a worker thread; before this it ran on the window's thread
+    // and held up the first paint. The first page waits for it (at most 2.5 s)
+    // so it is still blocked from its first request.
     let engine: Rc<RefCell<Option<adblock::Engine>>> = Rc::new(RefCell::new(None));
-    // also rebuild when a list failed last time (0.3.1 lost EasyList to a
-    // certificate problem)
-    let lists_changed = blocker::lists_changed(&settings.filter_lists)
-        || blocker::last_status().lists.iter().any(|l| !l.ok);
-    let (needs_build, engine_note) = match blocker::load_cached() {
-        Some((e, stale)) => {
-            *engine.borrow_mut() = Some(e);
-            let st = blocker::last_status();
-            (
-                stale || lists_changed,
-                format!(
-                    "cache loaded ({} KB, built {} s ago, {}/{} lists ok){}",
-                    st.engine_kb,
-                    telemetry::now().saturating_sub(st.at),
-                    st.lists.iter().filter(|l| l.ok).count(),
-                    st.lists.len(),
-                    if stale || lists_changed { "; rebuilding with the current lists" } else { "" }
-                ),
-            )
-        }
-        None => (true, "no cache yet; downloading and compiling the lists".to_string()),
-    };
-    if needs_build && !secondary {
-        let lists = settings.filter_lists.clone();
+    {
         let p = proxy.clone();
-        let port = bridge_port;
-        // compiling big filter lists recurses deeply: give the worker a big stack
+        let lists = settings.filter_lists.clone();
         let _ = std::thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(move || {
-            log("adblock: downloading lists");
-            if let Some(bytes) = blocker::build_serialized(&lists, port) {
-                log(&format!("adblock: compiled {} KB", bytes.len() / 1024));
-                let _ = p.send_event(UserEvent::AdblockReady(bytes));
-            }
+            let t = Instant::now();
+            // also rebuild when a list failed last time (0.3.1 lost EasyList to a
+            // certificate problem)
+            let lists_changed = blocker::lists_changed(&lists) || blocker::last_status().lists.iter().any(|l| !l.ok);
+            let cached = blocker::load_cached();
+            let ms = t.elapsed().as_millis() as u64;
+            let _ = p.send_event(UserEvent::EngineLoaded(Box::new(Opaque(cached)), lists_changed, ms));
+        });
+    }
+    // history and the usage monitor's 24 h of samples are read off the
+    // window's thread as well
+    {
+        let p = proxy.clone();
+        std::thread::spawn(move || {
+            let t = Instant::now();
+            let h = store::History::load();
+            let st = telemetry::Store::load();
+            let _ = p.send_event(UserEvent::DataLoaded(Box::new(Opaque((h, st))), t.elapsed().as_millis() as u64));
         });
     }
 
@@ -938,7 +1048,7 @@ fn main() {
         overlay: false,
         popup: None,
         extensions: crx::load_registry(),
-        store: telemetry::Store::load(),
+        store: telemetry::Store { samples: vec![] },
         #[cfg(windows)]
         cpu: Default::default(),
         last_sample: Instant::now(),
@@ -956,7 +1066,7 @@ fn main() {
         bad_tries: 0,
         try_after: Instant::now(),
         bookmarks: store::Bookmarks::load(),
-        history: store::History::load(),
+        history: store::History::default(),
         secondary,
         token,
         closing: false,
@@ -988,9 +1098,25 @@ fn main() {
         upd_busy: false,
         upd_memo: update::Memo::load(),
         just_updated,
+        engine_wait: true,
+        shown: false,
+        data_loaded: false,
+        last_hist_save: Instant::now(),
+        engine_args: String::new(),
+        perf_run: None,
+        omni: None,
+        omni_open: false,
+        omni_used: Instant::now(),
+        omni_seq: 0,
+        omni_rows_now: vec![],
+        first_load_logged: false,
+        close_t0: None,
     };
     app.adblock_on.set_custom_all(&app.settings.custom_hide, &app.settings.custom_block, &app.settings.auto_block);
-    *app.diag.engine.borrow_mut() = engine_note;
+    *app.diag.engine.borrow_mut() = "loading the cached engine".into();
+    app.engine_args = used.1.clone();
+    app.later("engine_wait", 2500);
+    app.later("show", 3000);
 
     // ---- restore the session lazily: only the active tab gets a renderer.
     // A second window starts with just the page it was opened for.
@@ -1031,6 +1157,7 @@ fn main() {
                     }
                 }
                 WindowEvent::Resized(size) => {
+                    app.omni_hide();
                     if size.width == 0 || size.height == 0 {
                         app.on_minimized();
                     } else {
@@ -1168,6 +1295,22 @@ impl App {
         if what == "unsplit" && self.split_closing.take().is_some() {
             self.layout();
         }
+        if what == "engine_wait" && self.engine_wait {
+            log("adblock: cache still loading after 2.5 s; opening pages anyway");
+            self.end_engine_wait();
+        }
+        if what == "show_now" {
+            self.show_window("chrome ready");
+        }
+        if what == "show" {
+            self.show_window("fallback timer (chrome did not report ready)");
+        }
+        if what == "omni_gc" && !self.omni_open && self.omni_used.elapsed() >= Duration::from_secs(55) {
+            self.omni = None;
+        }
+        if what == "perf" {
+            self.perf_step();
+        }
         // the tab menu's page is kept for a quick second use, then freed
         if what == "menu_gc" && !self.menu_open && self.menu_used.elapsed() >= Duration::from_secs(55) {
             self.menu = None;
@@ -1249,7 +1392,7 @@ impl App {
         let (left, right) = self.content_rects();
         let split_idx = self.split.and_then(|id| self.index_of(id));
         let closing = self.split_closing.filter(|(id, _)| self.index_of(*id).is_some_and(|i| i != self.active));
-        for (i, t) in self.tabs.iter().enumerate() {
+        for (i, t) in self.tabs.iter_mut().enumerate() {
             if let Some(v) = &t.view {
                 let mut r = if Some(i) == split_idx { right.unwrap_or(left) } else { left };
                 let mut visible = i == self.active || (Some(i) == split_idx && self.fs.is_none());
@@ -1270,6 +1413,17 @@ impl App {
                 }
                 let _ = v.set_bounds(r);
                 let _ = v.set_visible(visible);
+                // a shown page always runs at the Normal memory target
+                if visible && (t.low || t.frozen) {
+                    #[cfg(windows)]
+                    if t.frozen {
+                        win::thaw(v);
+                    } else {
+                        let _ = win::set_low(v, false);
+                    }
+                    t.low = false;
+                    t.frozen = false;
+                }
             }
         }
         if let Some(p) = &self.popup {
@@ -1423,6 +1577,8 @@ impl App {
         if self.opening_popup {
             hooks.watch_until.set(now_ms() + 15_000);
         }
+        // the first second of a start: the page waits for the ad-block engine
+        let load = load && !self.engine_wait;
         let view = if load { self.build_view(id, &url, page_url.clone(), hooks.clone()) } else { None };
         if let Some(v) = &view {
             let _ = v.set_visible(false);
@@ -1441,6 +1597,8 @@ impl App {
                 page_url,
                 favicon: String::new(),
                 hooks,
+                low: false,
+                suspend_retry: None,
             },
         );
         if insert_at <= self.active && self.tabs.len() > 1 && !activate {
@@ -1463,6 +1621,11 @@ impl App {
     }
 
     fn ensure_view(&mut self, idx: usize) {
+        // the ad-block engine is still being read (first second of a start)
+        if self.engine_wait && self.tabs[idx].view.is_none() {
+            self.tabs[idx].loading = true;
+            return;
+        }
         if self.tabs[idx].view.is_none() {
             let (id, url, pu, hk) = {
                 let t = &self.tabs[idx];
@@ -1479,7 +1642,15 @@ impl App {
                 #[cfg(windows)]
                 win::thaw(v);
                 t.frozen = false;
+                t.low = false;
+            } else if t.low {
+                #[cfg(windows)]
+                {
+                    let _ = win::set_low(v, false);
+                }
+                t.low = false;
             }
+            t.suspend_retry = None;
         }
     }
 
@@ -1609,11 +1780,12 @@ impl App {
     }
 
     fn on_minimized(&mut self) {
+        self.omni_hide();
         #[cfg(windows)]
-        for t in &self.tabs {
+        for t in self.tabs.iter_mut() {
             if let Some(v) = &t.view {
-                use wry::WebViewExtWindows;
-                let _ = v.set_memory_usage_level(wry::MemoryUsageLevel::Low);
+                let _ = win::set_low(v, true);
+                t.low = true;
             }
         }
     }
@@ -1632,35 +1804,69 @@ impl App {
             return false;
         }
         self.apply_external_settings();
-        self.history.save();
+        // 0.4.1: every 30 s instead of every 5 s (each save reads, merges
+        // and rewrites the whole file)
+        if self.data_loaded && now.duration_since(self.last_hist_save) >= Duration::from_secs(30) {
+            self.last_hist_save = now;
+            self.history.save();
+        }
         let s = self.settings.clone();
         let sleep_after = Duration::from_secs(s.sleep_after_secs.max(5));
         let discard_after = Duration::from_secs(s.discard_after_secs.max(30));
         let split_idx = self.split.and_then(|id| self.index_of(id));
 
+        let low_after = Duration::from_secs(s.low_after_secs.max(3));
         for (i, t) in self.tabs.iter_mut().enumerate() {
             if i == self.active || Some(i) == split_idx {
                 continue;
             }
             let Some(v) = &t.view else { continue };
+            // what the last TrySuspend answered
+            match t.hooks.suspend.replace(0) {
+                -1 => {
+                    t.frozen = false;
+                    t.suspend_retry = Some(now + Duration::from_secs(60));
+                    log(&format!("sleep: tab {i} refused to suspend (busy page or media); retry in 60 s"));
+                }
+                _ => {}
+            }
             #[cfg(windows)]
             if win::playing_audio(v) {
                 t.hidden_since = now; // treat audible tabs as just used
+                if t.low {
+                    let _ = win::set_low(v, false);
+                    t.low = false;
+                }
                 continue;
             }
             let hidden = now.duration_since(t.hidden_since);
+            // 0.4.1: pinned tabs (chat, music) stay awake when the setting is on
             let protected = t.pinned && s.keep_pinned_alive;
-            if hidden >= discard_after && !protected {
+            if protected {
+                continue;
+            }
+            if hidden >= discard_after {
                 log(&format!("discard: tab {i}"));
                 t.view = None;
                 t.frozen = false;
+                t.low = false;
                 continue;
             }
-            if !t.frozen && hidden >= sleep_after {
+            // first the Low memory target (the renderer still runs and can
+            // trim), later the suspend
+            if !t.low && hidden >= low_after {
+                #[cfg(windows)]
+                {
+                    let _ = win::set_low(v, true);
+                }
+                t.low = true;
+            }
+            if !t.frozen && hidden >= sleep_after && t.suspend_retry.is_none_or(|r| now >= r) {
                 log(&format!("sleep: tab {i}"));
                 #[cfg(windows)]
-                win::freeze(v);
+                win::freeze(v, t.hooks.clone());
                 t.frozen = true;
+                t.low = true;
             }
         }
 
@@ -1710,7 +1916,13 @@ impl App {
             #[cfg(windows)]
             {
                 win::query_processes(&self.env, self.proxy.clone());
-                let live: Vec<u64> = self.tabs.iter().filter(|t| t.view.is_some() && !t.frozen).map(|t| t.id).collect();
+                // 0.4.1: the DevTools Performance domain (instrumentation in
+                // every page) only where per-process frames are unavailable
+                let live: Vec<u64> = if win::frame_infos_safe() {
+                    vec![]
+                } else {
+                    self.tabs.iter().filter(|t| t.view.is_some() && !t.frozen).map(|t| t.id).collect()
+                };
                 for t in self.tabs.iter().filter(|t| live.contains(&t.id)) {
                     let first = self.perf_on.insert(t.id);
                     win::page_metrics(t.view.as_ref().unwrap(), t.id, first, self.proxy.clone());
@@ -2009,7 +2221,15 @@ impl App {
                     }
                     if done {
                         let title = t.title.clone();
+                        self.history.touch(&url, &title);
+                    } else if !url.is_empty() {
+                        // committed (ContentLoading): this is the visit
+                        let title = t.title.clone();
                         self.history.record(&url, &title);
+                    }
+                    if done && !self.first_load_logged {
+                        self.first_load_logged = true;
+                        phase("startup", "first page finished loading", since_start());
                     }
                     #[cfg(windows)]
                     if let Some(v) = &self.tabs[i].view {
@@ -2139,12 +2359,106 @@ impl App {
             UserEvent::TabPerf(id, json) => self.on_tab_perf(id, &json),
             UserEvent::Later(what) => self.on_later(what),
             UserEvent::Nav(id) => {
+                // pages that change their address without loading (YouTube,
+                // most video sites' players) still count as visits
+                if let Some(i) = self.index_of(id) {
+                    let now_url = self.tabs[i].view.as_ref().and_then(|v| v.url().ok()).unwrap_or_default();
+                    if now_url.starts_with("http") && now_url != self.tabs[i].url {
+                        let title = self.tabs[i].title.clone();
+                        self.tabs[i].url = now_url.clone();
+                        *self.tabs[i].page_url.borrow_mut() = now_url.clone();
+                        self.history.record(&now_url, &title);
+                        self.dirty = true;
+                    }
+                }
                 if self.active_id() == Some(id) {
                     self.push_state();
                 }
             }
             UserEvent::Update(m) => self.on_update(m),
+            UserEvent::EngineLoaded(cached, lists_changed, ms) => self.on_engine_loaded(cached.0, lists_changed, ms),
+            UserEvent::DataLoaded(data, ms) => {
+                let (h, st) = data.0;
+                // pages visited in the first moments are kept on top of the file's
+                let early = std::mem::take(&mut self.history.items);
+                self.history = h;
+                for v in early {
+                    self.history.record(&v.url, &v.title);
+                }
+                let mut st = st;
+                st.samples.append(&mut self.store.samples);
+                self.store = st;
+                self.data_loaded = true;
+                phase("startup", &format!("history + usage samples read ({ms} ms on a worker)"), since_start());
+            }
+            UserEvent::PerfProcs(rows) => self.on_perf_procs(rows),
+            UserEvent::PerfTab(id, json) => {
+                if let Some(r) = self.perf_run.as_mut() {
+                    r.tab_frames.insert(id, json);
+                }
+            }
         }
+    }
+
+    fn on_engine_loaded(&mut self, cached: Option<(adblock::Engine, bool)>, lists_changed: bool, ms: u64) {
+        let (needs_build, note) = match cached {
+            Some((e, stale)) => {
+                if self.engine.borrow().is_none() {
+                    *self.engine.borrow_mut() = Some(e);
+                }
+                let st = blocker::last_status();
+                (
+                    stale || lists_changed,
+                    format!(
+                        "cache loaded in {ms} ms ({} KB, built {} s ago, {}/{} lists ok){}",
+                        st.engine_kb,
+                        telemetry::now().saturating_sub(st.at),
+                        st.lists.iter().filter(|l| l.ok).count(),
+                        st.lists.len(),
+                        if stale || lists_changed { "; rebuilding with the current lists" } else { "" }
+                    ),
+                )
+            }
+            None => (true, "no cache yet; downloading and compiling the lists".to_string()),
+        };
+        *self.diag.engine.borrow_mut() = note;
+        phase("startup", &format!("ad-block engine ready ({ms} ms on a worker)"), since_start());
+        if needs_build && !self.secondary {
+            let lists = self.settings.filter_lists.clone();
+            let p = self.proxy.clone();
+            let port = self.bridge_port;
+            // compiling big filter lists recurses deeply: give the worker a big stack
+            let _ = std::thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(move || {
+                log("adblock: downloading lists");
+                if let Some(bytes) = blocker::build_serialized(&lists, port) {
+                    log(&format!("adblock: compiled {} KB", bytes.len() / 1024));
+                    let _ = p.send_event(UserEvent::AdblockReady(bytes));
+                }
+            });
+        }
+        self.end_engine_wait();
+    }
+
+    /// Tab pages may be created now: build the visible ones.
+    fn end_engine_wait(&mut self) {
+        if !self.engine_wait {
+            return;
+        }
+        self.engine_wait = false;
+        if self.tabs.is_empty() || self.locked {
+            return;
+        }
+        let a = self.active.min(self.tabs.len() - 1);
+        self.ensure_view(a);
+        if let Some(r) = self.split.and_then(|id| self.index_of(id)) {
+            self.ensure_view(r);
+        }
+        self.layout();
+        if let Some(v) = &self.tabs[a].view {
+            let _ = v.focus();
+        }
+        phase("startup", "first tab page created", since_start());
+        self.push_state();
     }
 
     fn on_ui(&mut self, msg: &str) {
@@ -2160,6 +2474,12 @@ impl App {
         if self.locked && !matches!(cmd, "ready" | "unlock" | "chromeH" | "overlay") {
             return;
         }
+        if !cmd.starts_with("omni") && !matches!(cmd, "ready" | "stats" | "chromeH" | "perfState") {
+            self.omni_hide();
+        }
+        if self.on_omni(cmd, &v) || self.on_perf_cmd(cmd, &v) {
+            return;
+        }
         if self.on_ui_v4(cmd, &v) {
             return;
         }
@@ -2170,6 +2490,9 @@ impl App {
             "ready" => {
                 self.push_state();
                 self.push_bookmarks();
+                // the chrome has its state: show the window now, already drawn
+                phase("startup", "chrome ready", since_start());
+                self.later("show_now", 30);
                 if self.just_updated {
                     self.just_updated = false;
                     self.toast(&format!("Lemon is up to date: v{}", update::CURRENT));
@@ -2755,6 +3078,8 @@ impl App {
                 page_url: Rc::new(RefCell::new(t.url.clone())),
                 favicon: t.icon.clone(),
                 hooks: Rc::default(),
+                low: false,
+                suspend_retry: None,
             });
         }
         let idx = session.active.min(self.tabs.len() - 1);
@@ -2763,16 +3088,29 @@ impl App {
     }
 
     /// The window's X. Returns true when the process can end now.
+    /// 0.4.1: the window disappears first; saving and closing the pages
+    /// happen after, out of sight (before, the pages were torn down one by
+    /// one in a visible, frozen window).
     fn on_close(&mut self) -> bool {
+        let t0 = Instant::now();
+        self.close_t0 = Some(t0);
+        let ms = |t: Instant| t.elapsed().as_millis() as u64;
+        self.window.set_visible(false);
+        phase("shutdown", "window hidden", ms(t0));
         if !self.locked {
             self.save_session();
         }
-        self.history.save();
+        if self.data_loaded {
+            self.history.save();
+        }
+        phase("shutdown", "session and history saved", ms(t0));
         if self.secondary {
             store::unregister_window();
+            self.teardown();
             return true;
         }
         if store::other_windows() == 0 {
+            self.teardown();
             return true;
         }
         // other windows of this profile still use our proxy bridge: hide,
@@ -2783,6 +3121,30 @@ impl App {
         self.popup = None;
         self.window.set_visible(false);
         false
+    }
+
+    /// Close every page while the window is hidden, helper views first.
+    fn teardown(&mut self) {
+        let t0 = self.close_t0.unwrap_or_else(Instant::now);
+        self.perf_run = None;
+        self.omni = None;
+        self.menu = None;
+        self.popup = None;
+        let n = self.tabs.iter().filter(|t| t.view.is_some()).count();
+        self.tabs.clear();
+        phase("shutdown", &format!("{n} tab pages closed"), t0.elapsed().as_millis() as u64);
+    }
+
+    /// Show the window once (after the chrome's first paint, or by the
+    /// fallback timer).
+    fn show_window(&mut self, why: &str) {
+        if self.shown || self.closing {
+            return;
+        }
+        self.shown = true;
+        self.window.set_visible(true);
+        self.window.set_focus();
+        phase("startup", &format!("window shown ({why})"), since_start());
     }
 
     /// A new Lemon window. It is its own process that joins this profile's
@@ -4174,13 +4536,56 @@ mod win {
         }
     }
 
-    pub fn freeze(view: &WebView) {
+    pub fn freeze(view: &WebView, hooks: Rc<crate::TabHooks>) {
         let _ = view.set_memory_usage_level(MemoryUsageLevel::Low);
         unsafe {
             if let Ok(w3) = view.webview().cast::<ICoreWebView2_3>() {
-                let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
-                let _ = w3.TrySuspend(&handler);
+                let hk = hooks.clone();
+                let handler = TrySuspendCompletedHandler::create(Box::new(move |hr, ok| {
+                    hk.suspend.set(if hr.is_ok() && ok { 1 } else { -1 });
+                    Ok(())
+                }));
+                if w3.TrySuspend(&handler).is_err() {
+                    hooks.suspend.set(-1);
+                }
             }
+        }
+    }
+
+    /// Memory target Low (hidden a while) or back to Normal.
+    pub fn set_low(view: &WebView, low: bool) -> bool {
+        view.set_memory_usage_level(if low { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal }).is_ok()
+    }
+
+    /// The memory target the engine reports for a page.
+    pub fn memory_level(view: &WebView) -> &'static str {
+        unsafe {
+            if let Ok(w19) = view.webview().cast::<ICoreWebView2_19>() {
+                let mut l = COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL::default();
+                if w19.MemoryUsageTargetLevel(&mut l).is_ok() {
+                    return if l == COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW { "low" } else { "normal" };
+                }
+            }
+        }
+        "unknown"
+    }
+
+    /// Is the page suspended by TrySuspend?
+    pub fn is_suspended(view: &WebView) -> Option<bool> {
+        unsafe {
+            let w3 = view.webview().cast::<ICoreWebView2_3>().ok()?;
+            let mut b = BOOL::default();
+            w3.IsSuspended(&mut b).ok()?;
+            Some(b.as_bool())
+        }
+    }
+
+    /// The WebView2 browser process (root of the engine's process tree).
+    pub fn browser_pid(view: &WebView) -> u32 {
+        unsafe {
+            let mut pid = 0u32;
+            let _ = view.webview().BrowserProcessId(&mut pid);
+            pid
         }
     }
 
@@ -4554,15 +4959,21 @@ mod win {
 
             // ---- scriptlets + hiding rules, registered once per site
             let done: Rc<RefCell<std::collections::HashSet<String>>> = Rc::default();
+            // ids of the scripts registered for this tab's current page, so
+            // they can be taken off again when the tab goes to another site
+            // (0.4.0 kept up to 300 of them, and every one ran in every new
+            // frame of the tab)
+            let ids: Rc<RefCell<Vec<String>>> = Rc::default();
             let register = {
                 let done = done.clone();
+                let ids = ids.clone();
                 let engine = engine.clone();
                 let gate = gate.clone();
                 let page_url = page_url.clone();
                 let proxy = proxy.clone();
                 Rc::new(move |sender: &ICoreWebView2, uri: &str, frame: bool| {
                     let top = if frame { page_url.borrow().clone() } else { uri.to_string() };
-                    if !gate.applies_to(&top) {
+                    if !gate.applies_to(&top) || crate::blocker::is_challenge(uri) {
                         return;
                     }
                     let key = crate::blocker::site_key(uri);
@@ -4571,9 +4982,15 @@ mod win {
                     }
                     done.borrow_mut().insert(key.clone());
                     let custom = gate.custom_css(uri);
-                    let js = engine.borrow().as_ref().and_then(|e| crate::blocker::early_scriptlets(e, uri, &custom));
+                    let js = engine.borrow().as_ref().and_then(|e| crate::blocker::early_scriptlets(e, uri, &custom, frame));
                     if let Some((js, script_bytes, rules)) = js {
-                        let h = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+                        let ids = ids.clone();
+                        let h = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |hr, id| {
+                            if hr.is_ok() && !id.is_empty() {
+                                ids.borrow_mut().push(id);
+                            }
+                            Ok(())
+                        }));
                         let _ = sender.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(js), &h);
                         let _ = proxy.send_event(UserEvent::Diag(
                             id,
@@ -4590,6 +5007,7 @@ mod win {
             let reg = register.clone();
             let hk = hooks.clone();
             let (engine_n, gate_n, page_n) = (engine.clone(), gate.clone(), page_url.clone());
+            let (ids_n, done_n) = (ids.clone(), done.clone());
             let nav = NavigationStartingEventHandler::create(Box::new(move |sender, args| {
                 let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
                 let uri = pwstr(|p| args.Uri(p));
@@ -4627,6 +5045,14 @@ mod win {
                             return Ok(());
                         }
                     }
+                }
+                // a new site in the tab: the old site's frames are gone, so
+                // are the scripts registered for them
+                if cross {
+                    for sid in ids_n.borrow_mut().drain(..) {
+                        let _ = sender.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(sid));
+                    }
+                    done_n.borrow_mut().clear();
                 }
                 reg(&sender, &uri, false);
                 Ok(())

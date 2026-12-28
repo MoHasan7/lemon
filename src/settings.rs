@@ -62,8 +62,12 @@ pub struct Settings {
     pub discard_after_secs: u64,
     /// at most this many hidden tabs keep a live renderer; older ones are discarded first
     pub max_live_background: usize,
-    /// never discard pinned tabs (they are still frozen)
+    /// pinned tabs are never frozen or discarded (chat, music); 0.4.0 still froze them
     pub keep_pinned_alive: bool,
+    /// hidden tab -> memory target Low after this many seconds (0.4.1). It
+    /// comes before freezing, so the renderer is still running to trim.
+    #[serde(default = "low_after")]
+    pub low_after_secs: u64,
 
     // ---- engine (needs restart) ----
     /// tabs of the same site share one renderer process
@@ -136,6 +140,7 @@ impl Default for Settings {
             discard_after_secs: 300,
             max_live_background: 3,
             keep_pinned_alive: true,
+            low_after_secs: 10,
             process_per_site: true,
             lite_js: false,
             disable_gpu: false,
@@ -325,9 +330,11 @@ impl Settings {
         // 0.2.x also passed --enable-low-end-device-mode here. It makes
         // Chromium draw pictures with 16-bit colour (RGBA4444 tiles), which
         // turned video thumbnails blotchy, like a cartoon. Removed in 0.3.0.
-        if self.low_memory {
-            args.push("--renderer-process-limit=4".into());
-        }
+        // 0.4.1: low_memory no longer passes --renderer-process-limit=4. With
+        // site isolation it does not merge different sites; it only made the
+        // engine pack every frame of one site (from all tabs) into one
+        // process, so that process could not be trimmed or suspended while
+        // any tab using that site was visible.
         args.join(" ")
     }
 }
@@ -343,4 +350,8 @@ impl Session {
 
 fn yes() -> bool {
     true
+}
+
+fn low_after() -> u64 {
+    10
 }

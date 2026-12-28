@@ -220,6 +220,13 @@ pub struct Visit {
     pub url: String,
     pub title: String,
     pub t: u64,
+    /// how many times the address was opened (0.4.1; older files read as 1)
+    #[serde(default = "one")]
+    pub n: u32,
+}
+
+fn one() -> u32 {
+    1
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -228,9 +235,22 @@ pub struct History {
     pub items: Vec<Visit>,
     #[serde(skip)]
     pub dirty: bool,
+    /// removed since the last save: kept out of the merge with the file
+    /// (0.4.0 merged them straight back in, so deleting history or clearing
+    /// it did not stick)
+    #[serde(skip)]
+    forget: std::collections::HashSet<String>,
+    /// "clear since" asked for since the last save (unix s; 0 = everything)
+    #[serde(skip)]
+    cleared: Option<u64>,
 }
 
 const HISTORY_MAX: usize = 20_000;
+
+/// The address without its #fragment (a player's #t=120 is the same page).
+fn page_of(url: &str) -> &str {
+    url.split('#').next().unwrap_or(url)
+}
 
 impl History {
     pub fn load() -> Self {
@@ -241,13 +261,24 @@ impl History {
             return;
         }
         // another window of the profile may have written since: keep both
-        let disk: History = read_json(data_dir().join("history.json"));
+        let mut disk: History = read_json(data_dir().join("history.json"));
+        if let Some(since) = self.cleared {
+            disk.items.retain(|v| since != 0 && v.t < since);
+        }
+        if !self.forget.is_empty() {
+            disk.items.retain(|v| !self.forget.contains(&v.url));
+        }
         if !disk.items.is_empty() {
             let mut by_url: std::collections::HashMap<String, Visit> = std::collections::HashMap::new();
             for v in disk.items.into_iter().chain(self.items.drain(..)) {
-                match by_url.get(&v.url) {
-                    Some(old) if old.t > v.t => {}
-                    _ => {
+                match by_url.get_mut(&v.url) {
+                    Some(old) if old.t > v.t => old.n = old.n.max(v.n),
+                    Some(old) => {
+                        let n = old.n.max(v.n);
+                        *old = v;
+                        old.n = n;
+                    }
+                    None => {
                         by_url.insert(v.url.clone(), v);
                     }
                 }
@@ -262,35 +293,59 @@ impl History {
         }
         write_json(data_dir().join("history.json"), self);
         self.dirty = false;
+        self.forget.clear();
+        self.cleared = None;
     }
+    /// A visit: the page was committed in a tab.
     pub fn record(&mut self, url: &str, title: &str) {
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             return;
         }
-        let title = if title.is_empty() {
-            self.items.iter().rev().find(|v| v.url == url).map(|v| v.title.clone()).unwrap_or_default()
-        } else {
-            title.to_string()
-        };
+        let url = page_of(url);
+        self.forget.remove(url);
         if let Some(last) = self.items.last_mut() {
             if last.url == url {
                 last.t = now();
                 if !title.is_empty() {
-                    last.title = title;
+                    last.title = title.to_string();
                 }
                 self.dirty = true;
                 return;
             }
         }
-        self.items.retain(|v| v.url != url);
-        self.items.push(Visit { url: url.to_string(), title, t: now() });
+        let (n, old_title) = match self.items.iter().rposition(|v| v.url == url) {
+            Some(i) => {
+                let v = self.items.remove(i);
+                (v.n.saturating_add(1), v.title)
+            }
+            None => (1, String::new()),
+        };
+        let title = if title.is_empty() { old_title } else { title.to_string() };
+        self.items.push(Visit { url: url.to_string(), title, t: now(), n });
         if self.items.len() > HISTORY_MAX {
             let cut = self.items.len() - HISTORY_MAX;
             self.items.drain(..cut);
         }
         self.dirty = true;
     }
+    /// The page finished loading: newest time and title, not a new visit.
+    pub fn touch(&mut self, url: &str, title: &str) {
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return;
+        }
+        let url = page_of(url);
+        match self.items.iter_mut().rev().take(200).find(|v| v.url == url) {
+            Some(v) => {
+                if !title.is_empty() {
+                    v.title = title.to_string();
+                }
+                self.dirty = true;
+            }
+            None => self.record(url, title),
+        }
+    }
     pub fn set_title(&mut self, url: &str, title: &str) {
+        let url = page_of(url);
         if let Some(v) = self.items.iter_mut().rev().take(50).find(|v| v.url == url) {
             if v.title != title {
                 v.title = title.to_string();
@@ -300,11 +355,22 @@ impl History {
     }
     pub fn delete(&mut self, urls: &[String]) {
         self.items.retain(|v| !urls.contains(&v.url));
+        self.forget.extend(urls.iter().cloned());
         self.dirty = true;
+    }
+    /// Remove every address of one site (address-bar suggestion deleted
+    /// with Shift+Delete on a site row).
+    pub fn delete_host(&mut self, host: &str) {
+        let gone: Vec<String> = self.items.iter().filter(|v| host_part(&v.url) == host).map(|v| v.url.clone()).collect();
+        self.delete(&gone);
     }
     /// 0 clears everything
     pub fn clear_since(&mut self, since: u64) {
         self.items.retain(|v| since != 0 && v.t < since);
+        self.cleared = Some(match self.cleared {
+            Some(c) => c.min(since),
+            None => since,
+        });
         self.dirty = true;
     }
     /// newest first; every word has to appear in the title or address
@@ -322,6 +388,136 @@ impl History {
             })
             .take(limit)
             .collect()
+    }
+}
+
+/// The host of an address, lower case, without www.
+pub fn host_part(url: &str) -> String {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let h = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let h = h.rsplit('@').next().unwrap_or(h);
+    h.to_ascii_lowercase().trim_start_matches("www.").to_string()
+}
+
+/// The address as typed: no scheme, no www.
+pub fn bare(url: &str) -> String {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
+    rest.to_string()
+}
+
+/// Frecency like Firefox's: visits weighted by how recent they are.
+pub fn frecency(n: u32, t: u64, now: u64) -> f64 {
+    let age_days = now.saturating_sub(t) as f64 / 86400.0;
+    let w = if age_days < 1.0 {
+        100.0
+    } else if age_days < 4.0 {
+        70.0
+    } else if age_days < 14.0 {
+        50.0
+    } else if age_days < 31.0 {
+        30.0
+    } else if age_days < 90.0 {
+        10.0
+    } else {
+        3.0
+    };
+    (n.min(1000) as f64).sqrt().max(1.0) * w * (1.0 + (n.min(50) as f64) / 10.0)
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Suggestion {
+    /// history | site | tab | bookmark | search
+    pub kind: &'static str,
+    pub url: String,
+    pub title: String,
+    #[serde(skip)]
+    pub score: f64,
+}
+
+impl History {
+    /// Sites (hosts) by summed frecency of their pages: (host, score,
+    /// origin as last visited, title of its root or most visited page, visits)
+    pub fn sites(&self, now: u64) -> Vec<(String, f64, String, String, u32)> {
+        let mut m: std::collections::HashMap<String, (f64, String, String, u32, u32)> = std::collections::HashMap::new();
+        for v in &self.items {
+            let h = host_part(&v.url);
+            if h.is_empty() {
+                continue;
+            }
+            let f = frecency(v.n, v.t, now);
+            // newest visit decides the scheme and the host as written
+            // (www.bbc.com stays www.bbc.com)
+            let rest = v.url.split("://").nth(1).unwrap_or("");
+            let raw = rest.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
+            let scheme = if v.url.starts_with("https://") { "https" } else { "http" };
+            let origin = format!("{scheme}://{raw}");
+            let e = m.entry(h).or_insert((0.0, origin.clone(), String::new(), 0, 0));
+            e.0 += f;
+            e.3 = e.3.saturating_add(v.n);
+            // the root page's title wins
+            e.1 = origin;
+            let path = bare(&v.url);
+            let root = path.trim_end_matches('/').find('/').is_none();
+            if root || (e.2.is_empty() && v.n >= e.4) {
+                if !v.title.is_empty() {
+                    e.2 = v.title.clone();
+                    e.4 = v.n;
+                }
+            }
+        }
+        m.into_iter().map(|(h, (f, sc, t, n, _))| (h, f, sc, t, n)).collect()
+    }
+
+    /// Address-bar suggestions from history: (inline completion, rows).
+    /// The inline completion is what to add after what was typed, Chrome
+    /// style: a site's host (with "/") or a whole address that starts with
+    /// the typed text.
+    pub fn suggest(&self, q: &str, limit: usize) -> (Option<(String, String)>, Vec<Suggestion>) {
+        let now = now();
+        let ql = norm(q.trim());
+        if ql.is_empty() {
+            return (None, vec![]);
+        }
+        let qb = bare(&ql);
+        let words: Vec<&str> = ql.split_whitespace().collect();
+        let mut rows: Vec<Suggestion> = Vec::new();
+        let mut inline: Option<(String, String, f64)> = None;
+
+        // sites: the typed text is the start of the host (or of a label in it)
+        for (h, f, origin, title, _n) in self.sites(now) {
+            let starts = h.starts_with(&qb);
+            let label = !starts && h.split('.').any(|l| l.starts_with(&qb)) && qb.len() >= 2;
+            if !(starts || label) {
+                continue;
+            }
+            let url = format!("{origin}/");
+            let score = f * if starts { 3.0 } else { 1.2 };
+            if starts && !qb.contains('/') && inline.as_ref().is_none_or(|i| score > i.2) {
+                inline = Some((format!("{h}/"), url.clone(), score));
+            }
+            rows.push(Suggestion { kind: "site", url, title, score });
+        }
+        // pages: the typed text starts the address, or every word is in
+        // the title or address
+        for v in self.items.iter().rev().take(20_000) {
+            let b = norm(&bare(&v.url));
+            let prefix = b.starts_with(&qb);
+            let hay = norm(&format!("{} {}", v.title, v.url));
+            if !(prefix || words.iter().all(|w| hay.contains(w))) {
+                continue;
+            }
+            let f = frecency(v.n, v.t, now) * if prefix { 2.0 } else { 0.8 };
+            if prefix && qb.contains('/') && inline.as_ref().is_none_or(|i| f > i.2) {
+                inline = Some((bare(&v.url), v.url.clone(), f));
+            }
+            rows.push(Suggestion { kind: "history", url: v.url.clone(), title: v.title.clone(), score: f });
+        }
+        rows.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        let mut seen = std::collections::HashSet::new();
+        rows.retain(|r| seen.insert(r.url.trim_end_matches('/').to_string()));
+        rows.truncate(limit);
+        (inline.map(|(c, u, _)| (c, u)), rows)
     }
 }
 
