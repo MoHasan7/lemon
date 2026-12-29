@@ -38,6 +38,34 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "..\target\release\lemon.exe"; DestDir: "{app}"; Flags: ignoreversion
 
+[Registry]
+; 0.4.3: Lemon as a browser for this user (Settings > Default apps lists it;
+; Windows lets only the user pick the default). Removed on uninstall.
+Root: HKCU; Subkey: "Software\Classes\LemonHTML"; ValueType: string; ValueName: ""; ValueData: "Lemon HTML Document"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LemonHTML\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\lemon.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LemonHTML\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\lemon.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\LemonURL"; ValueType: string; ValueName: ""; ValueData: "Lemon URL"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LemonURL"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\LemonURL\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\lemon.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LemonURL\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\lemon.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lemon"; ValueType: string; ValueName: ""; ValueData: "Lemon"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lemon\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\lemon.exe,0"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lemon\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\lemon.exe"""
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lemon\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Lemon"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lemon\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Lemon, a light browser"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lemon\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\lemon.exe,0"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lemon\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "LemonURL"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lemon\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "LemonURL"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lemon\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "LemonHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lemon\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "LemonHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lemon\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "LemonHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lemon\Capabilities\FileAssociations"; ValueType: string; ValueName: ".svg"; ValueData: "LemonHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lemon\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webp"; ValueData: "LemonHTML"
+Root: HKCU; Subkey: "Software\Classes\.htm\OpenWithProgids"; ValueType: string; ValueName: "LemonHTML"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueName: "LemonHTML"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "LemonHTML"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Lemon"; ValueData: "Software\Clients\StartMenuInternet\Lemon\Capabilities"; Flags: uninsdeletevalue
+
 [Icons]
 Name: "{autoprograms}\Lemon"; Filename: "{app}\lemon.exe"
 Name: "{autodesktop}\Lemon"; Filename: "{app}\lemon.exe"; Tasks: desktopicon

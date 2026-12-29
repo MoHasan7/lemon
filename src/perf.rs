@@ -66,6 +66,8 @@ pub struct Run {
     pub tab_metrics: HashMap<u64, serde_json::Value>,
 }
 
+static CHROME: std::sync::Mutex<serde_json::Value> = std::sync::Mutex::new(serde_json::Value::Null);
+
 fn r1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
@@ -98,6 +100,12 @@ impl App {
             "perfReport" => {
                 if self.perf_run.is_some() {
                     return true;
+                }
+                // 0.4.3: what the chrome page itself reports: the GPU the
+                // engine draws with (WebGL's unmasked renderer: Intel or
+                // NVIDIA) and how many animations run in the chrome now
+                if let Ok(mut c) = CHROME.lock() {
+                    *c = v["chrome"].clone();
                 }
                 let secs = v["secs"].as_u64().unwrap_or(45).clamp(10, 120);
                 log(&format!("[perf] report started ({secs} s)"));
@@ -401,6 +409,20 @@ impl App {
                 o.insert("glass_setting".into(), serde_json::json!(self.settings.glass));
                 o.insert("glass_auto".into(), serde_json::json!(self.settings.glass_auto));
                 o.insert("disable_gpu".into(), serde_json::json!(self.settings.disable_gpu));
+                o.insert("gpu_pref".into(), serde_json::json!(self.settings.gpu_pref));
+                let chrome = CHROME.lock().map(|c| c.clone()).unwrap_or_default();
+                o.insert("engine_gpu_webgl".into(), chrome["gl"].clone());
+                o.insert("chrome_animations_running".into(), chrome["anims"].clone());
+                o.insert(
+                    "composition".into(),
+                    serde_json::json!({
+                        "page_hosting": "windowed: every page is its own child window (WebView2 HWND hosting, no DirectComposition visual tree)",
+                        "window_transparent": self.win_build == 0 || self.win_build >= 22000,
+                        "chrome_view_transparent": self.material == "mica",
+                        "page_background": "opaque, theme colour",
+                        "page_views_alive": self.tabs.iter().filter(|t| t.view.is_some()).count(),
+                    }),
+                );
             }
             g
         };
@@ -494,7 +516,11 @@ impl App {
         }
         pr(&mut txt, String::new());
         pr(&mut txt, "== Graphics ==".into());
+        pr(&mut txt, format!("Engine draws with: {}", gpu["engine_gpu_webgl"].as_str().unwrap_or("unknown")));
+        pr(&mut txt, format!("Chrome (toolbar) animations running while the report started: {}", gpu["chrome_animations_running"]));
+        pr(&mut txt, format!("Composition: {}", gpu["composition"]));
         pr(&mut txt, serde_json::to_string(&gpu).unwrap_or_default());
+        pr(&mut txt, "How to compare with Chrome fairly: same page, same state (one tab, nothing else open in either browser, the page idle for 30 s), the window the same size and visible, then Task Manager > Details with the columns CPU, Memory (private working set), GPU and GPU engine. Lemon's engine is msedgewebview2.exe; add up its processes (Task Manager's Lemon group). Chrome: add up chrome.exe. GPU engine shows which adapter each process uses (GPU 0 = Intel, GPU 1 = NVIDIA on most hybrid laptops). Compare the GPU process to Chrome's GPU process, the page's renderer to Chrome's renderer for the same site.".into());
         pr(&mut txt, String::new());
         pr(&mut txt, "== Engine events (process failures, downloads, hangs) ==".into());
         if engine_events.is_empty() {

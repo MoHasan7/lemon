@@ -192,7 +192,7 @@ div.chip:has(#pxmode){padding:0 5px}
 /* ---------- overlays (content is hidden while one is open) ---------- */
 .ov{display:none;position:fixed;inset:0;padding:22px clamp(14px,3vw,34px);overflow:auto;overflow-x:hidden;background:var(--bg)}
 .ov>*{max-width:980px;margin-left:auto;margin-right:auto}
-body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="diag"] #ov-diag,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield,body[data-ov="library"] #ov-library,body[data-ov="profiles"] #ov-profiles,body[data-ov="lock"] #ov-lock,body[data-ov="update"] #ov-update,body[data-ov="perf"] #ov-perf{display:block}
+body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="diag"] #ov-diag,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield,body[data-ov="library"] #ov-library,body[data-ov="profiles"] #ov-profiles,body[data-ov="lock"] #ov-lock,body[data-ov="update"] #ov-update,body[data-ov="perf"] #ov-perf,body[data-ov="downloads"] #ov-downloads{display:block}
 body[data-ov] #chrome{visibility:hidden}
 h1{font-size:clamp(24px,3.2vw,34px);font-weight:800;letter-spacing:-.5px;margin-bottom:18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;min-width:0}
 h1>span{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-width:0}
@@ -393,6 +393,50 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
 .kconf{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--berry) 14%,transparent);font-size:12.5px}
 .kconf.hint{background:var(--surface2)}
 .kconf .grow{flex:1}
+/* ---------- 0.4.3 ---------- */
+/* GPU: the loading dot pulses a few times only (a page that never reports
+   "loaded" kept the chrome compositing at 60 fps), and nothing animates
+   while the window is hidden or minimized */
+.dot.loading{animation:p 1s 6}
+html.hid *{animation-play-state:paused!important}
+/* downloads button with a progress ring */
+#dlb{display:none;position:relative}#dlb.on{display:grid}
+#dlb .ring{position:absolute;inset:3px;transform:rotate(-90deg)}
+#dlb .ring circle{fill:none;stroke-width:2.4}
+#dlb .ring .bg{stroke:var(--hair)}#dlb .ring .fg{stroke:var(--accent);stroke-linecap:round;transition:stroke-dashoffset .3s}
+#dlb.live svg.ic{color:var(--accent)}
+#dlb .badge{position:absolute;right:1px;top:1px;min-width:14px;height:14px;border-radius:7px;background:var(--accent);color:var(--on-accent);font:700 9.5px/14px var(--font);text-align:center;padding:0 3px;display:none}
+#dlb.done .badge{display:block}
+/* zoom chip in the address bar */
+#zoomb{display:none;align-items:center;height:24px;border-radius:8px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--hair);font-size:11.5px;font-weight:700;flex:0 0 auto;overflow:hidden}
+#zoomb.on{display:flex}
+#zoomb button{height:24px;padding:0 7px;color:var(--muted)}#zoomb button:hover{background:var(--hi);color:var(--text)}
+#zoomb #zv{color:var(--text);font-variant-numeric:tabular-nums;padding:0 4px}
+/* downloads page */
+.dlrow{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:12px 4px;border-top:1px solid var(--line)}
+.dlrow:first-child{border-top:0}
+.dlrow .ext{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;font:800 10.5px var(--font);letter-spacing:.4px;background:var(--surface2);color:var(--accent);box-shadow:inset 0 0 0 1px var(--hair);grid-row:1 / span 2;padding:0;border:0;text-transform:uppercase}
+.dlrow .nm{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dlrow .nm.gone{text-decoration:line-through;color:var(--muted)}
+.dlrow .st{grid-column:2;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dlrow .st.bad{color:var(--berry)}
+.dlrow .acts{grid-row:1 / span 2;grid-column:3;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.dlrow .acts button{height:28px;padding:0 10px;border-radius:9px;background:var(--surface2);font-size:12px;font-weight:600}
+.dlrow .acts button:hover{filter:brightness(1.25)}
+.dlrow .acts button.x2{width:28px;padding:0;color:var(--muted)}
+.dlbar{grid-column:2;height:5px;border-radius:99px;background:var(--surface2);overflow:hidden}
+.dlbar i{display:block;height:100%;background:linear-gradient(90deg,var(--lemon),var(--accent));border-radius:inherit;transition:width .3s}
+.dlbar.ind i{width:30%!important;animation:ind 1.2s ease-in-out 8}@keyframes ind{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
+.dlbar.paused i{background:var(--muted)}
+.pathbox{font:12px ui-monospace,Consolas,monospace;color:var(--text);opacity:.85;word-break:break-all;display:block;margin-top:3px}
+.permrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px 12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.permrow:first-child{border-top:0}.permrow .o{font:12px ui-monospace,Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chk{display:inline-flex;align-items:center;gap:6px;margin:4px 14px 4px 0}
+.tab.drag{opacity:.55}.tab.dropl{box-shadow:inset 3px 0 0 var(--accent)}.tab.dropr{box-shadow:inset -3px 0 0 var(--accent)}
+/* Persian: the panels read right to left; the tab strip and toolbar keep their place */
+html.fa .ov,html.fa .toast,html.fa #stats,html.fa #tsearch{direction:rtl;font-family:"Segoe UI","Tahoma",var(--font)}
+html.fa .ov .txt,html.fa .ov .num,html.fa .pathbox,html.fa .permrow .o,html.fa .kbd,html.fa pre{direction:ltr}
+html.fa .ov .row small{text-align:right}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
@@ -403,7 +447,7 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <button class="ib" id="back" title="Back (Alt+Left)" disabled><svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 18l-6-6 6-6"/></svg></button>
     <button class="ib" id="fwd" title="Forward (Alt+Right)" disabled><svg viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></button>
     <button class="ib" id="rel" title="Reload (F5)"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg></button>
-    <div id="addr" class="glass"><span id="lock">&#x1f512;</span><input id="url" spellcheck="false" placeholder="Search or enter address"><button id="star" title="Bookmark this page (Ctrl+D)">&#x2606;</button></div>
+    <div id="addr" class="glass"><span id="lock">&#x1f512;</span><input id="url" spellcheck="false" placeholder="Search or enter address"><span id="zoomb" title="Zoom for this site (Ctrl + / Ctrl - / Ctrl 0)"><button id="zm">&minus;</button><button id="zv" title="Back to 100%">100%</button><button id="zp">+</button></span><button id="star" title="Bookmark this page (Ctrl+D)">&#x2606;</button></div>
     <div class="chip glass" title="Proxy: click the mode to switch, type a port and press Enter">
       <button id="pxmode">Direct</button><input id="pxport" inputmode="numeric" maxlength="5">
     </div>
@@ -413,6 +457,7 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <button class="ib" id="srch" title="Search tabs (Ctrl+Shift+A)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></button>
     <button class="ib" id="libb" title="Bookmarks and history (Ctrl+H)"><svg viewBox="0 0 24 24"><path d="M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v15.5l-6.5-4-6.5 4V5A1.5 1.5 0 0 1 7 3.5z"/></svg></button>
     <button class="ib" id="extb" title="Extensions"><svg viewBox="0 0 24 24"><path d="M10 4.5a2 2 0 1 1 4 0V6h3a1.5 1.5 0 0 1 1.5 1.5v3H17a2 2 0 1 0 0 4h1.5v3A1.5 1.5 0 0 1 17 19h-3v-1.5a2 2 0 1 0-4 0V19H7a1.5 1.5 0 0 1-1.5-1.5v-3H7a2 2 0 1 0 0-4H5.5v-3A1.5 1.5 0 0 1 7 6h3z"/></svg></button>
+    <button class="ib" id="dlb" title="Downloads (Ctrl+J)"><svg class="ring" viewBox="0 0 28 28"><circle class="bg" cx="14" cy="14" r="12"/><circle class="fg" cx="14" cy="14" r="12" stroke-dasharray="75.4" stroke-dashoffset="75.4"/></svg><svg class="ic" viewBox="0 0 24 24"><path d="M12 4.5v10.5"/><path d="M7.5 11l4.5 4.5 4.5-4.5"/><path d="M5.5 19.5h13"/></svg><span class="badge" id="dlbn"></span></button>
     <button class="ib" id="mon" title="Monitor (Shift+Esc)"><svg viewBox="0 0 24 24"><path d="M4 19.5h16"/><path d="M6.5 15.5l3.5-4.5 3 2.5 4.5-6.5"/></svg></button>
     <button class="ib" id="gear" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
     <button id="updb" title="A new Lemon is ready: click for what is new"><svg viewBox="0 0 24 24"><path d="M12 19V6"/><path d="M6.5 11.5L12 6l5.5 5.5"/></svg><span id="updv"></span></button>
@@ -472,6 +517,7 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
       <button class="pill sm ghost" data-hclear="86400">Clear last 24 h</button>
       <button class="pill sm warn" data-hclear="0">Clear all</button>
     </div>
+    <div id="closedbox" style="display:none"><div class="day">Recently closed</div><div id="closedlist"></div><div class="day">History</div></div>
     <div id="hlist"></div>
   </div>
 </div>
@@ -587,10 +633,20 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <div class="card glass"><h2>Most RAM</h2><div class="lst" id="topram"></div></div>
     <div class="card glass"><h2>Most CPU</h2><div class="lst" id="topcpu"></div></div>
   </div>
-  <p class="note">Everything here stays on this PC. Tabs of the same site share one process, so they share its memory.</p>
+  <p class="note">Everything here stays on this PC.</p>
 </div>
 
 <!-- settings -->
+<div class="ov" id="ov-downloads">
+  <h1><span>Downloads</span>
+    <span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="pill ghost" id="dl-folder">Open downloads folder</button><button class="pill ghost" id="dl-engine" title="The engine's own list: keep or discard a file SmartScreen blocked">Blocked files</button><button class="pill ghost" id="dl-clear">Clear list</button><button class="pill close">Done</button></span></h1>
+  <div class="card glass">
+    <div class="tools"><input class="txt" id="dl-q" placeholder="Search downloads" spellcheck="false"><button class="pill sm ghost" id="dl-settings">Download settings</button></div>
+    <p class="note" id="dl-where" style="margin:0 0 6px"></p>
+    <div id="dllist"></div>
+  </div>
+</div>
+
 <div class="ov" id="ov-settings">
   <h1><span>Lemon<span style="color:var(--accent)">.</span></span><button class="pill close">Done</button></h1>
 
@@ -605,10 +661,17 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <div class="row"><div>Videos go truly full screen<small>On: a video's full-screen button fills the whole screen and hides Lemon. Off: it fills only the window, like Firefox. F11 puts the whole browser in full screen</small></div><button class="sw" data-k="video_full_screen"></button></div>
   </div>
 
+  <div class="card glass" id="langcard"><h2>Language and start</h2>
+    <div class="row"><div>Language · زبان<small>Menus and panels of Lemon. Automatic follows the Windows display language</small></div>
+      <select id="lang"><option value="auto">Automatic</option><option value="en">English</option><option value="fa">فارسی</option></select></div>
+    <div class="row"><div>When Lemon starts</div><div class="seg" id="startup"><button data-su="restore">Continue where you left off</button><button data-su="home">Open the home page</button></div></div>
+    <div class="row"><div>Home page<small>New tabs and the home page open this address</small></div><span style="display:flex;gap:8px;flex-wrap:wrap"><input class="txt" id="home" spellcheck="false"><button class="pill sm ghost" id="home-eng">Search engine's page</button></span></div>
+  </div>
+
   <div class="card glass"><h2>Tabs and windows</h2>
     <div class="row"><div>Switch to tabs opened from links<small>Off: middle click, Ctrl+click and "Open link in new tab" open in the background, like Chrome. Shift+Ctrl+click always opens in front</small></div><button class="sw" data-k="switch_to_new_tabs"></button></div>
     <div class="row"><div>Show the bookmarks bar<small>Ctrl+Shift+B</small></div><button class="sw" data-k="show_bookmarks_bar"></button></div>
-    <p class="note">Right-click a link for new tab, new tab in front, new window. Right-click a tab for its menu: reload, duplicate, pin, mute, close others and more.</p>
+    <p class="note">Right-click a link for new tab, new tab in front, new window. Right-click a tab for its menu: reload, duplicate, pin, mute, close others and more. Drag a tab to move it.</p>
   </div>
 
   <div class="card glass" id="keycard"><h2>Keyboard shortcuts</h2>
@@ -634,8 +697,12 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <p class="note">Tabs playing audio and the tabs in split view are never frozen or discarded.</p>
   </div>
 
-  <div class="card glass"><h2>Downloads</h2>
+  <div class="card glass" id="dlcard"><h2>Downloads</h2>
+    <div class="row"><div>Save files to<small class="pathbox" id="dl-path"></small></div><span style="display:flex;gap:8px"><button class="pill sm" id="dl-change">Change…</button><button class="pill sm ghost" id="dl-reset">Windows Downloads</button></span></div>
+    <div class="row"><div>Ask where to save each file<small>A Save As dialog for every download, opened in the folder above (or the last folder, below) with the file's own name</small></div><button class="sw" data-k="download_ask"></button></div>
+    <div class="row"><div>Remember the last folder I used<small>With asking on: the dialog opens in the last folder you picked. With asking off: files go to the last folder you picked in a Save As dialog. Both can be on together</small><small class="pathbox" id="dl-last"></small></div><button class="sw" data-k="download_remember"></button></div>
     <div class="row"><div>Send downloads to IDM<small id="idmnote"></small></div><button class="sw" data-k="idm"></button></div>
+    <p class="note" id="idm-warn">While IDM is on and installed, IDM takes web downloads and saves them with its own settings: the folder and ask options above apply only to what IDM does not take (files made by the page, such as AI Studio's zip export).</p>
   </div>
 
   <div class="card glass"><h2>Privacy</h2>
@@ -643,19 +710,49 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <div class="row"><div>Hide ad leftovers on pages</div><button class="sw" data-k="cosmetic_filtering"></button></div>
     <div class="row"><div>Block pop-ups and pop-unders<small>A window may open only right after you click a real link or button</small></div><button class="sw" data-k="block_popups"></button></div>
     <div class="row"><div>Usage monitor<small>Samples RAM and CPU every 30 s, kept 24 h on this PC</small></div><button class="sw" data-k="telemetry"></button></div>
+    <div class="row"><div>Offer to save passwords<small>The engine's own password manager fills them back in on the same site</small></div><button class="sw" data-k="password_autosave"></button></div>
+    <div class="row"><div>Fill forms automatically<small>Names, addresses and other form entries the engine remembered</small></div><button class="sw" data-k="autofill"></button></div>
     <div class="row"><div>Search engine</div>
       <select id="search">
         <option value="https://duckduckgo.com/?q=%s">DuckDuckGo</option>
         <option value="https://www.google.com/search?q=%s">Google</option>
         <option value="https://search.brave.com/search?q=%s">Brave Search</option>
         <option value="https://www.bing.com/search?q=%s">Bing</option>
+        <option value="https://www.startpage.com/do/search?q=%s">Startpage</option>
+        <option value="https://www.ecosia.org/search?q=%s">Ecosia</option>
+        <option value="custom">Custom…</option>
       </select></div>
+    <div class="row" id="custrow" style="display:none"><div>Custom search address<small>Put %s where the words go, for example https://example.com/?q=%s</small></div><input class="txt" id="custurl" spellcheck="false"></div>
+  </div>
+
+  <div class="card glass" id="permcard"><h2>Site permissions</h2>
+    <p class="note" style="margin:0 0 8px">Sites ask for the camera, microphone, location or notifications with the engine's own prompt. What you answered is listed here; reset a site to be asked again.</p>
+    <div id="permlist"><button class="pill sm ghost" id="perm-load">Show sites</button></div>
+  </div>
+
+  <div class="card glass" id="clearcard"><h2>Clear browsing data</h2>
+    <div class="row"><div>Time range</div><select id="cl-range"><option value="3600">Last hour</option><option value="86400">Last 24 hours</option><option value="604800">Last 7 days</option><option value="2419200">Last 4 weeks</option><option value="0" selected>All time</option></select></div>
+    <div style="padding:8px 0">
+      <label class="chk"><input type="checkbox" data-cl="history" checked> History</label>
+      <label class="chk"><input type="checkbox" data-cl="cookies" checked> Cookies and site data</label>
+      <label class="chk"><input type="checkbox" data-cl="cache" checked> Cached images and files</label>
+      <label class="chk"><input type="checkbox" data-cl="downloads"> Download history</label>
+      <label class="chk"><input type="checkbox" data-cl="passwords"> Saved passwords</label>
+      <label class="chk"><input type="checkbox" data-cl="autofill"> Form data</label>
+    </div>
+    <div class="row"><div>Cookies and site data sign you out of most sites<small>Downloaded files stay on disk</small></div><button class="pill warn" id="cl-go">Clear data</button></div>
+  </div>
+
+  <div class="card glass" id="defcard"><h2>Default browser</h2>
+    <div class="row"><div>Open links from other apps in Lemon<small>Registers Lemon for web links and .html / .pdf files for your Windows user, then opens Windows Default apps, where you pick Lemon (Windows lets only you choose). Links from other apps open as a new tab in the running Lemon</small></div><button class="pill" id="def-go">Make Lemon the default</button></div>
   </div>
 
   <div class="card glass"><h2>Engine</h2>
-    <div class="row"><div>One process per site<small>Tabs of the same site share memory</small></div><button class="sw" data-k="process_per_site"></button></div>
+    <div class="row"><div>One process per site<small>Off by default since 0.4.3. On: every page of one site (all google.com pages, for example) shares ONE engine process, so one heavy page can run that process out of memory and take the others with it</small></div><button class="sw" data-k="process_per_site"></button></div>
     <div class="row"><div>Lite JavaScript<small>Less memory, heavy web apps get slower</small></div><button class="sw" data-k="lite_js"></button></div>
-    <div class="row"><div>Low memory mode<small>No back-forward page cache, no spare engine process, V8 tuned for size (--optimize-for-size, as Chromium does on low-end devices). Pictures keep full quality. Restart to apply</small></div><button class="sw" data-k="low_memory"></button></div>
+    <div class="row"><div>Low memory mode<small>No back-forward page cache, no spare engine process. Pages' JavaScript runs untouched (0.4.3 removed the V8 size flag). Restart to apply</small></div><button class="sw" data-k="low_memory"></button></div>
+    <div class="row"><div>Graphics processor<small>Laptops with two GPUs: Automatic lets Windows pick (usually the power-saving one, like Chrome). High performance asks the engine for the discrete GPU: more power, rarely faster for web pages. Restart to apply</small></div><select id="gpu"><option value="auto">Automatic</option><option value="high">High performance</option></select></div>
+    <div class="row"><div>Developer tools<small>F12, Ctrl+Shift+I and "Inspect" in the page menu; Ctrl+U shows the page source</small></div><button class="sw" data-k="devtools"></button></div>
     <div class="row"><div>Disable GPU<small>Only for very old graphics drivers</small></div><button class="sw" data-k="disable_gpu"></button></div>
     <p class="note">Engine changes apply after restarting Lemon.</p>
   </div>
@@ -1139,7 +1236,7 @@ document.addEventListener("auxclick",e=>{const t=e.target.closest(".tab");if(t&&
 document.addEventListener("contextmenu",e=>{const t=e.target.closest(".tab");e.preventDefault();if(t)tabMenu(+t.dataset.id,e.clientX,e.clientY)});
 $("radius").oninput=e=>set({radius:+e.target.value});
 $("glass").oninput=e=>set({glass:+e.target.value});
-const pickEngine=()=>{const v=$("search").value;if(S&&v&&v!==S.settings.search_url)set({search_url:v})};
+const pickEngine=()=>{const v=$("search").value;$("custrow").style.display=v==="custom"?"":"none";if(v==="custom"){if(!$("custurl").value)$("custurl").value=S?S.settings.search_url:"";return}if(S&&v&&v!==S.settings.search_url)set({search_url:v})};
 $("search").onchange=pickEngine;$("search").oninput=pickEngine;
 document.querySelectorAll("[data-n]").forEach(i=>i.onchange=()=>set({[i.dataset.n]:Math.max(+i.min||0,+i.value||0)}));
 $("p-mode").onchange=e=>setProxy({mode:e.target.value});
@@ -1315,23 +1412,23 @@ function tabMenu(id,x,y){
   const web=/^https?:/i.test(t.url||"");const others=S.tabs.filter((o,j)=>j!==i&&!o.pinned).length;
   const right=S.tabs.filter((o,j)=>j>i&&!o.pinned).length,left=S.tabs.filter((o,j)=>j<i&&!o.pinned).length;
   const items=[
-    {act:"new_right",label:"New tab to the right",icon:svgI("plus")},
+    {act:"new_right",label:T("New tab to the right"),icon:svgI("plus")},
     {sep:1},
-    {act:"reload",label:"Reload",icon:svgI("reload"),key:keyOf("reload")},
-    {act:"duplicate",label:"Duplicate",icon:svgI("dup"),key:keyOf("duplicate_tab")},
-    {act:"pin",label:t.pinned?"Unpin":"Pin",icon:svgI("pin"),key:keyOf("pin_tab")},
-    {act:"mute",label:t.muted?"Unmute site":"Mute site",icon:svgI(t.muted?"sound":"mute"),key:keyOf("mute_tab"),off:!web},
+    {act:"reload",label:T("Reload"),icon:svgI("reload"),key:keyOf("reload")},
+    {act:"duplicate",label:T("Duplicate"),icon:svgI("dup"),key:keyOf("duplicate_tab")},
+    {act:"pin",label:T(t.pinned?"Unpin":"Pin"),icon:svgI("pin"),key:keyOf("pin_tab")},
+    {act:"mute",label:T(t.muted?"Unmute site":"Mute site"),icon:svgI(t.muted?"sound":"mute"),key:keyOf("mute_tab"),off:!web},
     {sep:1},
-    {act:"copy",label:"Copy link",icon:svgI("link"),off:!web},
-    {act:"bookmark",label:"Add to bookmarks",icon:svgI("star"),off:!web},
-    {act:"window",label:"Move to new window",icon:svgI("win"),off:!web},
+    {act:"copy",label:T("Copy link"),icon:svgI("link"),off:!web},
+    {act:"bookmark",label:T("Add to bookmarks"),icon:svgI("star"),off:!web},
+    {act:"window",label:T("Move to new window"),icon:svgI("win"),off:!web},
     {sep:1},
-    {act:"close",label:"Close",icon:svgI("x"),key:keyOf("close_tab"),danger:1},
-    {act:"others",label:"Close other tabs",icon:svgI("others"),key:keyOf("close_other_tabs"),off:!others,danger:1},
-    {act:"right",label:"Close tabs to the right",icon:svgI("right"),off:!right,danger:1},
-    {act:"left",label:"Close tabs to the left",icon:svgI("left"),off:!left,danger:1},
+    {act:"close",label:T("Close"),icon:svgI("x"),key:keyOf("close_tab"),danger:1},
+    {act:"others",label:T("Close other tabs"),icon:svgI("others"),key:keyOf("close_other_tabs"),off:!others,danger:1},
+    {act:"right",label:T("Close tabs to the right"),icon:svgI("right"),off:!right,danger:1},
+    {act:"left",label:T("Close tabs to the left"),icon:svgI("left"),off:!left,danger:1},
     {sep:1},
-    {act:"reopen",label:"Reopen closed tab",icon:svgI("undo"),key:keyOf("reopen_tab"),off:!S.closed_n},
+    {act:"reopen",label:T("Reopen closed tab"),icon:svgI("undo"),key:keyOf("reopen_tab"),off:!S.closed_n},
   ];
   const w=264,h=12+items.reduce((n,it)=>n+(it.sep?9:30),0);
   const W=innerWidth,H=innerHeight;
@@ -1447,7 +1544,7 @@ window.__toggleSearch=()=>toggleTS();
 window.__focusUrl=()=>u.focus();
 /* ---- performance report (0.4.1) */
 let PERF={state:"idle"};
-document.querySelectorAll(".perfbtn").forEach(b=>b.addEventListener("click",()=>send(PERF.state==="running"?{cmd:"perfCancel"}:{cmd:"perfReport",secs:45})));
+document.querySelectorAll(".perfbtn").forEach(b=>b.addEventListener("click",()=>send(PERF.state==="running"?{cmd:"perfCancel"}:{cmd:"perfReport",secs:45,chrome:chromeInfo()})));
 let PERF_TXT=["",""];
 const pfShow=()=>{$("pf-text").textContent=PERF_TXT[$("pf-titles").checked?1:0]};
 $("pf-titles").onchange=pfShow;
@@ -1463,6 +1560,205 @@ window.__perf=p=>{
   document.querySelectorAll(".perfbtn").forEach(b=>{if(!b.dataset.l)b.dataset.l=b.textContent;b.textContent=p.state==="running"?"Cancel \u00b7 \u0644\u063a\u0648":b.dataset.l})};
 window.__open=(name,sub)=>setOverlay(name,sub);
 send({cmd:"ready"});
+</script>
+<script>
+/* ================= 0.4.3: downloads, zoom, site settings, language ================= */
+const FA={"How to report: press \"Clear and start over\", reload the page, do what goes wrong (play the video, close the ad), then \"Export report\". The file has the addresses this tab loaded and Lemon's settings; no cookies, passwords, bookmarks or history.": "روش گزارش: «پاک کردن و شروع دوباره» را بزنید، صفحه را دوباره بار کنید، مشکل را تکرار کنید (پخش ویدیو، بستن تبلیغ) و بعد «خروجی گزارش». فایل آدرس‌هایی که این زبانه بار کرده و تنظیمات لیمو را دارد؛ بدون کوکی، گذرواژه، نشانک یا تاریخچه.", "The password locks this profile inside Lemon. The files on disk are not encrypted, so for a shared PC use a separate Windows account as well.": "گذرواژه این نمایه را داخل لیمو قفل می‌کند. فایل‌های روی دیسک رمزنگاری نمی‌شوند؛ برای رایانهٔ مشترک یک حساب ویندوز جدا هم بسازید.", "This is exactly what will be shared. Only site names (hosts) appear: no full addresses, query strings, user folder, proxy port, tokens or ids. Nothing is written until you press Save · دقیقاً همین متن به اشتراک گذاشته می‌شود؛ فقط نام سایت‌ها. تا Save نزنید چیزی ذخیره نمی‌شود.": "دقیقاً همین متن به اشتراک گذاشته می‌شود؛ فقط نام سایت‌ها، بدون آدرس کامل، پوشهٔ کاربر، پورت پروکسی یا توکن. تا «ذخیره» را نزنید چیزی نوشته نمی‌شود.", "English": "English","(open, awake tabs)": "(زبانه‌های باز و بیدار)", "1 hour": "۱ ساعت", "15 min": "۱۵ دقیقه", "1h": "۱ ساعت", "24h": "۲۴ ساعت", "6h": "۶ ساعت", "45 s of memory and CPU per engine process, each tab's state, start/close timings, engine events and the log. You see it before anything is copied or saved. Site names only: no full addresses, no user folder, no proxy port, no tokens, no titles (unless you tick them) · ۴۵ ثانیه؛ قبل از ذخیره پیش‌نمایش می‌بینید؛ فقط نام سایت‌ها، بدون آدرس کامل و مسیر پوشه کاربر": "۴۵ ثانیه حافظه و پردازنده برای هر فرایند موتور، وضعیت هر زبانه، زمان‌های شروع و بستن، رویدادهای موتور و گزارش. پیش از کپی یا ذخیره آن را می‌بینید. فقط نام سایت‌ها: بدون آدرس کامل، پوشهٔ کاربر، پورت پروکسی، توکن یا عنوان (مگر تیک بزنید)", "A Save As dialog for every download, opened in the folder above (or the last folder, below) with the file's own name": "برای هر دانلود پنجرهٔ «ذخیره به‌عنوان» باز می‌شود، در پوشهٔ بالا (یا آخرین پوشه، پایین‌تر) با نام خود فایل", "A new Lemon is ready: click for what is new": "لیموی جدید آماده است: برای دیدن تغییرات کلیک کنید", "A window may open only right after you click a real link or button": "پنجره فقط درست پس از کلیک روی یک پیوند یا دکمهٔ واقعی باز می‌شود", "About Lemon": "دربارهٔ لیمو", "Accent": "رنگ اصلی", "Ad blocker": "مسدودکنندهٔ تبلیغات", "Ad blocker: this site, pause, allow list": "مسدودکنندهٔ تبلیغات: این سایت، توقف، فهرست مجاز", "Add address": "افزودن آدرس", "Add this page": "افزودن این صفحه", "Add to bookmarks": "افزودن به نشانک‌ها", "All time": "همهٔ زمان‌ها", "Allow": "اجازه", "Also look inside pages": "جست‌وجو داخل صفحه‌ها هم", "An ad that still shows almost always comes from one of the top rows.": "تبلیغی که هنوز دیده می‌شود تقریباً همیشه از یکی از ردیف‌های بالاست.", "Applies at once, no restart": "بی‌درنگ اعمال می‌شود، بدون راه‌اندازی دوباره", "Ask the password for bookmarks and history too": "برای نشانک‌ها و تاریخچه هم گذرواژه بپرس", "Ask where to save each file": "هر بار بپرس کجا ذخیره شود", "Automatic": "خودکار", "Back (Alt+Left)": "بازگشت (Alt+Left)", "Back to 100%": "برگشت به ۱۰۰٪", "Background colour": "رنگ پس‌زمینه", "Block": "مسدود", "Block ads and trackers": "مسدود کردن تبلیغات و ردیاب‌ها", "Block ads on this site": "مسدود کردن تبلیغات در این سایت", "Block pop-ups and pop-unders": "مسدود کردن پنجره‌های بازشو", "Block pop-ups on this site": "مسدود کردن پنجره‌های بازشو در این سایت", "Blocked files": "فایل‌های مسدودشده", "Blocked scripts are swapped for harmless stand-ins, so most \"disable your ad blocker\" walls never notice. If one still does, turn blocking off for that site here.": "اسکریپت‌های مسدودشده با جایگزین بی‌خطر عوض می‌شوند تا بیشتر پیام‌های «مسدودکننده را خاموش کنید» متوجه نشوند. اگر باز هم شد، مسدودسازی را برای آن سایت اینجا خاموش کنید.", "Blocking is on": "مسدودسازی روشن است", "Bookmark this page (Ctrl+D)": "نشانک کردن این صفحه (Ctrl+D)", "Bookmarks": "نشانک‌ها", "Bookmarks and history (Ctrl+H)": "نشانک‌ها و تاریخچه (Ctrl+H)", "Bookmarks and history of this profile need its password.": "نشانک‌ها و تاریخچهٔ این نمایه گذرواژه می‌خواهند.", "Brave's adblock engine": "موتور مسدودساز Brave", "CPU": "پردازنده", "CPU now": "پردازنده اکنون", "Cached images and files": "تصاویر و فایل‌های ذخیره‌شده (کش)", "Cancelled": "لغو شد", "Change…": "تغییر…", "Check for update": "بررسی به‌روزرسانی", "Choosing where to save…": "در حال انتخاب محل ذخیره…", "Clear all": "پاک کردن همه", "Clear and start over": "پاک کردن و شروع دوباره", "Clear browsing data": "پاک کردن داده‌های مرور", "Clear data": "پاک کردن داده‌ها", "Clear last 24 h": "پاک کردن ۲۴ ساعت اخیر", "Clear last hour": "پاک کردن ساعت اخیر", "Clear list": "پاک کردن فهرست", "Click a shortcut, then press the new keys. Two steps: press the first combo, let go, then press the second key within a second (for example Ctrl+K, then X). Backspace removes a shortcut, Esc cancels. Shortcuts follow the key's place on the keyboard, so they work with the Persian layout too.": "روی یک میان‌بر کلیک کنید و کلیدهای تازه را بزنید. دومرحله‌ای: ترکیب اول را بزنید، رها کنید و ظرف یک ثانیه کلید دوم را بزنید (مثلاً Ctrl+K و بعد X). Backspace میان‌بر را حذف می‌کند و Esc لغو. میان‌برها به جای کلید روی صفحه‌کلید وابسته‌اند، پس با چیدمان فارسی هم کار می‌کنند.", "Click again to clear": "برای پاک کردن دوباره کلیک کنید", "Click an ad on the page and it stays hidden on this site, even when the page brings it back. Scroll to pick a bigger or smaller part": "روی تبلیغ کلیک کنید تا در این سایت پنهان بماند، حتی اگر صفحه آن را برگرداند. با چرخ ماوس بخش بزرگ‌تر یا کوچک‌تر را انتخاب کنید", "Close": "بستن", "Close (Esc)": "بستن (Esc)", "Close other tabs": "بستن زبانه‌های دیگر", "Close tabs to the left": "بستن زبانه‌های سمت چپ", "Close tabs to the right": "بستن زبانه‌های سمت راست", "Close these": "بستن این‌ها", "Closes this profile's tabs until the password is typed": "زبانه‌های این نمایه تا وارد کردن گذرواژه بسته می‌شوند", "Collapse": "جمع کردن", "Colour": "رنگ", "Comma separated. *.ir for a whole domain, 192.168.8.0 for the whole network": "با ویرگول جدا کنید. ‎*.ir برای کل دامنه، 192.168.8.0 برای کل شبکه", "Compact toolbar": "نوار ابزار فشرده", "Continue where you left off": "ادامه از همان جایی که بودید", "Cookies and site data": "کوکی‌ها و داده‌های سایت", "Cookies and site data sign you out of most sites": "پاک کردن کوکی‌ها شما را از بیشتر سایت‌ها خارج می‌کند", "Copy link": "کپی پیوند", "Copy · کپی": "کپی", "Corner radius": "گردی گوشه‌ها", "Create and open": "ساختن و باز کردن", "Current": "فعلی", "Custom search address": "آدرس جست‌وجوی دلخواه", "Custom…": "دلخواه…", "Default browser": "مرورگر پیش‌فرض", "Deleted or moved": "حذف یا جابه‌جا شده", "Developer tools": "ابزارهای توسعه‌دهنده", "Diagnostics": "عیب‌یابی", "Diagnostics · عیب‌یابی": "عیب‌یابی", "Direct": "مستقیم", "Direct for": "مستقیم برای", "Disable GPU": "خاموش کردن GPU", "Discard hidden tabs after": "دور انداختن زبانه‌های پنهان پس از", "Done": "تمام", "Download history": "تاریخچهٔ دانلود", "Download settings": "تنظیمات دانلود", "Downloaded files stay on disk": "فایل‌های دانلودشده روی دیسک می‌مانند", "Downloads": "دانلودها", "Downloads (Ctrl+J)": "دانلودها (Ctrl+J)", "Duplicate": "تکثیر", "Engine": "موتور", "Engine changes apply after restarting Lemon.": "تغییرات موتور پس از راه‌اندازی دوبارهٔ لیمو اعمال می‌شوند.", "Even while the profile is open": "حتی وقتی نمایه باز است", "Events, newest first": "رویدادها، جدیدترین اول", "Everyone on this PC": "همهٔ نمایه‌های این رایانه", "Everything here stays on this PC.": "همه‌چیز روی همین رایانه می‌ماند.", "Export report": "خروجی گزارش", "Export to a file": "خروجی به فایل", "Extensions": "افزونه‌ها", "Extensions run in the same engine as Edge and Chrome. Their toolbar popup opens in a small panel; some that depend on a desktop program may not work.": "افزونه‌ها در همان موتور Edge و Chrome اجرا می‌شوند. پنجرهٔ کوچکشان در یک پنل باز می‌شود؛ برخی که به برنامهٔ دسکتاپ وابسته‌اند شاید کار نکنند.", "F12, Ctrl+Shift+I and \"Inspect\" in the page menu; Ctrl+U shows the page source": "F12، Ctrl+Shift+I و «Inspect» در منوی صفحه؛ Ctrl+U کد منبع صفحه را نشان می‌دهد", "Failed": "ناموفق", "Fill forms automatically": "پر کردن خودکار فرم‌ها", "Filter lists": "فهرست‌های فیلتر", "Find an action or a shortcut": "جست‌وجوی کار یا میان‌بر", "Form data": "داده‌های فرم", "Forward (Alt+Right)": "جلو (Alt+Right)", "Freeze hidden tabs after": "منجمد کردن زبانه‌های پنهان پس از", "Glass": "شیشه", "Glass off on battery": "خاموش کردن شیشه روی باتری", "Graphics processor": "پردازندهٔ گرافیکی", "Hide ad leftovers on pages": "پنهان کردن جای خالی تبلیغات", "Hide something on this page": "پنهان کردن چیزی در این صفحه", "High performance": "کارایی بالا", "History": "تاریخچه", "Home page": "صفحهٔ خانه", "Horizontal": "افقی", "How much the window material shows through": "میزان نمایان بودن جنس پنجره", "Import from Chrome / Edge": "وارد کردن از Chrome / Edge", "Include page titles · عنوان صفحه‌ها": "شامل عنوان صفحه‌ها", "Installed": "نصب‌شده", "Its own cookies, logins, bookmarks, history and settings": "کوکی‌ها، ورودها، نشانک‌ها، تاریخچه و تنظیمات جداگانه", "Keep pinned tabs awake": "بیدار نگه داشتن زبانه‌های سنجاق‌شده", "Keyboard shortcuts": "میان‌برهای صفحه‌کلید", "Language and start": "زبان و شروع", "Language · زبان": "زبان", "Laptops with two GPUs: Automatic lets Windows pick (usually the power-saving one, like Chrome). High performance asks the engine for the discrete GPU: more power, rarely faster for web pages. Restart to apply": "لپ‌تاپ‌های دو GPU: «خودکار» انتخاب را به ویندوز می‌سپارد (معمولاً کم‌مصرف، مثل Chrome). «کارایی بالا» GPU جداگانه (مثلاً NVIDIA) را می‌خواهد: مصرف بیشتر و به‌ندرت سریع‌تر برای وب. نیاز به راه‌اندازی دوباره", "Last 24 hours": "۲۴ ساعت اخیر", "Last 4 weeks": "۴ هفتهٔ اخیر", "Last 7 days": "۷ روز اخیر", "Last folder": "آخرین پوشه", "Last hour": "ساعت اخیر", "Lemon": "لیمو", "Less memory, heavy web apps get slower": "حافظهٔ کمتر، برنامه‌های وب سنگین کندتر", "Letter colour": "رنگ حرف", "Letters, font and colour, or a JPEG / PNG photo": "حرف، قلم و رنگ، یا عکس JPEG / PNG", "Library": "کتابخانه", "Lite JavaScript": "جاوااسکریپت سبک", "Live background tabs at most": "حداکثر زبانه‌های زندهٔ پس‌زمینه", "Lock now": "قفل کن", "Lock profile": "قفل نمایه", "Locked": "قفل", "Look": "ظاهر", "Look for updates by itself": "بررسی خودکار به‌روزرسانی", "Low memory mode": "حالت حافظهٔ کم", "Lower memory of hidden tabs after": "کاهش حافظهٔ زبانه‌های پنهان پس از", "Make Lemon the default": "لیمو مرورگر پیش‌فرض شود", "Memory target Low: the page trims its caches but keeps running": "هدف حافظهٔ کم: صفحه کش‌ها را کم می‌کند ولی اجرا می‌ماند", "Menus and panels of Lemon. Automatic follows the Windows display language": "منوها و پنل‌های لیمو. «خودکار» از زبان نمایش ویندوز پیروی می‌کند", "Mode": "حالت", "Monitor": "پایش", "Monitor (Shift+Esc)": "پایش (Shift+Esc)", "Most CPU": "بیشترین پردازنده", "Most RAM": "بیشترین حافظه", "Move to new window": "انتقال به پنجرهٔ جدید", "Name": "نام", "Names, addresses and other form entries the engine remembered": "نام، نشانی و دیگر ورودی‌های فرم که موتور به خاطر سپرده", "Never frozen or discarded (chat, music)": "هرگز منجمد یا دور انداخته نمی‌شوند (گفت‌وگو، موسیقی)", "New": "جدید", "New downloads go to": "دانلودهای جدید ذخیره می‌شوند در", "New folder": "پوشهٔ جدید", "New profile": "نمایهٔ جدید", "New tab (Ctrl+T). Shift+click: in the background": "زبانهٔ جدید (Ctrl+T). Shift+کلیک: در پس‌زمینه", "New tab to the right": "زبانهٔ جدید در سمت راست", "New tabs and the home page open this address": "زبانه‌های جدید و صفحهٔ خانه این آدرس را باز می‌کنند", "No back-forward page cache, no spare engine process. Pages' JavaScript runs untouched (0.4.3 removed the V8 size flag). Restart to apply": "بدون کش صفحه برای بازگشت و بدون فرایند یدکی. جاوااسکریپت صفحه‌ها دست‌نخورده اجرا می‌شود (۰٫۴٫۳ پرچم V8 را حذف کرد). نیاز به راه‌اندازی دوباره", "No site has asked yet, or every answer was reset.": "هنوز سایتی چیزی نخواسته یا همهٔ پاسخ‌ها بازنشانی شده‌اند.", "Off by default since 0.4.3. On: every page of one site (all google.com pages, for example) shares ONE engine process, so one heavy page can run that process out of memory and take the others with it": "از ۰٫۴٫۳ به‌طور پیش‌فرض خاموش. روشن: همهٔ صفحه‌های یک سایت (مثلاً همهٔ صفحه‌های google.com) یک فرایند مشترک دارند؛ یک صفحهٔ سنگین می‌تواند حافظهٔ آن را تمام کند و بقیه را هم از کار بیندازد", "Off keeps the site exactly as its owner made it": "خاموش: سایت همان‌طور که سازنده‌اش ساخته می‌ماند", "Off: middle click, Ctrl+click and \"Open link in new tab\" open in the background, like Chrome. Shift+Ctrl+click always opens in front": "خاموش: کلیک وسط، Ctrl+کلیک و «باز کردن در زبانهٔ جدید» در پس‌زمینه باز می‌شوند، مثل Chrome. Shift+Ctrl+کلیک همیشه جلو باز می‌کند", "Offer to save passwords": "پیشنهاد ذخیرهٔ گذرواژه‌ها", "Older ones are discarded first": "قدیمی‌ترها اول دور انداخته می‌شوند", "On: a video's full-screen button fills the whole screen and hides Lemon. Off: it fills only the window, like Firefox. F11 puts the whole browser in full screen": "روشن: دکمهٔ تمام‌صفحهٔ ویدیو کل صفحه را می‌گیرد. خاموش: فقط پنجره را، مثل Firefox. F11 کل مرورگر را تمام‌صفحه می‌کند", "Once a day when Lemon starts, on GitHub Releases. Nothing is downloaded until you say so": "روزی یک بار هنگام شروع، از GitHub. تا شما نخواهید چیزی دانلود نمی‌شود", "One process per site": "یک فرایند برای هر سایت", "Only for very old graphics drivers": "فقط برای درایورهای گرافیک خیلی قدیمی", "Open diagnostics": "باز کردن عیب‌یابی", "Open downloads folder": "باز کردن پوشهٔ دانلود", "Open links from other apps in Lemon": "باز کردن پیوندهای برنامه‌های دیگر در لیمو", "Open the home page": "باز کردن صفحهٔ خانه", "Other sites this page loads from (not blocked)": "سایت‌های دیگری که این صفحه از آن‌ها بار می‌گیرد (مسدودنشده)", "Password": "گذرواژه", "Pause everywhere": "توقف همه‌جا", "Paused": "متوقف", "Peak RAM": "بیشینهٔ حافظه", "Performance report · گزارش کارایی": "گزارش کارایی", "Photo": "عکس", "Pick": "انتخاب", "Pick an element": "انتخاب یک بخش", "Pick what to clear": "انتخاب کنید چه چیزی پاک شود", "Picture": "تصویر", "Privacy": "حریم خصوصی", "Profile": "نمایه", "Profiles": "نمایه‌ها", "Proxy": "پروکسی", "Proxy: click the mode to switch, type a port and press Enter": "پروکسی: برای تغییر حالت کلیک کنید، پورت را بنویسید و Enter بزنید", "Put %s where the words go, for example https://example.com/?q=%s": "به جای عبارت جست‌وجو ‎%s بگذارید، مثلاً ‎https://example.com/?q=%s", "RAM": "حافظه", "RAM and CPU right now: click for details": "حافظه و پردازنده اکنون: برای جزئیات کلیک کنید", "RAM and tabs over time": "حافظه و زبانه‌ها در طول زمان", "RAM now": "حافظه اکنون", "Recently closed": "اخیراً بسته‌شده", "Refresh": "تازه‌سازی", "Registers Lemon for web links and .html / .pdf files for your Windows user, then opens Windows Default apps, where you pick Lemon (Windows lets only you choose). Links from other apps open as a new tab in the running Lemon": "لیمو را برای پیوندهای وب و فایل‌های ‎.html / .pdf برای کاربر ویندوز شما ثبت می‌کند و سپس «برنامه‌های پیش‌فرض» ویندوز را باز می‌کند تا لیمو را انتخاب کنید (فقط خودتان می‌توانید). پیوندهای برنامه‌های دیگر در لیموی در حال اجرا به‌صورت زبانهٔ جدید باز می‌شوند", "Reload": "بارگذاری دوباره", "Reload (F5)": "بارگذاری دوباره (F5)", "Remember the last folder I used": "آخرین پوشه‌ای که استفاده کردم را به خاطر بسپار", "Remove": "حذف", "Remove from list": "حذف از فهرست", "Remove photo": "حذف عکس", "Rename": "تغییر نام", "Renderer is closed, only the address is kept": "فرایند صفحه بسته می‌شود و فقط آدرس می‌ماند", "Reopen": "باز کردن دوباره", "Reopen closed tab": "باز کردن دوبارهٔ زبانهٔ بسته‌شده", "Repeat new": "تکرار گذرواژهٔ جدید", "Reset": "بازنشانی", "Reset all": "بازنشانی همه", "Resume": "ادامه", "Right-click a link for new tab, new tab in front, new window. Right-click a tab for its menu: reload, duplicate, pin, mute, close others and more. Drag a tab to move it.": "روی پیوند راست‌کلیک کنید برای زبانهٔ جدید یا پنجرهٔ جدید. روی زبانه راست‌کلیک کنید برای منوی آن: بارگذاری دوباره، تکثیر، سنجاق، بی‌صدا، بستن بقیه و… زبانه را بکشید تا جابه‌جا شود.", "Samples RAM and CPU every 30 s, kept 24 h on this PC": "هر ۳۰ ثانیه حافظه و پردازنده را ثبت می‌کند و ۲۴ ساعت روی این رایانه نگه می‌دارد", "Save": "ذخیره", "Save files to": "ذخیرهٔ فایل‌ها در", "Save · ذخیره": "ذخیره", "Saved passwords": "گذرواژه‌های ذخیره‌شده", "Saved when you leave the box": "با خروج از کادر ذخیره می‌شود", "Search bookmarks": "جست‌وجوی نشانک‌ها", "Search downloads": "جست‌وجوی دانلودها", "Search engine": "موتور جست‌وجو", "Search engine's page": "صفحهٔ موتور جست‌وجو", "Search history": "جست‌وجوی تاریخچه", "Search or enter address": "جست‌وجو یا وارد کردن آدرس", "Search tabs (Ctrl+Shift+A)": "جست‌وجوی زبانه‌ها (Ctrl+Shift+A)", "Send downloads to IDM": "فرستادن دانلودها به IDM", "Server": "سرور", "Settings": "تنظیمات", "Show sites": "نمایش سایت‌ها", "Show the bookmarks bar": "نمایش نوار نشانک‌ها", "Site permissions": "مجوزهای سایت", "Sites ask for the camera, microphone, location or notifications with the engine's own prompt. What you answered is listed here; reset a site to be asked again.": "سایت‌ها دوربین، میکروفون، مکان یا اعلان را با پنجرهٔ خود موتور می‌خواهند. پاسخ‌های شما اینجاست؛ با بازنشانی، دوباره پرسیده می‌شود.", "Sites where it is off": "سایت‌هایی که خاموش است", "Something still gets through?": "هنوز چیزی رد می‌شود؟", "Split view (Ctrl+Shift+S)": "نمای دوتایی (Ctrl+Shift+S)", "Start · شروع": "شروع", "Switch to tabs opened from links": "رفتن به زبانه‌هایی که از پیوند باز می‌شوند", "System proxy": "پروکسی سیستم", "Tab sleeping": "خواب زبانه‌ها", "Tabs": "زبانه‌ها", "Tabs and windows": "زبانه‌ها و پنجره‌ها", "Tabs awake": "زبانه‌های بیدار", "Tabs open / awake": "زبانه‌های باز / بیدار", "Tabs playing audio and the tabs in split view are never frozen or discarded.": "زبانه‌هایی که صدا پخش می‌کنند و زبانه‌های نمای دوتایی هرگز منجمد یا دور انداخته نمی‌شوند.", "The address needs %s where the words go": "آدرس باید ‎%s را به جای عبارت داشته باشد", "The engine's own list: keep or discard a file SmartScreen blocked": "فهرست خود موتور: نگه داشتن یا دور انداختن فایلی که SmartScreen مسدود کرده", "The engine's own password manager fills them back in on the same site": "مدیر گذرواژهٔ خود موتور آن‌ها را در همان سایت دوباره پر می‌کند", "This WebView2 runtime can't list site permissions; update the WebView2 runtime.": "این نسخهٔ WebView2 نمی‌تواند مجوزها را فهرست کند؛ WebView2 را به‌روز کنید.", "This profile": "این نمایه", "This profile is locked": "این نمایه قفل است", "This site": "این سایت", "This tab": "این زبانه", "Time range": "بازهٔ زمانی", "Timers and scripts stop, memory is trimmed": "زمان‌سنج‌ها و اسکریپت‌ها می‌ایستند و حافظه کم می‌شود", "Turn off only for a site whose real windows (a player, a sign-in) get stopped": "فقط برای سایتی خاموش کنید که پنجره‌های واقعی‌اش (پخش‌کننده، ورود) مسدود می‌شوند", "Unlock": "باز کردن قفل", "Until restart": "تا راه‌اندازی دوباره", "Usage monitor": "پایش مصرف", "Version": "نسخه", "Vertical": "عمودی", "Videos go truly full screen": "ویدیوها واقعاً تمام‌صفحه شوند", "What was blocked, what was not and why, for this tab. Export a report and send it": "چه چیزی مسدود شد، چه چیزی نشد و چرا، برای این زبانه. گزارش بگیرید و بفرستید", "When Lemon starts": "هنگام شروع لیمو", "While IDM is on and installed, IDM takes web downloads and saves them with its own settings: the folder and ask options above apply only to what IDM does not take (files made by the page, such as AI Studio's zip export).": "وقتی IDM روشن و نصب است، دانلودهای وب را IDM با تنظیمات خودش ذخیره می‌کند: پوشه و گزینهٔ «بپرس» بالا فقط برای چیزهایی است که IDM نمی‌گیرد (فایل‌هایی که خود صفحه می‌سازد، مثل خروجی zip در AI Studio).", "Windows 11: Mica turns off on battery or battery saver to save GPU work. Windows 10 always uses the solid look (its blur never showed) · ویندوز ۱۰ همیشه ساده است": "ویندوز ۱۱: روی باتری یا صرفه‌جویی باتری، Mica خاموش می‌شود تا GPU کمتر کار کند. ویندوز ۱۰ همیشه ظاهر ساده دارد", "Windows Downloads": "پوشهٔ Downloads ویندوز", "With asking on: the dialog opens in the last folder you picked. With asking off: files go to the last folder you picked in a Save As dialog. Both can be on together": "با «بپرس» روشن: پنجره در آخرین پوشه‌ای که انتخاب کردید باز می‌شود. با «بپرس» خاموش: فایل‌ها به آخرین پوشه‌ای که در پنجرهٔ ذخیره انتخاب کردید می‌روند. هر دو با هم هم می‌توانند روشن باشند", "With this panel open, drag a": "با باز بودن این پنل، یک فایل", "Zoom for this site (Ctrl + / Ctrl - / Ctrl 0)": "بزرگ‌نمایی این سایت (Ctrl + / Ctrl - / Ctrl 0)", "file or an unpacked extension folder anywhere onto the window.": "یا پوشهٔ افزونه را روی پنجره بکشید.", "left": "مانده", "of": "از", "one site per line, for example as.com": "هر خط یک سایت، مثلاً as.com", "running": "در حال اجرا", "Open": "باز کردن", "Show in folder": "نمایش در پوشه", "Pause": "توقف", "Cancel": "لغو", "Try again": "دوباره امتحان کن", "Download again": "دانلود دوباره", "No download matches.": "هیچ دانلودی پیدا نشد.", "Files you download appear here.": "فایل‌هایی که دانلود می‌کنید اینجا نمایش داده می‌شوند.", "Microphone": "میکروفون", "Camera": "دوربین", "Location": "مکان", "Notifications": "اعلان‌ها", "Motion sensors": "حسگرهای حرکت", "Clipboard": "کلیپ‌بورد", "Automatic downloads": "دانلودهای خودکار", "Files and folders": "فایل‌ها و پوشه‌ها", "Autoplay": "پخش خودکار", "Local fonts": "قلم‌های محلی", "MIDI devices": "دستگاه‌های MIDI", "Window management": "مدیریت پنجره", "Duplicate tab": "تکثیر زبانه", "Pin": "سنجاق", "Unpin": "برداشتن سنجاق", "Mute site": "بی‌صدا کردن سایت", "Unmute site": "صدادار کردن سایت", "Ad blocker updated with the new lists": "مسدودکننده با فهرست‌های جدید به‌روز شد", "Already in your bookmarks": "از قبل در نشانک‌هاست", "Bookmark removed": "نشانک حذف شد", "Browsing data cleared": "داده‌های مرور پاک شد", "Click the page, then press Ctrl+F": "روی صفحه کلیک کنید و Ctrl+F بزنید", "Close that profile's window first": "اول پنجرهٔ آن نمایه را ببندید", "Could not copy": "کپی نشد", "Could not copy the link": "پیوند کپی نشد", "Could not open a new window": "پنجرهٔ جدید باز نشد", "Could not open that profile": "آن نمایه باز نشد", "Could not register Lemon; try the installer version": "ثبت لیمو انجام نشد؛ نسخهٔ نصبی را امتحان کنید", "Could not save the file": "فایل ذخیره نشد", "Could not save the report": "گزارش ذخیره نشد", "Could not write the report": "گزارش نوشته نشد", "Developer tools are off in Settings": "ابزارهای توسعه‌دهنده در تنظیمات خاموش است", "Diagnostics cleared. Reload the page and repeat what went wrong": "عیب‌یابی پاک شد. صفحه را دوباره بار کنید و مشکل را تکرار کنید", "Hidden on this site. Undo it in the shield panel": "در این سایت پنهان شد. در پنل سپر قابل برگشت است", "History cleared": "تاریخچه پاک شد", "Lemon is registered. In Default apps pick Lemon as the web browser": "لیمو ثبت شد. در «برنامه‌های پیش‌فرض» لیمو را به‌عنوان مرورگر انتخاب کنید", "Lemon's history was cleared; this WebView2 runtime can't clear site data": "تاریخچهٔ لیمو پاک شد؛ این نسخهٔ WebView2 نمی‌تواند داده‌های سایت را پاک کند", "Link copied": "پیوند کپی شد", "Link saved to the bookmarks bar": "پیوند در نوار نشانک‌ها ذخیره شد", "No closed tabs to reopen": "زبانهٔ بسته‌شده‌ای نیست", "No link to copy": "پیوندی برای کپی نیست", "Password removed": "گذرواژه حذف شد", "Password saved": "گذرواژه ذخیره شد", "Performance report saved in Downloads": "گزارش کارایی در Downloads ذخیره شد", "Pop-up blocked. To allow this site: shield button, Block pop-ups off": "پنجرهٔ بازشو مسدود شد. برای اجازه: دکمهٔ سپر، «مسدود کردن پنجره‌های بازشو» را خاموش کنید", "Printing needs a newer WebView2 runtime": "چاپ به WebView2 جدیدتر نیاز دارد", "Report copied · گزارش کپی شد": "گزارش کپی شد", "Save page needs a newer WebView2 runtime": "ذخیرهٔ صفحه به WebView2 جدیدتر نیاز دارد", "Saved to the bookmarks bar": "در نوار نشانک‌ها ذخیره شد", "Set a password for this profile first": "اول برای این نمایه گذرواژه بگذارید", "Some data could not be cleared": "بخشی از داده‌ها پاک نشد", "That address does not look right": "این آدرس درست به نظر نمی‌رسد", "That picture is too big": "این تصویر خیلی بزرگ است", "The file was moved or deleted": "فایل جابه‌جا یا حذف شده", "The graphics process restarted 3 times. If pages go blank, try Settings › Disable GPU": "فرایند گرافیک ۳ بار از نو شروع شد. اگر صفحه‌ها سفید شدند، تنظیمات › خاموش کردن GPU را امتحان کنید", "The page was stuck; reloaded it": "صفحه گیر کرده بود؛ دوباره بار شد", "This download can't be started again; download it from its page": "این دانلود دوباره شروع نمی‌شود؛ از صفحهٔ خودش دانلود کنید", "This download is no longer running": "این دانلود دیگر در جریان نیست", "This page is not responding. Lemon reloads it if it stays stuck": "این صفحه پاسخ نمی‌دهد. اگر گیر بماند لیمو آن را دوباره بار می‌کند", "This page ran out of memory. Close heavy tabs, then press Reload": "حافظهٔ این صفحه تمام شد. زبانه‌های سنگین را ببندید و «بارگذاری دوباره» را بزنید", "This profile is open here and cannot be deleted": "این نمایه اینجا باز است و حذف نمی‌شود", "Use at least 4 characters": "دست‌کم ۴ نویسه", "Wrong password": "گذرواژه نادرست است", "Wrong password for that profile": "گذرواژهٔ آن نمایه نادرست است", "Sent to IDM": "به IDM فرستاده شد", "Ad blocker resumed": "مسدودکننده دوباره روشن شد", "Ad blocker paused until restart": "مسدودکننده تا راه‌اندازی دوباره متوقف شد", "Shortcut removed": "میان‌بر حذف شد", "Shortcut moved": "میان‌بر منتقل شد", "All shortcuts are back to the defaults": "همهٔ میان‌برها به پیش‌فرض برگشتند", "Pop-up blocking is off in Settings": "مسدودسازی پنجرهٔ بازشو در تنظیمات خاموش است", "Extension on": "افزونه روشن شد", "Extension off": "افزونه خاموش شد", "Extension removed": "افزونه حذف شد", "All bookmarks": "همهٔ نشانک‌ها", "Back": "بازگشت", "Bookmark this page": "نشانک کردن این صفحه", "Close tab": "بستن زبانه", "Find in page": "جست‌وجو در صفحه", "Forward": "جلو", "Full screen": "تمام‌صفحه", "Go to tab 1": "رفتن به زبانهٔ ۱", "Go to tab 2": "رفتن به زبانهٔ ۲", "Go to tab 3": "رفتن به زبانهٔ ۳", "Go to tab 4": "رفتن به زبانهٔ ۴", "Go to tab 5": "رفتن به زبانهٔ ۵", "Go to tab 6": "رفتن به زبانهٔ ۶", "Go to tab 7": "رفتن به زبانهٔ ۷", "Go to tab 8": "رفتن به زبانهٔ ۸", "Go to the address bar": "رفتن به نوار آدرس", "Go to the last tab": "رفتن به آخرین زبانه", "Mute or unmute site": "بی‌صدا یا صدادار کردن سایت", "New tab": "زبانهٔ جدید", "New window": "پنجرهٔ جدید", "Next tab": "زبانهٔ بعدی", "Pin or unpin tab": "سنجاق یا برداشتن سنجاق", "Previous tab": "زبانهٔ قبلی", "Print": "چاپ", "Reset zoom": "بازنشانی بزرگ‌نمایی", "Save page as": "ذخیرهٔ صفحه به‌عنوان", "Search tabs": "جست‌وجوی زبانه‌ها", "Show or hide the bookmarks bar": "نمایش یا پنهان کردن نوار نشانک‌ها", "Split view": "نمای دوتایی", "View page source": "نمایش کد منبع صفحه", "Zoom in": "بزرگ‌نمایی", "Zoom out": "کوچک‌نمایی", "Press keys…": "کلیدها را بزنید…", "None": "هیچ", "custom": "دلخواه", "Today": "امروز", "Yesterday": "دیروز", "No history yet.": "هنوز تاریخچه‌ای نیست.", "Nothing in your history matches.": "چیزی در تاریخچه پیدا نشد.", "New tab ": "زبانهٔ جدید", "Ad blocker is switched off in Settings": "مسدودکننده در تنظیمات خاموش است", "Paused until Lemon restarts": "تا راه‌اندازی دوبارهٔ لیمو متوقف است", "Bookmarks bar": "نوار نشانک‌ها", "Other bookmarks": "نشانک‌های دیگر", "No action matches.": "هیچ کاری پیدا نشد."};
+const FA_RE=[
+ [/^Downloading (.+)$/,m=>`در حال دانلود ${m[1]}`],
+ [/^Downloaded (.+)$/,m=>`دانلود شد: ${m[1]}`],
+ [/^Download failed: (.+)$/,m=>`دانلود ناموفق: ${T(m[1])}`],
+ [/^Muted (.+)$/,m=>`${m[1]} بی‌صدا شد`],[/^Unmuted (.+)$/,m=>`${m[1]} صدادار شد`],
+ [/^Search engine: (.+)\. New tabs open it too$/,m=>`موتور جست‌وجو: ${m[1]}. زبانه‌های جدید هم آن را باز می‌کنند`],
+ [/^Installed (.+)$/,m=>`${m[1]} نصب شد`],[/^Could not install: (.+)$/,m=>`نصب نشد: ${m[1]}`],
+ [/^Lemon is up to date: v(.+)$/,m=>`لیمو به‌روز است: نسخهٔ ${m[1]}`],[/^Saved (.+)$/,m=>`ذخیره شد: ${m[1]}`],
+ [/^The page stopped \((.+)\); reloaded it$/,m=>`صفحه متوقف شد (${m[1]})؛ دوباره بار شد`],
+ [/^Proxy: (.+)$/,m=>`پروکسی: ${m[1]}`],[/^Proxy port (\d+)$/,m=>`پورت پروکسی ${m[1]}`],
+ [/^Ad blocker paused for (\d+) min$/,m=>`مسدودکننده ${m[1]} دقیقه متوقف شد`],
+ [/^Paused for (\d+) more min$/,m=>`${m[1]} دقیقهٔ دیگر متوقف است`],
+ [/^(\d+) pop-ups? blocked/,m=>`${m[1]} پنجرهٔ بازشو مسدود شد`],
+ [/^Profile: (.+)$/,m=>`نمایه: ${m[1]}`],
+ [/^Permission (\d+)$/,m=>`مجوز ${m[1]}`],
+ [/^Back to (.+)$/,m=>`برگشت به ${m[1]}`],
+];
+let LANG_FA=false;
+const T=s=>{if(!LANG_FA)return s;if(FA[s])return FA[s];for(const [re,f] of FA_RE){const m=String(s).match(re);if(m)return f(m)}return s};
+const SESSION_T0=Date.now();
+let DL={items:[],folder:""},dlQ="",dlUnseen=0,dlSeenIds=new Set(),dlInit=false;
+const fmtB=b=>{b=Math.max(0,+b||0);return b>=1073741824?(b/1073741824).toFixed(2)+" GB":b>=1048576?(b/1048576).toFixed(1)+" MB":b>=1024?Math.round(b/1024)+" KB":b+" B"};
+const fmtT=s=>s>=3600?`${Math.floor(s/3600)} h ${Math.round(s%3600/60)} min`:s>=60?`${Math.floor(s/60)} min ${Math.round(s%60)} s`:`${Math.max(1,Math.round(s))} s`;
+const REASONS={FILE_FAILED:"could not write the file",FILE_ACCESS_DENIED:"no permission to write there",FILE_NO_SPACE:"disk full",FILE_NAME_TOO_LONG:"name too long",FILE_TOO_LARGE:"file too large",FILE_MALICIOUS:"blocked as malicious",FILE_TRANSIENT_ERROR:"file busy",FILE_BLOCKED_BY_POLICY:"blocked by policy",FILE_SECURITY_CHECK_FAILED:"security check failed",FILE_TOO_SHORT:"file incomplete",FILE_HASH_MISMATCH:"file damaged",NETWORK_FAILED:"network error",NETWORK_TIMEOUT:"network timeout",NETWORK_DISCONNECTED:"network disconnected",NETWORK_SERVER_DOWN:"server not reachable",NETWORK_INVALID_REQUEST:"invalid request",SERVER_FAILED:"server error",SERVER_NO_RANGE:"server can't resume",SERVER_BAD_CONTENT:"server sent bad data",SERVER_UNAUTHORIZED:"sign-in needed",SERVER_CERTIFICATE_PROBLEM:"certificate problem",SERVER_FORBIDDEN:"forbidden by the server",SERVER_UNEXPECTED_RESPONSE:"unexpected server answer",SERVER_CONTENT_LENGTH_MISMATCH:"size mismatch",SERVER_CROSS_ORIGIN_REDIRECT:"redirect blocked",USER_CANCELED:"cancelled",USER_SHUTDOWN:"Lemon was closed",USER_PAUSED:"paused",DOWNLOAD_PROCESS_CRASHED:"download process crashed"};
+const extOf=n=>{const m=String(n||"").match(/\.([a-z0-9]{1,5})$/i);return m?m[1]:"file"};
+function dlStatus(d){
+  const ofT=d.total>0?`${fmtB(d.got)} ${T("of")} ${fmtB(d.total)}`:fmtB(d.got);
+  if(d.state==="asking")return T("Choosing where to save\u2026");
+  if(d.state==="progress"){const left=d.total>0&&d.speed>0?(d.total-d.got)/d.speed:0;return `${ofT} \u00b7 ${fmtB(d.speed)}/s${left>0?` \u00b7 ${fmtT(left)} ${T("left")}`:""}`}
+  if(d.state==="paused")return `${T("Paused")} \u00b7 ${ofT}`;
+  if(d.state==="done")return d.gone?T("Deleted or moved"):`${fmtB(d.total>0?d.total:d.got)} \u00b7 ${T("Done")} \u00b7 ${new Date(d.ended||d.started).toLocaleString()}`;
+  if(d.state==="cancelled")return T("Cancelled");
+  return `${T("Failed")}: ${T(REASONS[d.reason]||String(d.reason||"").toLowerCase().replace(/_/g," "))}`;
+}
+function dlActs(d){
+  const b=(a,l,c)=>`<button data-dl="${a}" ${c?`class="${c}"`:""}>${T(l)}</button>`;
+  const rm=`<button data-dl="remove" class="x2" title="${T("Remove from list")}">&#x2715;</button>`;
+  if(d.state==="progress")return b("pause","Pause")+b("cancel","Cancel");
+  if(d.state==="paused")return b("resume","Resume")+b("cancel","Cancel");
+  if(d.state==="asking")return "";
+  if(d.state==="done")return d.gone?b("retry","Download again")+rm:b("open","Open")+b("show","Show in folder")+b("copy","Copy link")+rm;
+  if(d.state==="failed")return (d.can_resume?b("resume","Resume"):b("retry","Try again"))+rm;
+  return b("retry","Download again")+rm;
+}
+function renderDownloads(){
+  if(document.body.dataset.ov!=="downloads")return;
+  const q=dlQ.trim().toLowerCase();
+  const rows=DL.items.filter(d=>!q||(d.name+" "+d.url).toLowerCase().includes(q));
+  $("dl-where").textContent=`${T("New downloads go to")} ${DL.folder}`;
+  $("dllist").innerHTML=rows.length?rows.map(d=>{const pct=d.total>0?Math.min(100,d.got*100/d.total):0;const live=d.state==="progress"||d.state==="paused";
+    return `<div class="dlrow" data-dlid="${d.id}"><button class="ext" data-dl="${d.state==="done"?"open":""}" title="${esc(d.name)}">${esc(extOf(d.name))}</button>
+      <div class="nm ${d.gone?"gone":""}" title="${esc(d.path)}">${esc(d.name)}</div>
+      <div class="acts">${dlActs(d)}</div>
+      ${live?`<div class="dlbar ${d.total>0?"":"ind"} ${d.state==="paused"?"paused":""}"><i style="width:${pct.toFixed(1)}%"></i></div>`:""}
+      <div class="st ${d.state==="failed"?"bad":""}">${esc(dlStatus(d))}</div></div>`}).join("")
+    :`<p class="note">${T(q?"No download matches.":"Files you download appear here.")}</p>`;
+}
+function renderDlb(){
+  const act=DL.items.filter(d=>d.state==="progress"||d.state==="paused"||d.state==="asking");
+  const recent=DL.items.some(d=>d.started>=SESSION_T0-1000);
+  const b=$("dlb");b.classList.toggle("on",act.length>0||recent);b.classList.toggle("live",act.length>0);
+  const tot=act.reduce((n,d)=>n+(d.total>0?d.total:0),0),got=act.reduce((n,d)=>n+(d.total>0?d.got:0),0);
+  const fg=b.querySelector(".fg");fg.style.strokeDashoffset=act.length?(75.4*(1-(tot>0?got/tot:0.08))).toFixed(1):"75.4";
+  b.classList.toggle("done",dlUnseen>0&&!act.length);$("dlbn").textContent=dlUnseen>9?"9+":dlUnseen||"";
+  b.title=act.length?`${T("Downloads")} \u00b7 ${act.length} ${T("running")}${tot>0?` \u00b7 ${Math.round(got*100/tot)}%`:""}`:`${T("Downloads")} (Ctrl+J)`;
+}
+window.__downloads=d=>{
+  for(const x of d.items){const k=x.id+":"+x.state;if(dlInit&&x.state==="done"&&!dlSeenIds.has(k)&&document.body.dataset.ov!=="downloads")dlUnseen++;dlSeenIds.add(k)}
+  dlInit=true;DL=d;renderDlb();renderDownloads()};
+$("dlb").onclick=()=>setOverlay("downloads");
+$("dl-q").oninput=e=>{dlQ=e.target.value;renderDownloads()};
+$("dllist").addEventListener("click",e=>{const b=e.target.closest("[data-dl]");if(!b||!b.dataset.dl)return;const r=b.closest("[data-dlid]");send({cmd:"dlAct",id:+r.dataset.dlid,act:b.dataset.dl})});
+$("dl-folder").onclick=()=>send({cmd:"dlOpenFolder"});
+$("dl-engine").onclick=()=>send({cmd:"dlEngine"});
+$("dl-clear").onclick=()=>send({cmd:"dlClear"});
+$("dl-settings").onclick=()=>setOverlay("settings","dl");
+$("dl-change").onclick=()=>send({cmd:"dlPickDir"});
+$("dl-reset").onclick=()=>send({cmd:"dlResetDir"});
+
+/* zoom chip */
+$("zm").onclick=()=>send({cmd:"zoom",how:"out"});$("zp").onclick=()=>send({cmd:"zoom",how:"in"});$("zv").onclick=()=>send({cmd:"zoom",how:"reset"});
+
+/* site permissions */
+const PERMK={1:"Microphone",2:"Camera",3:"Location",4:"Notifications",5:"Motion sensors",6:"Clipboard",7:"Automatic downloads",8:"Files and folders",9:"Autoplay",10:"Local fonts",11:"MIDI devices",12:"Window management"};
+$("permlist").addEventListener("click",e=>{if(e.target.closest("#perm-load")){send({cmd:"perms"});return}
+  const r=e.target.closest("[data-preset]");if(r){send({cmd:"permSet",origin:r.dataset.o,kind:+r.dataset.k,state:0})}});
+$("permlist").addEventListener("change",e=>{const sel=e.target.closest("select[data-o]");if(sel)send({cmd:"permSet",origin:sel.dataset.o,kind:+sel.dataset.k,state:+sel.value})});
+window.__perms=list=>{
+  if(list===null){$("permlist").innerHTML=`<p class="note">${T("This WebView2 runtime can't list site permissions; update the WebView2 runtime.")}</p>`;return}
+  list.sort((a,b)=>a.origin.localeCompare(b.origin)||a.kind-b.kind);
+  $("permlist").innerHTML=(list.length?list.map(p=>`<div class="permrow"><div><b>${esc(T(PERMK[p.kind]||"Permission "+p.kind))}</b><span class="o" style="display:block">${esc(p.origin)}</span></div>
+    <select data-o="${esc(p.origin)}" data-k="${p.kind}"><option value="1" ${p.state===1?"selected":""}>${T("Allow")}</option><option value="2" ${p.state===2?"selected":""}>${T("Block")}</option></select>
+    <button class="pill sm ghost" data-preset data-o="${esc(p.origin)}" data-k="${p.kind}">${T("Reset")}</button></div>`).join(""):`<p class="note">${T("No site has asked yet, or every answer was reset.")}</p>`)+`<button class="pill sm ghost" id="perm-load" style="margin-top:8px">${T("Refresh")}</button>`};
+
+/* clear browsing data */
+$("cl-go").onclick=e=>{const b=e.currentTarget;const what=[...document.querySelectorAll("[data-cl]")].filter(c=>c.checked).map(c=>c.dataset.cl);
+  if(!what.length){toast(T("Pick what to clear"));return}
+  if(!b._arm){b._arm=1;b.textContent=T("Click again to clear");setTimeout(()=>{b._arm=0;b.textContent=T("Clear data")},3000);return}
+  b._arm=0;b.textContent=T("Clear data");send({cmd:"clearData",what,range:+$("cl-range").value})};
+$("def-go").onclick=()=>send({cmd:"defaultBrowser"});
+
+/* language, start, home page, GPU, custom search */
+$("lang").onchange=e=>set({lang:e.target.value});
+document.querySelectorAll("[data-su]").forEach(b=>b.onclick=()=>set({startup:b.dataset.su}));
+$("home").onchange=e=>{let v=e.target.value.trim();if(!v)return;if(!/^[a-z]+:/i.test(v))v="https://"+v;set({home_url:v})};
+$("home-eng").onclick=()=>{try{const u=new URL(S.settings.search_url.replace("%s",""));set({home_url:u.origin+"/"})}catch(e){}};
+$("gpu").onchange=e=>set({gpu_pref:e.target.value});
+$("custurl").onchange=e=>{const v=e.target.value.trim();if(!/^https?:\/\/.+%s/.test(v)){toast(T("The address needs %s where the words go"));return}set({search_url:v})};
+
+/* recently closed tabs in History */
+$("closedlist").addEventListener("click",e=>{const r=e.target.closest("[data-ci]");if(r)send({cmd:"reopenClosed",i:+r.dataset.ci})});
+function renderClosed(){
+  const box=$("closedbox");if(!S||!box)return;const list=S.closed||[];
+  const show=list.length&&!$("h-q").value&&document.body.dataset.ov==="library";box.style.display=show?"":"none";if(!show)return;
+  $("closedlist").innerHTML=list.map(c=>`<div class="bmrow" data-ci="${c.i}">${c.icon?`<img class="ic" src="${esc(c.icon)}" onerror="this.remove()">`:`<span class="ic">${esc((c.title||c.url||"?").trim()[0]||"?")}</span>`}
+    <span class="tt">${esc(c.title||c.url)}</span><span class="acts"><button class="mini">${T("Reopen")}</button></span><span class="u">${esc(c.url)}</span></div>`).join("");
+}
+
+/* drag a tab to move it */
+let drag=null,dragEnd=0;
+$("tabs").addEventListener("pointerdown",e=>{if(e.button!==0)return;const t=e.target.closest(".tab");if(!t||e.target.closest(".x,.snd"))return;drag={id:+t.dataset.id,x:e.clientX,y:e.clientY,on:false,el:t,to:null}});
+const clearDrop=()=>document.querySelectorAll(".tab.dropl,.tab.dropr").forEach(x=>x.classList.remove("dropl","dropr"));
+addEventListener("pointermove",e=>{if(!drag||!S)return;if(!drag.on&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<7)return;
+  if(!drag.on){drag.on=true;drag.el.classList.add("drag")}
+  const over=document.elementFromPoint(e.clientX,e.clientY);const t=over&&over.closest?over.closest(".tab"):null;clearDrop();drag.to=null;
+  if(t&&+t.dataset.id!==drag.id){const r=t.getBoundingClientRect();const vert=document.body.classList.contains("vertical");
+    const after=vert?e.clientY>r.top+r.height/2:e.clientX>r.left+r.width/2;t.classList.add(after?"dropr":"dropl");
+    const ids=S.tabs.map(x=>x.id);const from=ids.indexOf(drag.id);let to=ids.indexOf(+t.dataset.id)+(after?1:0);if(from<to)to--;drag.to=to}});
+addEventListener("pointerup",()=>{if(!drag)return;const d=drag;drag=null;d.el.classList.remove("drag");clearDrop();if(d.on){dragEnd=Date.now();if(d.to!=null)send({cmd:"moveTab",id:d.id,to:d.to})}});
+addEventListener("click",e=>{if(Date.now()-dragEnd<250&&e.target.closest(".tab")){e.stopPropagation();e.preventDefault()}},true);
+
+/* GPU: animations pause while the window is hidden */
+document.addEventListener("visibilitychange",()=>document.documentElement.classList.toggle("hid",document.hidden));
+function chromeInfo(){let gl="";try{const c=document.createElement("canvas");const g=c.getContext("webgl");if(!g)gl="no WebGL";else{const x=g.getExtension("WEBGL_debug_renderer_info");gl=x?g.getParameter(x.UNMASKED_RENDERER_WEBGL):g.getParameter(g.RENDERER);const l=g.getExtension("WEBGL_lose_context");if(l)l.loseContext()}}catch(e){gl="error"}
+  const anims=document.getAnimations?document.getAnimations().filter(a=>a.playState==="running").length:-1;return {gl,anims}}
+
+/* ---- language: static text, placeholders and tooltips, and what panels add later ---- */
+const ORIG=new WeakMap();
+const SKIP="#tabs,#bmbar,#results,#hlist,#bmlist,#bmtree,#dllist .nm,#dllist .st,#closedlist .tt,#closedlist .u,#extlist .n,#proflist .n,#pf-text,#dg-ev,#dg-tp,.permrow .o,#keylist .kbd,script,style,textarea";
+function trNode(n){
+  if(n.nodeType===3){const p=n.parentElement;if(!p||p.closest(SKIP))return;
+    let o=ORIG.get(n);if(o===undefined){o=n.nodeValue;ORIG.set(n,o)}
+    const k=o.trim();if(!k)return;const t=LANG_FA?T(k):k;const v=t===k?o:o.replace(k,t);if(n.nodeValue!==v)n.nodeValue=v;return}
+  if(n.nodeType!==1||n.closest(SKIP))return;
+  for(const a of ["placeholder","title"]){if(!n.hasAttribute(a))continue;const key="o_"+a;if(!(key in n.dataset))n.dataset[key]=n.getAttribute(a);
+    const o=n.dataset[key];const v=LANG_FA?T(o):o;if(n.getAttribute(a)!==v)n.setAttribute(a,v)}
+  for(const c of n.childNodes)trNode(c);
+}
+let trBusy=false;
+const trObs=new MutationObserver(ms=>{if(!LANG_FA||trBusy)return;trBusy=true;try{for(const m of ms){if(m.type==="characterData")trNode(m.target);else m.addedNodes.forEach(trNode)}}finally{trBusy=false}});
+function applyLang(fa){
+  if(fa===LANG_FA&&document.documentElement.dataset.langSet)return;
+  LANG_FA=fa;document.documentElement.dataset.langSet=1;document.documentElement.classList.toggle("fa",fa);document.documentElement.lang=fa?"fa":"en";
+  trBusy=true;try{trNode(document.body)}finally{trBusy=false}
+  trObs.disconnect();if(fa)trObs.observe(document.body,{childList:true,subtree:true,characterData:true});
+  if(S){_setKey="";render(S)}
+}
+const _toast=toast;toast=t=>_toast(T(t));window.__toast=toast;
+
+/* ---- hooks into the 0.4.2 functions ---- */
+const _render=render;
+render=function(s){
+  applyLang(!!s.fa);
+  _render(s);
+  const z=s.zoom||1;const zb=$("zoomb");zb.classList.toggle("on",Math.abs(z-1)>0.001);$("zv").textContent=Math.round(z*100)+"%";
+  renderClosed();
+};
+window.__state=render;
+const _fill=fillSettings;
+fillSettings=function(st){
+  _fill(st);
+  $("lang").value=st.lang||"auto";$("gpu").value=st.gpu_pref||"auto";
+  document.querySelectorAll("[data-su]").forEach(b=>b.classList.toggle("on",b.dataset.su===(st.startup||"restore")));
+  if(document.activeElement!==$("home"))$("home").value=st.home_url||"";
+  const known=[...$("search").options].some(o=>o.value===st.search_url);
+  if(!known&&document.activeElement!==$("custurl")){$("search").value="custom";$("custrow").style.display="";$("custurl").value=st.search_url}
+  else if(known&&$("search").value!=="custom")$("custrow").style.display="none";
+  if(S){$("dl-path").textContent=S.dl_dir||"";$("dl-last").textContent=st.download_last_dir?`${T("Last folder")}: ${st.download_last_dir}`:"";
+    $("idm-warn").style.display=st.idm&&S.idm_found?"":"none"}
+};
+const _setOverlay=setOverlay;
+setOverlay=function(name,sub){
+  _setOverlay(name,sub);
+  if(name==="downloads"){dlUnseen=0;renderDlb();send({cmd:"downloads"});renderDownloads();setTimeout(()=>$("dl-q").focus(),0)}
+  if(name==="library")renderClosed();
+  if(name==="settings"&&sub){const id={clear:"clearcard",dl:"dlcard",perm:"permcard",lang:"langcard"}[sub];const el=id&&$(id);if(el)setTimeout(()=>el.scrollIntoView({block:"start",behavior:"smooth"}),30)}
+};
+const _runKey=runKey;
+runKey=function(id){
+  if(id==="downloads"){setOverlay(document.body.dataset.ov==="downloads"?null:"downloads");return}
+  if(id==="clear_data"){setOverlay("settings","clear");return}
+  _runKey(id);
+};
+if(S)render(S);
+send({cmd:"downloads"});
 </script>
 </body>
 </html>

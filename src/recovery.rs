@@ -37,10 +37,19 @@ pub fn ev_name(ev: &UserEvent) -> &'static str {
     }
 }
 
-fn error_page(url: &str, why: &str) -> String {
+fn error_page(url: &str, why: &str, oom: bool) -> String {
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    let (title, en, fa) = if oom {
+        (
+            "This page ran out of memory",
+            "Its renderer process asked Windows for more memory than it could get (a page building a big file in memory, such as a zip export, does this). Close other heavy tabs or programs, then reload. Unsaved work in the page is lost.",
+            "حافظهٔ این صفحه تمام شد (مثلاً هنگام ساختن یک فایل zip بزرگ داخل صفحه). زبانه‌ها یا برنامه‌های سنگین دیگر را ببندید و دوباره بارگذاری کنید.",
+        )
+    } else {
+        ("This page stopped", "", "این صفحه چند بار پشت سر هم متوقف شد. برای بارگذاری دوباره روی Reload بزنید.")
+    };
     format!(
-        r#"<!doctype html><meta charset=utf-8><title>Page stopped</title><body style="font:15px system-ui;background:#0E1A13;color:#EEF7E8;display:grid;place-items:center;height:100vh;margin:0"><div style="max-width:460px;text-align:center;padding:20px"><div style="font-size:42px">&#127819;</div><h2>This page stopped</h2><p style="color:#8FAE9A">{} &middot; {}</p><p style="color:#8FAE9A" dir="rtl">این صفحه چند بار پشت سر هم متوقف شد. برای بارگذاری دوباره روی Reload بزنید.</p><p><a href="{}" style="display:inline-block;padding:10px 22px;border-radius:14px;background:#C7F24E;color:#0B0B12;text-decoration:none;font-weight:700">Reload</a></p></div>"#,
+        r#"<!doctype html><meta charset=utf-8><title>{title}</title><body style="font:15px system-ui;background:#0E1A13;color:#EEF7E8;display:grid;place-items:center;height:100vh;margin:0"><div style="max-width:480px;text-align:center;padding:20px"><div style="font-size:42px">&#127819;</div><h2>{title}</h2><p style="color:#8FAE9A">{} &middot; {}</p><p style="color:#8FAE9A">{en}</p><p style="color:#8FAE9A" dir="rtl">{fa}</p><p><a href="{}" style="display:inline-block;padding:10px 22px;border-radius:14px;background:#C7F24E;color:#0B0B12;text-decoration:none;font-weight:700">Reload &middot; بارگذاری دوباره</a></p></div>"#,
         esc(&forensics::host(url)),
         esc(why),
         esc(url)
@@ -69,18 +78,55 @@ impl App {
         }
     }
 
+    /// 0.4.3: what the log needs to explain a failure when the engine gives
+    /// no frame list (runtimes before 159.0.4399): the tab's state, the
+    /// other tabs of the same site (the same renderer is likely), active
+    /// downloads, Lemon's last memory reading and the machine's memory.
+    fn fail_context(&self, id: u64) -> String {
+        let Some(i) = self.index_of(id) else { return String::new() };
+        let t = &self.tabs[i];
+        let split_idx = self.split.and_then(|s| self.index_of(s));
+        let visible = i == self.active || Some(i) == split_idx;
+        let site = crate::blocker::site_key(&t.url);
+        let same: Vec<String> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(j, o)| *j != i && o.view.is_some() && crate::blocker::site_key(&o.url) == site)
+            .map(|(j, o)| format!("#{j} {}{}", forensics::host(&o.url), if j == self.active { " (visible)" } else { "" }))
+            .collect();
+        let dl = self.downloads.iter().filter(|d| d.tab == id && (d.state == "progress" || d.state == "asking")).count();
+        let last = self.store.samples.last().map(|s| format!("Lemon {:.0} MB", s.total_mb)).unwrap_or_default();
+        format!(
+            " · {} {}{} · same-site tabs with a page: [{}] · downloads running in it: {dl} · {last} · {} · one process per site {}",
+            if visible { "visible" } else { "hidden" },
+            match t.state() { crate::TabState::Live => "live", crate::TabState::Frozen => "frozen", crate::TabState::Discarded => "discarded" },
+            if t.low { ", memory target Low" } else { "" },
+            same.join(", "),
+            forensics::system_memory(),
+            if self.engine_args.contains("--process-per-site") { "on" } else { "off" },
+        )
+    }
+
     pub(crate) fn on_proc_failed(&mut self, id: u64, kind: i32, reason: i32, exit: i32, desc: &str, frames: &str) {
+        let code = match exit as u32 {
+            0xE000_0008 => " = Chromium out-of-memory exception",
+            0xC000_0005 => " = access violation",
+            0xC000_0409 => " = stack buffer overrun / fast fail",
+            _ => "",
+        };
         forensics::event(
             "engine",
             &format!(
-                "{} reason {} exit {} (0x{:08X}) process '{}' in {} frames [{}]",
+                "{} reason {} exit {} (0x{:08X}{code}) process '{}' in {} frames [{}]{}",
                 forensics::failed_kind(kind),
                 forensics::failed_reason(reason),
                 exit,
                 exit as u32,
                 desc,
                 self.tab_label(id),
-                frames
+                if frames.is_empty() { "not reported by this runtime" } else { frames },
+                self.fail_context(id)
             ),
         );
         match kind {
@@ -110,6 +156,23 @@ impl App {
                     return;
                 }
                 let url = self.tabs[i].url.clone();
+                // 0.4.3: out of memory: no automatic reload (the page would
+                // rebuild the same big data and fail again, and the user's
+                // unsaved work is gone anyway); a page that says what
+                // happened, with a one-click Reload that restores the address
+                if reason == 5 {
+                    if self.tabs[i].view.is_none() {
+                        self.ensure_view(i);
+                    }
+                    if let Some(v) = &self.tabs[i].view {
+                        let _ = v.load_html(&error_page(&url, "out of memory", true));
+                        self.tabs[i].hooks.painted.set(true);
+                    }
+                    self.layout();
+                    self.toast("This page ran out of memory. Close heavy tabs, then press Reload");
+                    self.push_state();
+                    return;
+                }
                 if n <= 2 {
                     // a fresh view (new controller), as if the tab was reopened
                     self.tabs[i].view = None;
@@ -117,7 +180,7 @@ impl App {
                     self.layout();
                     self.toast(&format!("The page stopped ({}); reloaded it", forensics::failed_reason(reason).to_lowercase()));
                 } else if let Some(v) = &self.tabs[i].view {
-                    let _ = v.load_html(&error_page(&url, forensics::failed_reason(reason)));
+                    let _ = v.load_html(&error_page(&url, forensics::failed_reason(reason), false));
                     self.tabs[i].hooks.painted.set(true);
                     self.layout();
                 }

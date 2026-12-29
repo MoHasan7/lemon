@@ -24,6 +24,7 @@
 #![windows_subsystem = "windows"]
 
 mod blocker;
+mod browse;
 mod crx;
 mod diag;
 mod forensics;
@@ -36,6 +37,8 @@ mod settings;
 mod store;
 mod telemetry;
 mod update;
+#[cfg(windows)]
+mod winx;
 
 use settings::{SavedTab, Session, Settings};
 use std::cell::{Cell, RefCell};
@@ -513,6 +516,17 @@ enum UserEvent {
     ProcFailed(u64, i32, i32, i32, String, String),
     /// 0.4.2: a download event for the log, and a toast when there is one
     Download(u64, String, Option<String>),
+    /// 0.4.3: a download started, moved on or changed state
+    #[cfg(windows)]
+    Dl(winx::DlMsg),
+    /// 0.4.3: a tab's zoom changed: (tab, factor)
+    Zoom(u64, f64),
+    /// 0.4.3: site permissions (origin, kind, state); None = not supported
+    Perms(Option<Vec<(String, i32, i32)>>),
+    /// 0.4.3: browsing data cleared (ok)
+    Cleared(bool),
+    /// 0.4.3: a link or file handed over by another Lemon start
+    OpenExternal(String),
 }
 
 /// Carries a value without Debug through UserEvent.
@@ -722,6 +736,12 @@ struct App {
     /// the finished performance report waiting for Copy / Save:
     /// (file name, text without titles, text with titles)
     perf_preview: Option<(String, String, String)>,
+    // ---- 0.4.3
+    downloads: Vec<browse::Dl>,
+    /// zoom Lemon itself just set on a tab (its echo is not a user choice)
+    zoom_expect: std::collections::HashMap<u64, f64>,
+    /// the site whose zoom a tab's view has now
+    zoom_site: std::collections::HashMap<u64, String>,
 }
 
 impl Drop for App {
@@ -900,6 +920,19 @@ fn main() {
     // A profile that is already open: join it as another window, with its
     // engine switches and its proxy bridge.
     let joined = store::read_live_instance();
+    // 0.4.3: a link or file from another app (Lemon as the default browser)
+    // goes to the running Lemon of this profile as a new tab
+    let external = browse::external_arg(&argv);
+    if let (Some(url), Some(inst)) = (&external, &joined) {
+        if arg("--new-window").is_none() && browse::send_to_running(url) {
+            #[cfg(windows)]
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(inst.pid);
+            }
+            log("handed a link to the running Lemon");
+            return;
+        }
+    }
     let secondary = joined.is_some();
     let (bridge, bridge_port) = match &joined {
         Some(i) => (None, i.port),
@@ -922,6 +955,23 @@ fn main() {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+
+    // 0.4.3: the cached ad-block engine is read while the window and the
+    // engine start (before: after the chrome view), so the first page view
+    // can be built right after the chrome view instead of after the window
+    // shows (first tab at 3606 ms in his 0.4.2 report, 870 ms after the window)
+    let (engine_tx, engine_rx) = std::sync::mpsc::channel::<(Option<(adblock::Engine, bool)>, bool, u64)>();
+    {
+        let lists = settings.filter_lists.clone();
+        let _ = std::thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(move || {
+            let t = Instant::now();
+            // also rebuild when a list failed last time (0.3.1 lost EasyList to a
+            // certificate problem)
+            let lists_changed = blocker::lists_changed(&lists) || blocker::last_status().lists.iter().any(|l| !l.ok);
+            let cached = blocker::load_cached();
+            let _ = engine_tx.send((cached, lists_changed, t.elapsed().as_millis() as u64));
+        });
+    }
 
     let title = if profile.id == "default" { "Lemon".to_string() } else { format!("Lemon - {}", profile.name) };
     let window = WindowBuilder::new()
@@ -1058,19 +1108,6 @@ fn main() {
     // and held up the first paint. The first page waits for it (at most 2.5 s)
     // so it is still blocked from its first request.
     let engine: Rc<RefCell<Option<adblock::Engine>>> = Rc::new(RefCell::new(None));
-    {
-        let p = proxy.clone();
-        let lists = settings.filter_lists.clone();
-        let _ = std::thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(move || {
-            let t = Instant::now();
-            // also rebuild when a list failed last time (0.3.1 lost EasyList to a
-            // certificate problem)
-            let lists_changed = blocker::lists_changed(&lists) || blocker::last_status().lists.iter().any(|l| !l.ok);
-            let cached = blocker::load_cached();
-            let ms = t.elapsed().as_millis() as u64;
-            let _ = p.send_event(UserEvent::EngineLoaded(Box::new(Opaque(cached)), lists_changed, ms));
-        });
-    }
     // history and the usage monitor's 24 h of samples are read off the
     // window's thread as well
     {
@@ -1191,6 +1228,9 @@ fn main() {
         last_power_check: Instant::now(),
         gpu_fails: vec![],
         perf_preview: None,
+        downloads: browse::load_downloads(),
+        zoom_expect: Default::default(),
+        zoom_site: Default::default(),
     };
     #[cfg(windows)]
     win::attach_process_failed(&app.ui, 0, app.proxy.clone());
@@ -1204,7 +1244,7 @@ fn main() {
 
     // ---- restore the session lazily: only the active tab gets a renderer.
     // A second window starts with just the page it was opened for.
-    let session = if secondary {
+    let session = if secondary || app.settings.startup == "home" {
         Session { tabs: vec![], active: 0 }
     } else {
         session
@@ -1221,6 +1261,32 @@ fn main() {
         app.pending = Some(session);
     } else {
         app.restore(session);
+    }
+    if !secondary {
+        if let Some(url) = external {
+            app.open_external(url);
+        }
+        browse::watch_inbox(app.proxy.clone());
+    }
+    #[cfg(windows)]
+    {
+        winx::set_autofill(&app.ui, app.settings.password_autosave, app.settings.autofill);
+        winx::seed_ids(app.downloads.iter().map(|d| d.id).max().unwrap_or(0) + 1);
+        winx::set_fa(app.ui_fa());
+    }
+    app.dl_apply_folder();
+    // the engine cache (usually read in ~30 ms while the engine started)
+    let waited = since_start();
+    match engine_rx.recv_timeout(Duration::from_millis(2500u64.saturating_sub(waited).max(50))) {
+        Ok((cached, changed, ms)) => app.on_engine_loaded(cached, changed, ms),
+        Err(_) => {
+            let p = app.proxy.clone();
+            std::thread::spawn(move || {
+                if let Ok((cached, changed, ms)) = engine_rx.recv() {
+                    let _ = p.send_event(UserEvent::EngineLoaded(Box::new(Opaque(cached)), changed, ms));
+                }
+            });
+        }
     }
     app.layout();
     app.refresh_extensions();
@@ -1605,6 +1671,11 @@ impl App {
         // 0.4.2: the theme's colour, not white, before the page draws
         let builder = WebViewBuilder::new()
             .with_background_color(theme_solid(&self.settings.theme))
+            // 0.4.3: F12 / Ctrl+Shift+I and "Inspect" (setting), and the
+            // engine's own zoom keys (Ctrl +/-/0, Ctrl+wheel); Lemon
+            // remembers the zoom per site from ZoomFactorChanged
+            .with_devtools(self.settings.devtools)
+            .with_hotkeys_zoom(true)
             .with_url(url)
             .with_bounds(bounds)
             .with_initialization_script(
@@ -1677,7 +1748,9 @@ impl App {
         #[cfg(windows)]
         win::attach_process_failed(&view, id, self.proxy.clone());
         #[cfg(windows)]
-        win::attach_downloads(&view, id, p_dl, idm_on);
+        winx::attach_downloads(&view, id, p_dl, idm_on);
+        #[cfg(windows)]
+        winx::attach_zoom(&view, id, self.proxy.clone());
         #[cfg(not(windows))]
         let _ = (p_dl, idm_on);
         #[cfg(windows)]
@@ -1777,6 +1850,8 @@ impl App {
                 (t.id, t.url.clone(), t.page_url.clone(), t.hooks.clone())
             };
             let view = self.build_view(id, &url, pu, hk);
+            self.zoom_site.remove(&id);
+            self.zoom_expect.remove(&id);
             let t = &mut self.tabs[idx];
             t.view = view;
             t.loading = true;
@@ -1966,8 +2041,36 @@ impl App {
         let split_idx = self.split.and_then(|id| self.index_of(id));
 
         let low_after = Duration::from_secs(s.low_after_secs.max(3));
+        // 0.4.3: a hidden tab of the same site as a visible one may share its
+        // renderer process (same-site process reuse; always with "one process
+        // per site"). Memory target Low and TrySuspend act on that process, so
+        // they are not used on it while its site is on screen, and never on a
+        // tab that is downloading.
+        let visible_sites: Vec<String> = [Some(self.active), split_idx]
+            .into_iter()
+            .flatten()
+            .filter_map(|i| self.tabs.get(i))
+            .map(|t| blocker::site_key(&t.url))
+            .filter(|k| !k.is_empty())
+            .collect();
+        let downloading = self.tabs_downloading();
         for (i, t) in self.tabs.iter_mut().enumerate() {
             if i == self.active || Some(i) == split_idx {
+                continue;
+            }
+            if downloading.contains(&t.id) || visible_sites.contains(&blocker::site_key(&t.url)) {
+                t.hidden_since = now;
+                #[cfg(windows)]
+                if let Some(v) = &t.view {
+                    if t.frozen {
+                        win::thaw(v);
+                        t.frozen = false;
+                    }
+                    if t.low {
+                        let _ = win::set_low(v, false);
+                        t.low = false;
+                    }
+                }
                 continue;
             }
             let Some(v) = &t.view else { continue };
@@ -2068,7 +2171,10 @@ impl App {
                 win::query_processes(&self.env, self.proxy.clone());
                 // 0.4.1: the DevTools Performance domain (instrumentation in
                 // every page) only where per-process frames are unavailable
-                let live: Vec<u64> = if win::frame_infos_safe() {
+                // 0.4.3: and only while the usage card or the monitor is open
+                // (0.4.2 enabled the Performance domain in every live page
+                // every 30 s, also during AI Studio's zip export)
+                let live: Vec<u64> = if win::frame_infos_safe() || !(self.stats_open || self.monitor_open) {
                     vec![]
                 } else {
                     self.tabs.iter().filter(|t| t.view.is_some() && !t.frozen).map(|t| t.id).collect()
@@ -2359,6 +2465,18 @@ impl App {
                     self.toast(&t);
                 }
             }
+            #[cfg(windows)]
+            UserEvent::Dl(m) => self.on_dl(m),
+            UserEvent::Zoom(id, z) => self.on_zoom(id, z),
+            UserEvent::Perms(list) => {
+                let v = match list {
+                    Some(l) => serde_json::json!(l.iter().map(|(o, k, st)| serde_json::json!({"origin": o, "kind": k, "state": st})).collect::<Vec<_>>()),
+                    None => serde_json::Value::Null,
+                };
+                let _ = self.ui.evaluate_script(&format!("window.__perms&&window.__perms({v})"));
+            }
+            UserEvent::Cleared(ok) => self.toast(if ok { "Browsing data cleared" } else { "Some data could not be cleared" }),
+            UserEvent::OpenExternal(url) => self.open_external(url),
             UserEvent::Ui(msg) => self.on_ui(&msg),
             UserEvent::Content(id, msg) => self.on_content(id, &msg),
             UserEvent::Title(id, title) => {
@@ -2405,6 +2523,9 @@ impl App {
                     self.dirty = true;
                     self.push_state();
                 }
+                if let Some(i) = self.index_of(id) {
+                    self.apply_site_zoom(i);
+                }
             }
             UserEvent::OpenTab(opener, url, front) => {
                 if front {
@@ -2422,6 +2543,12 @@ impl App {
                 "tab" => self.open_tab_at(url, false, true, Some(opener)),
                 "front" => self.open_tab(url, true),
                 "window" => self.spawn_window(Some(url)),
+                "imgtab" => self.open_tab_at(url, false, true, Some(opener)),
+                "search" => {
+                    let q: String = url.chars().take(300).collect();
+                    let u = self.settings.search_url.replace("%s", &percent_encode(q.trim()));
+                    self.open_tab_at(u, true, true, Some(opener));
+                }
                 "bookmark" => {
                     self.bookmarks.add(store::BAR, &url, &url, false);
                     self.bookmarks.save();
@@ -2609,7 +2736,10 @@ impl App {
     /// Pages are built once the ad-block engine is in and the window is on
     /// screen (the "engine_wait" timer forces it after 2.5 s).
     fn maybe_open_pages(&mut self) {
-        if self.engine_wait && self.engine_done && self.ui_ready {
+        // 0.4.3: no longer waits for the window to be shown: the first page
+        // view is built off screen right after the chrome view (it is shown
+        // at DOMContentLoaded), so its renderer starts while the chrome draws
+        if self.engine_wait && self.engine_done {
             self.end_engine_wait();
         }
     }
@@ -2664,7 +2794,7 @@ impl App {
         if self.on_omni(cmd, &v) || self.on_perf_cmd(cmd, &v) {
             return;
         }
-        if self.on_ui_v4(cmd, &v) {
+        if self.on_ui_v43(cmd, &v) || self.on_ui_v4(cmd, &v) {
             return;
         }
         if self.on_ui_v3(cmd, &v) {
@@ -3030,6 +3160,12 @@ impl App {
     }
 
     fn patch_settings(&mut self, patch: &serde_json::Value) {
+        let prev = self.settings.clone();
+        self.patch_settings_inner(patch);
+        self.after_settings_v43(&prev);
+    }
+
+    fn patch_settings_inner(&mut self, patch: &serde_json::Value) {
         let Ok(mut current) = serde_json::to_value(&self.settings) else { return };
         if let (Some(obj), Some(p)) = (current.as_object_mut(), patch.as_object()) {
             for (k, v) in p {
@@ -3176,6 +3312,11 @@ impl App {
             "split": self.split.is_some(),
             "nav": self.nav_state(),
             "closed_n": self.closed.len(),
+            "closed": self.closed.iter().enumerate().rev().take(12).map(|(i, (u, t, ic, _))| serde_json::json!({"i": i, "url": u, "title": t, "icon": if ic.len() < 4096 { ic.as_str() } else { "" }})).collect::<Vec<_>>(),
+            "zoom": self.tabs.get(self.active).map(|t| self.zoom_for(&t.url)).unwrap_or(1.0),
+            "fa": self.ui_fa(),
+            "dl_dir": self.dl_default_dir(),
+            "dl_win": browse::windows_downloads(),
             "version": update::CURRENT,
             "install_kind": update::kind(),
             "keys": keys::ui_json(&self.settings.hotkeys),
@@ -4300,7 +4441,7 @@ impl App {
             "fullscreen" => self.toggle_fullscreen(),
             "monitor" => ui(self, "window.__open('monitor')"),
             "settings" => ui(self, "window.__open('settings')"),
-            _ => {}
+            other => self.run_action_v43(other),
         }
     }
 
@@ -5136,75 +5277,6 @@ mod win {
         }
     }
 
-    /// 0.4.2: downloads. Logged (origin, type, size, how it ended, the
-    /// engine's interrupt reason), never with the file's name or full
-    /// address. http(s) downloads go to IDM when it is on; IDM is started on
-    /// a worker thread (on a busy disk with antivirus scanning, starting a
-    /// program can take seconds, and 0.4.1 did it on the window's thread).
-    /// Everything else (blob:, data:, AI Studio's zip export) is left to the
-    /// engine, with its own download bubble: wry's handler marked downloads
-    /// handled, which hid all progress.
-    pub fn attach_downloads(view: &WebView, id: u64, proxy: EventLoopProxy<UserEvent>, idm_on: Rc<Cell<bool>>) {
-        let Ok(w4) = view.webview().cast::<ICoreWebView2_4>() else { return };
-        unsafe {
-            let h = webview2_com::DownloadStartingEventHandler::create(Box::new(move |_, args| {
-                let Some(args) = args else { return Ok(()) };
-                let Ok(op) = args.DownloadOperation() else { return Ok(()) };
-                let uri = pwstr(|p| op.Uri(p));
-                let mime = pwstr(|p| op.MimeType(p));
-                let mut total = 0i64;
-                let _ = op.TotalBytesToReceive(&mut total);
-                let file = crate::forensics::file_kind(&pwstr(|p| args.ResultFilePath(p)));
-                let origin = crate::forensics::origin(&uri);
-                let size = if total > 0 { format!("{:.1} MB", total as f64 / 1_048_576.0) } else { "size unknown".into() };
-                let web = uri.starts_with("http://") || uri.starts_with("https://");
-                if web && idm_on.get() {
-                    if let Some(idm) = crate::idm_path() {
-                        let _ = args.SetCancel(true);
-                        let p = proxy.clone();
-                        let text = format!("start {origin} {mime} {file} {size} -> IDM");
-                        let _ = std::thread::Builder::new().name("lemon-idm".into()).spawn(move || {
-                            let t = std::time::Instant::now();
-                            let r = std::process::Command::new(idm).arg("/d").arg(&uri).spawn();
-                            let ms = t.elapsed().as_millis();
-                            let (line, toast) = match r {
-                                Ok(_) => (format!("{text} (IDM started in {ms} ms)"), "Sent to IDM".to_string()),
-                                Err(e) => (format!("{text} FAILED to start IDM: {e}"), "Could not start IDM; turn the IDM option off and download again".to_string()),
-                            };
-                            let _ = p.send_event(UserEvent::Download(id, line, Some(toast)));
-                        });
-                        return Ok(());
-                    }
-                }
-                let _ = proxy.send_event(UserEvent::Download(id, format!("start {origin} {mime} {file} {size} -> engine"), None));
-                let p = proxy.clone();
-                let sc = webview2_com::StateChangedEventHandler::create(Box::new(move |sender, _| {
-                    let Some(op) = sender else { return Ok(()) };
-                    let mut st = COREWEBVIEW2_DOWNLOAD_STATE::default();
-                    let _ = op.State(&mut st);
-                    let mut got = 0i64;
-                    let _ = op.BytesReceived(&mut got);
-                    let mb = got as f64 / 1_048_576.0;
-                    if st == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
-                        let _ = p.send_event(UserEvent::Download(id, format!("done {origin} {file} {mb:.1} MB"), Some(format!("Downloaded ({file}, {mb:.1} MB)"))));
-                    } else if st == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
-                        let mut r = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
-                        let _ = op.InterruptReason(&mut r);
-                        let name = crate::forensics::interrupt_reason(r.0);
-                        let toast = (r.0 != 26).then(|| format!("Download failed: {}", name.to_lowercase().replace('_', " ")));
-                        let _ = p.send_event(UserEvent::Download(id, format!("interrupted {origin} {file} after {mb:.1} MB: {name} ({})", r.0), toast));
-                    }
-                    Ok(())
-                }));
-                let mut t = 0i64;
-                let _ = op.add_StateChanged(&sc, &mut t);
-                Ok(())
-            }));
-            let mut t = 0i64;
-            let _ = w4.add_DownloadStarting(&h, &mut t);
-        }
-    }
-
     pub fn attach_extras(
         view: &WebView,
         id: u64,
@@ -5384,45 +5456,68 @@ mod win {
                 let menu = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
                     let Some(args) = args else { return Ok(()) };
                     let target = args.ContextMenuTarget()?;
+                    let fa = crate::winx::fa();
+                    let mut entries: Vec<(String, &str, String)> = vec![];
                     let mut has = BOOL::default();
                     target.HasLinkUri(&mut has)?;
-                    if !has.as_bool() {
-                        return Ok(());
-                    }
-                    let link = pwstr(|x| target.LinkUri(x));
-                    if !(link.starts_with("http://") || link.starts_with("https://")) {
-                        return Ok(());
-                    }
+                    let link = if has.as_bool() { pwstr(|x| target.LinkUri(x)) } else { String::new() };
+                    let web_link = link.starts_with("http://") || link.starts_with("https://");
                     let items = args.MenuItems()?;
-                    // the engine's own "Open link in new window" would come
-                    // back to us as a plain new tab; ours replace it
-                    let mut n = 0u32;
-                    items.Count(&mut n)?;
-                    for i in (0..n).rev() {
-                        if let Ok(it) = items.GetValueAtIndex(i) {
-                            let name = pwstr(|x| it.Name(x));
-                            if name == "openLinkInNewWindow" {
-                                let _ = items.RemoveValueAtIndex(i);
+                    if web_link {
+                        // the engine's own "Open link in new window" would come
+                        // back to us as a plain new tab; ours replace it
+                        let mut n = 0u32;
+                        items.Count(&mut n)?;
+                        for i in (0..n).rev() {
+                            if let Ok(it) = items.GetValueAtIndex(i) {
+                                let name = pwstr(|x| it.Name(x));
+                                if name == "openLinkInNewWindow" {
+                                    let _ = items.RemoveValueAtIndex(i);
+                                }
                             }
                         }
+                        let l = |en: &str, f: &str| if fa { f.to_string() } else { en.to_string() };
+                        entries.push((l("Open link in new tab", "باز کردن پیوند در زبانهٔ جدید"), "tab", link.clone()));
+                        entries.push((l("Open link in new tab and switch to it", "باز کردن پیوند در زبانهٔ جدید و رفتن به آن"), "front", link.clone()));
+                        entries.push((l("Open link in new window", "باز کردن پیوند در پنجرهٔ جدید"), "window", link.clone()));
+                        entries.push((l("Bookmark link", "نشانک کردن پیوند"), "bookmark", link.clone()));
                     }
-                    let entries = [
-                        ("Open link in new tab", "tab"),
-                        ("Open link in new tab and switch to it", "front"),
-                        ("Open link in new window", "window"),
-                        ("Bookmark link", "bookmark"),
-                    ];
+                    // 0.4.3: images and selected text
+                    let mut kind = COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND::default();
+                    let _ = target.Kind(&mut kind);
+                    let mut hs = BOOL::default();
+                    let _ = target.HasSourceUri(&mut hs);
+                    if kind == COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_IMAGE && hs.as_bool() {
+                        let src = pwstr(|x| target.SourceUri(x));
+                        if src.starts_with("http://") || src.starts_with("https://") {
+                            entries.push((if fa { "باز کردن تصویر در زبانهٔ جدید".into() } else { "Open image in new tab".into() }, "imgtab", src));
+                        }
+                    }
+                    let mut hsel = BOOL::default();
+                    let _ = target.HasSelection(&mut hsel);
+                    if hsel.as_bool() {
+                        let sel = pwstr(|x| target.SelectionText(x));
+                        let sel = sel.split_whitespace().collect::<Vec<_>>().join(" ");
+                        if !sel.is_empty() {
+                            let short: String = sel.chars().take(28).collect();
+                            let short = if sel.chars().count() > 28 { format!("{short}…") } else { short };
+                            let label = if fa { format!("جست‌وجوی «{short}» در وب") } else { format!("Search the web for \u{201c}{short}\u{201d}") };
+                            entries.push((label, "search", sel));
+                        }
+                    }
+                    if entries.is_empty() {
+                        return Ok(());
+                    }
                     let mut at = 0u32;
-                    for (label, what) in entries {
+                    for (label, what, url) in entries {
                         let Ok(item) = env9.CreateContextMenuItem(
-                            &HSTRING::from(label),
+                            &HSTRING::from(label.as_str()),
                             None,
                             COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
                         ) else {
                             continue;
                         };
                         let p2 = p.clone();
-                        let url = link.clone();
                         let what = what.to_string();
                         let sel = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
                             let _ = p2.send_event(UserEvent::LinkMenu(id, what.clone(), url.clone()));

@@ -43,11 +43,27 @@ pub const ACTIONS: &[(&str, &str, &str)] = &[
     ("fullscreen", "Full screen", "F11"),
     ("monitor", "Monitor", "Shift+Esc"),
     ("settings", "Settings", "Ctrl+Comma"),
+    // 0.4.3
+    ("downloads", "Downloads", "Ctrl+J"),
+    ("find", "Find in page", "Ctrl+F, F3"),
+    ("print", "Print", "Ctrl+P"),
+    ("save_page", "Save page as", "Ctrl+S"),
+    ("zoom_in", "Zoom in", "Ctrl+Equal, Ctrl+Shift+Equal, Ctrl+NumAdd"),
+    ("zoom_out", "Zoom out", "Ctrl+Minus, Ctrl+NumSubtract"),
+    ("zoom_reset", "Reset zoom", "Ctrl+0, Ctrl+Num0"),
+    ("devtools", "Developer tools", "F12, Ctrl+Shift+I"),
+    ("view_source", "View page source", "Ctrl+U"),
+    ("clear_data", "Clear browsing data", "Ctrl+Shift+Delete"),
 ];
 
 /// Bindings the page engine already handles by itself; pages do not forward
 /// them, so the action never runs twice. The chrome still handles them.
-pub const NATIVE_IN_PAGES: &[&str] = &["Alt+Left", "Alt+Right", "F5", "Ctrl+R"];
+/// 0.4.3: find, print, zoom and the developer tools are the engine's own
+/// inside pages (zoom is then remembered per site from its ZoomFactorChanged).
+pub const NATIVE_IN_PAGES: &[&str] = &[
+    "Alt+Left", "Alt+Right", "F5", "Ctrl+R", "Ctrl+F", "F3", "Ctrl+P", "Ctrl+Equal", "Ctrl+Shift+Equal",
+    "Ctrl+NumAdd", "Ctrl+Minus", "Ctrl+NumSubtract", "Ctrl+0", "Ctrl+Num0", "F12", "Ctrl+Shift+I",
+];
 
 /// The binding text of every action: the user's own where set ("" = none),
 /// the default otherwise.

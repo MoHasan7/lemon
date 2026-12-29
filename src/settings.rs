@@ -75,7 +75,7 @@ pub struct Settings {
     /// V8 lite mode: less memory for JavaScript, slower heavy pages
     pub lite_js: bool,
     pub disable_gpu: bool,
-    /// low memory: no back-forward cache, no spare renderer, V8 --optimize-for-size
+    /// low memory: no back-forward cache, no spare renderer (0.4.3: no V8 flags)
     pub low_memory: bool,
 
     // ---- content ----
@@ -131,6 +131,37 @@ pub struct Settings {
     pub glass_auto: bool,
     /// put page titles in the performance report (off: hosts only)
     pub report_titles: bool,
+
+    // ---- 0.4.3
+    /// which defaults this file has seen (5 = 0.4.3: process_per_site off)
+    #[serde(default = "zero")]
+    pub defaults_rev: u32,
+    /// downloads: default folder ("" = the Windows Downloads folder)
+    pub download_dir: String,
+    /// show a Save As dialog for every download
+    pub download_ask: bool,
+    /// start from (or, when not asking, save to) the last folder chosen
+    pub download_remember: bool,
+    /// the last folder a download was saved to
+    pub download_last_dir: String,
+    /// "auto" (Windows display language) | "en" | "fa"
+    pub lang: String,
+    /// "restore" (continue where you left off) | "home"
+    pub startup: String,
+    /// page zoom per site: site -> factor (1.0 is not stored)
+    pub zoom_sites: std::collections::BTreeMap<String, f64>,
+    /// F12 / Ctrl+Shift+I and "Inspect" in the page menu
+    #[serde(default = "yes")]
+    pub devtools: bool,
+    /// offer to save passwords (the engine's own password manager)
+    #[serde(default = "yes")]
+    pub password_autosave: bool,
+    /// fill addresses and forms the engine remembered
+    #[serde(default = "yes")]
+    pub autofill: bool,
+    /// "auto" | "high": high asks Chromium for the discrete GPU
+    /// (--force_high_performance_gpu); needs a restart
+    pub gpu_pref: String,
 }
 
 impl Default for Settings {
@@ -148,7 +179,7 @@ impl Default for Settings {
             max_live_background: 3,
             keep_pinned_alive: true,
             low_after_secs: 10,
-            process_per_site: true,
+            process_per_site: false,
             lite_js: false,
             disable_gpu: false,
             low_memory: true,
@@ -186,6 +217,18 @@ impl Default for Settings {
             auto_update: true,
             glass_auto: true,
             report_titles: false,
+            defaults_rev: 5,
+            download_dir: String::new(),
+            download_ask: false,
+            download_remember: false,
+            download_last_dir: String::new(),
+            lang: "auto".into(),
+            startup: "restore".into(),
+            zoom_sites: Default::default(),
+            devtools: true,
+            password_autosave: true,
+            autofill: true,
+            gpu_pref: "auto".into(),
         }
     }
 }
@@ -306,6 +349,24 @@ impl Settings {
             }
             s.lists_rev = 4;
         }
+        // 0.4.3: one process per site off by default. With it on, every
+        // google.com page (a hidden www.google.com tab and AI Studio) ran
+        // in ONE renderer, and that renderer ran out of memory during AI
+        // Studio's zip export (two RENDER_PROCESS_EXITED OUT_OF_MEMORY
+        // 0xE0000008 events, one per tab, 2 s apart, in his 0.4.2 report).
+        if s.defaults_rev < 5 {
+            s.process_per_site = false;
+            s.defaults_rev = 5;
+        }
+        if s.lang.is_empty() {
+            s.lang = "auto".into();
+        }
+        if s.startup.is_empty() {
+            s.startup = "restore".into();
+        }
+        if s.gpu_pref.is_empty() {
+            s.gpu_pref = "auto".into();
+        }
         // 0.3.4 could learn a shared player library (video.js on cdnjs) as an ad
         s.auto_block.retain(|l| !crate::blocker::shared_cdn(l.split('|').nth(1).unwrap_or("")));
         s
@@ -335,17 +396,15 @@ impl Settings {
         if self.process_per_site {
             args.push("--process-per-site".into());
         }
-        // 0.4.2: low memory also runs V8 with --optimize-for-size, the flag
-        // Chromium itself sets on low-end devices (content/renderer/
-        // render_process_impl.cc: IsLowEndDevice() -> "--optimize-for-size"):
-        // smaller heap growth and caches, a little slower heavy scripts. It
-        // changes how V8 spends memory, not what pages can do.
-        let mut js = vec![];
+        // 0.4.3: --js-flags=--optimize-for-size (added to low memory in
+        // 0.4.2) is gone. It brought no measured saving, and the renderer
+        // that ran out of memory during AI Studio's zip export ran with it
+        // (V8 grows its heap more reluctantly and collects more often while
+        // a page builds a large zip in memory). The page's buffers are the
+        // page's; Lemon does not tune V8 any more unless Lite JavaScript is on.
+        let mut js: Vec<&str> = vec![];
         if self.lite_js {
             js.push("--lite-mode");
-        }
-        if self.low_memory {
-            js.push("--optimize-for-size");
         }
         match js.len() {
             0 => {}
@@ -354,6 +413,10 @@ impl Settings {
         }
         if self.disable_gpu {
             args.push("--disable-gpu".into());
+        } else if self.gpu_pref == "high" {
+            // Chromium switch (gpu/config/gpu_switches.cc): ask for the
+            // discrete GPU on dual-GPU laptops
+            args.push("--force_high_performance_gpu".into());
         }
         // 0.2.x also passed --enable-low-end-device-mode here. It makes
         // Chromium draw pictures with 16-bit colour (RGBA4444 tiles), which
