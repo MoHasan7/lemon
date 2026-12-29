@@ -73,7 +73,7 @@ fn r1(x: f64) -> f64 {
 }
 
 /// UTC date for file names and the header: 2026-12-29 01:30
-fn utc(secs: u64) -> (String, String) {
+pub(crate) fn utc(secs: u64) -> (String, String) {
     let days = (secs / 86400) as i64;
     let rem = secs % 86400;
     // civil from days (Howard Hinnant)

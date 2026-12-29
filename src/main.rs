@@ -38,6 +38,7 @@ mod settings;
 mod space;
 mod storage;
 mod store;
+mod stream;
 mod telemetry;
 mod update;
 #[cfg(windows)]
@@ -521,6 +522,8 @@ enum UserEvent {
     ProcFailed(u64, i32, i32, i32, String, String),
     /// 0.4.2: a download event for the log, and a toast when there is one
     Download(u64, String, Option<String>),
+    /// 0.4.6: a streamed export's writer or mover thread reports
+    Zs(stream::Ev),
     /// 0.4.3: a download started, moved on or changed state
     #[cfg(windows)]
     Dl(winx::DlMsg),
@@ -764,6 +767,8 @@ struct App {
     perf_preview: Option<(String, String, String)>,
     // ---- 0.4.3
     downloads: Vec<browse::Dl>,
+    /// 0.4.6: page-built exports being streamed to disk
+    streams: Vec<stream::Stream>,
     /// zoom Lemon itself just set on a tab (its echo is not a user choice)
     zoom_expect: std::collections::HashMap<u64, f64>,
     /// the site whose zoom a tab's view has now
@@ -1277,6 +1282,7 @@ fn main() {
         gpu_fails: vec![],
         perf_preview: None,
         downloads: browse::load_downloads(),
+        streams: Vec::new(),
         zoom_expect: Default::default(),
         zoom_site: Default::default(),
         recovering,
@@ -1591,6 +1597,9 @@ impl App {
         if what == "perf" {
             self.perf_step();
         }
+        if what == "zs_sweep" {
+            self.zs_sweep();
+        }
         // the tab menu's page is kept for a quick second use, then freed
         if what == "menu_gc" && !self.menu_open && self.menu_used.elapsed() >= Duration::from_secs(55) {
             self.menu = None;
@@ -1770,6 +1779,11 @@ impl App {
             .with_initialization_script_for_main_only(FS_JS, false);
         let builder = match guard {
             Some(js) => builder.with_initialization_script_for_main_only(js, false),
+            None => builder,
+        };
+        // 0.4.6: big zip exports streamed to disk on the listed sites (stream.js)
+        let builder = match stream::script(&self.settings) {
+            Some(js) => builder.with_initialization_script_for_main_only(js, true),
             None => builder,
         };
         let builder = builder
@@ -2563,6 +2577,7 @@ impl App {
             }
             #[cfg(windows)]
             UserEvent::Dl(m) => self.on_dl(m),
+            UserEvent::Zs(e) => self.on_zs_ev(e),
             UserEvent::Zoom(id, z) => self.on_zoom(id, z),
             UserEvent::Perms(list) => {
                 let v = match list {
@@ -3175,6 +3190,7 @@ impl App {
                 self.learn_ad_source(id, i, src, v["h"].as_str().unwrap_or(""));
             }
             "fsbar" => self.on_fsbar(&v),
+            "zs" => self.on_zs(id, &v),
             "badsrc" => {
                 let u = v["u"].as_str().unwrap_or("").to_string();
                 let h = v["h"].as_str().unwrap_or("").to_string();

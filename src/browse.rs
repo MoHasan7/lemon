@@ -222,9 +222,56 @@ impl App {
         self.downloads.iter().filter(|d| d.state == "progress" || d.state == "asking").map(|d| d.tab).collect()
     }
 
+    /// 0.4.6: where a download goes (Save As dialog, default or last folder,
+    /// or a roomier folder when the chosen one is short of space); None =
+    /// the dialog was cancelled. Shared by engine downloads and streamed exports.
+    #[cfg(windows)]
+    pub(crate) fn dl_pick_path(&mut self, name: &str, total: i64) -> Option<String> {
+        let taken = self.dl_taken();
+        if self.settings.download_ask {
+            self.push_downloads();
+            let start = if self.settings.download_remember && Path::new(&self.settings.download_last_dir).is_dir() {
+                self.settings.download_last_dir.clone()
+            } else {
+                self.dl_default_dir()
+            };
+            let suggest = file_name(&unique_path(&start, name, &taken));
+            let picked = winx::save_dialog(&self.window, &start, &suggest);
+            if let Some(p) = &picked {
+                let dir = Path::new(p).parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+                if !dir.is_empty() && dir != self.settings.download_last_dir {
+                    self.patch_settings(&serde_json::json!({ "download_last_dir": dir }));
+                }
+            }
+            picked
+        } else {
+            // 0.4.5: a folder without room for a file of known size
+            // (plus 256 MB) gives way to the roomiest default, with a toast
+            let mut dir = self.dl_folder();
+            let need = if total > 0 { total as u64 } else { 0 };
+            if free_at(&dir) < need.saturating_add(256 * 1_048_576) {
+                let alt = roomy_default(need);
+                if alt != dir && free_at(&alt) > free_at(&dir) {
+                    let msg = if self.ui_fa() {
+                        format!("جای کافی در {} نبود؛ فایل در {} ذخیره می‌شود", crate::storage::drive_of(Path::new(&dir)), alt)
+                    } else {
+                        format!("Not enough room on {}; saving to {}", crate::storage::drive_of(Path::new(&dir)), alt)
+                    };
+                    self.toast(&msg);
+                    dir = alt;
+                }
+            }
+            Some(unique_path(&dir, name, &taken))
+        }
+    }
+
     #[cfg(windows)]
     pub(crate) fn on_dl(&mut self, m: winx::DlMsg) {
         let now = crate::now_ms();
+        // 0.4.6: the marker file a page "downloads" after Lemon streamed its export
+        if m.kind == "start" && self.zs_claim(&m) {
+            return;
+        }
         match m.kind {
             "start" => {
                 let name = file_name(&m.path);
@@ -242,42 +289,7 @@ impl App {
                     ..Default::default()
                 };
                 self.downloads.push(d.clone());
-                let taken = self.dl_taken();
-                let path = if self.settings.download_ask {
-                    self.push_downloads();
-                    let start = if self.settings.download_remember && Path::new(&self.settings.download_last_dir).is_dir() {
-                        self.settings.download_last_dir.clone()
-                    } else {
-                        self.dl_default_dir()
-                    };
-                    let suggest = file_name(&unique_path(&start, &name, &taken));
-                    let picked = winx::save_dialog(&self.window, &start, &suggest);
-                    if let Some(p) = &picked {
-                        let dir = Path::new(p).parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
-                        if !dir.is_empty() && dir != self.settings.download_last_dir {
-                            self.patch_settings(&serde_json::json!({ "download_last_dir": dir }));
-                        }
-                    }
-                    picked
-                } else {
-                    // 0.4.5: a folder without room for a file of known size
-                    // (plus 256 MB) gives way to the roomiest default, with a toast
-                    let mut dir = self.dl_folder();
-                    let need = if m.total > 0 { m.total as u64 } else { 0 };
-                    if free_at(&dir) < need.saturating_add(256 * 1_048_576) {
-                        let alt = roomy_default(need);
-                        if alt != dir && free_at(&alt) > free_at(&dir) {
-                            let msg = if self.ui_fa() {
-                                format!("جای کافی در {} نبود؛ فایل در {} ذخیره می‌شود", crate::storage::drive_of(Path::new(&dir)), alt)
-                            } else {
-                                format!("Not enough room on {}; saving to {}", crate::storage::drive_of(Path::new(&dir)), alt)
-                            };
-                            self.toast(&msg);
-                            dir = alt;
-                        }
-                    }
-                    Some(unique_path(&dir, &name, &taken))
-                };
+                let path = self.dl_pick_path(&name, m.total);
                 winx::finish_download(m.id, path.as_deref());
                 match path {
                     Some(p) => {
@@ -371,6 +383,9 @@ impl App {
     }
 
     fn dl_act(&mut self, id: u64, act: &str) {
+        if id >= crate::stream::ID_BASE && self.zs_act(id, act) {
+            return;
+        }
         let Some(i) = self.downloads.iter().position(|d| d.id == id) else { return };
         let d = self.downloads[i].clone();
         match act {

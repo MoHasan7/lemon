@@ -182,6 +182,29 @@ pub struct Settings {
     /// (Chromium switch --blob-transport-by-file-trigger); 0 = engine default
     #[serde(default = "blob_disk_default")]
     pub blob_disk_mb: u32,
+
+    // ---- 0.4.6
+    /// experimental: a zip a page builds with JSZip (AI Studio's "Download
+    /// app") goes to disk piece by piece instead of being built whole in the
+    /// page's memory (stream.rs / stream.js), on the sites below
+    #[serde(default = "yes")]
+    pub stream_exports: bool,
+    /// ... on every site (off: only stream_sites)
+    pub stream_all: bool,
+    /// sites (host, subdomains included) where exports are streamed
+    #[serde(default = "stream_sites_default")]
+    pub stream_sites: Vec<String>,
+    /// only zips whose files add up to at least this many MB
+    #[serde(default = "stream_min_default")]
+    pub stream_min_mb: u32,
+}
+
+fn stream_sites_default() -> Vec<String> {
+    vec!["aistudio.google.com".into()]
+}
+
+fn stream_min_default() -> u32 {
+    16
 }
 
 fn blob_disk_default() -> u32 {
@@ -260,6 +283,10 @@ impl Default for Settings {
             cache_mb: cache_default(),
             lean_auto: true,
             blob_disk_mb: blob_disk_default(),
+            stream_exports: true,
+            stream_all: false,
+            stream_sites: stream_sites_default(),
+            stream_min_mb: stream_min_default(),
         }
     }
 }
