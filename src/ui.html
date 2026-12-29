@@ -192,7 +192,7 @@ div.chip:has(#pxmode){padding:0 5px}
 /* ---------- overlays (content is hidden while one is open) ---------- */
 .ov{display:none;position:fixed;inset:0;padding:22px clamp(14px,3vw,34px);overflow:auto;overflow-x:hidden;background:var(--bg)}
 .ov>*{max-width:980px;margin-left:auto;margin-right:auto}
-body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="diag"] #ov-diag,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield,body[data-ov="library"] #ov-library,body[data-ov="profiles"] #ov-profiles,body[data-ov="lock"] #ov-lock,body[data-ov="update"] #ov-update,body[data-ov="perf"] #ov-perf,body[data-ov="downloads"] #ov-downloads{display:block}
+body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="diag"] #ov-diag,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield,body[data-ov="library"] #ov-library,body[data-ov="profiles"] #ov-profiles,body[data-ov="lock"] #ov-lock,body[data-ov="update"] #ov-update,body[data-ov="perf"] #ov-perf,body[data-ov="downloads"] #ov-downloads,body[data-ov="picker"] #ov-picker{display:block}
 body[data-ov] #chrome{visibility:hidden}
 h1{font-size:clamp(24px,3.2vw,34px);font-weight:800;letter-spacing:-.5px;margin-bottom:18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;min-width:0}
 h1>span{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-width:0}
@@ -453,6 +453,62 @@ html.fa .ov .row small{text-align:right}
 #recov.on{display:block}
 body[data-ov]:not([data-ov=""]) #recov{display:none!important}
 #recov small{display:block;color:var(--muted);font-size:12px}
+
+/* ---- 0.4.7: settings search, settings as a tab, profiles ---- */
+.ssbox{flex:1 1 260px;max-width:440px;display:flex;align-items:center;gap:8px;height:38px;padding:0 10px 0 12px;border-radius:var(--rc);background:var(--surface2);box-shadow:inset 0 0 0 1px var(--hair);font-size:14px;font-weight:400;letter-spacing:0;cursor:text;order:1}
+.ssbox:focus-within{box-shadow:inset 0 0 0 1px var(--hair2),0 0 0 3px color-mix(in srgb,var(--accent) 28%,transparent)}
+.ssbox svg{width:16px;height:16px;flex:0 0 auto;fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round}
+.ssbox input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--text);font:inherit}
+.ssbox input::placeholder{color:var(--muted)}
+.ssx{display:none;width:22px;height:22px;border-radius:50%;color:var(--muted);font-size:11px}
+.ssx:hover{background:var(--surface2);color:var(--text)}
+.ssbox.has .ssx{display:grid;place-items:center}.ssbox.has .sskbd{display:none}
+.sskbd{font:600 11px/1 var(--font);color:var(--muted);border:1px solid var(--hair2);border-radius:6px;padding:3px 6px}
+#ov-settings h1 .close{order:2}
+#ss-res{display:none}
+#ov-settings.searching>.card{display:none}
+#ov-settings.searching #ss-res{display:block}
+.ss-count{color:var(--muted);font-size:12px;margin:0 2px 8px}
+.ssr{display:block;width:100%;text-align:start;padding:11px 14px;border-radius:14px;margin-bottom:6px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--line);contain:content}
+.ssr:hover,.ssr.sel{box-shadow:inset 0 0 0 1px var(--hair2);background:color-mix(in srgb,var(--accent) 9%,var(--surface2))}
+.ssr .ssec{display:inline-block;font-size:10.5px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);margin-bottom:3px}
+html.fa .ssr .ssec{letter-spacing:0;text-transform:none}
+.ssr .ssl{display:block;font-weight:600;font-size:14px}
+.ssr small{display:block;color:var(--muted);margin-top:3px;font-size:12px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ss-empty{padding:40px 10px;text-align:center;color:var(--muted)}
+.ss-empty b{display:block;color:var(--text);font-size:15px;margin-bottom:6px}
+.ss-flash{animation:ssflash 1.9s ease-out;border-radius:12px}
+@keyframes ssflash{0%,35%{background:color-mix(in srgb,var(--accent) 20%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 70%,transparent)}100%{background:transparent;box-shadow:0 0 0 2px transparent}}
+/* Settings as a tab: the chrome stays, the panel fills the page area */
+body.settab[data-ov="settings"] #chrome{visibility:visible}
+body.settab #ov-settings{top:var(--cy,92px)}
+body.vertical.settab #ov-settings{left:260px}
+body.settab #ov-settings h1 .close{display:none}
+body.settab #ov-settings h1{font-size:clamp(20px,2.6vw,28px)}
+.tab .tgear{width:14px;height:14px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;opacity:.85}
+/* profiles */
+.prof .pfgrip{cursor:grab;color:var(--muted);font-size:16px;padding:0 2px;user-select:none;touch-action:none}
+.prof.drag{opacity:.45}
+.prof.ovt{box-shadow:inset 0 2px 0 var(--accent)}.prof.ovb{box-shadow:inset 0 -2px 0 var(--accent)}
+.pfdef{display:inline-block;margin-inline-start:8px;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:99px;background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--text);vertical-align:2px}
+.pfmv{display:inline-flex;gap:4px}.pfmv .pill{width:28px;padding:0}
+.pfmv .pill:disabled{opacity:.35}
+.pfacts{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 100%;padding-inline-start:46px}
+.emo{display:flex;flex-wrap:wrap;gap:4px;max-width:420px}
+.emo button{width:32px;height:32px;border-radius:10px;font-size:18px;background:var(--surface2)}
+.emo button:hover{box-shadow:inset 0 0 0 1px var(--hair2)}
+#ov-picker{display:none;place-items:center}
+body[data-ov="picker"] #ov-picker{display:grid}
+.pick{max-width:760px;text-align:center;padding:20px}
+.pkmark{font-weight:800;font-size:18px;color:var(--muted);margin-bottom:6px}
+.pkh{justify-content:center;margin-bottom:26px}
+#pk-grid{display:flex;flex-wrap:wrap;justify-content:center;gap:14px}
+.pkc{width:148px;padding:18px 10px 14px;border-radius:22px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--line);display:flex;flex-direction:column;align-items:center;gap:8px;transition:transform .18s var(--spring)}
+.pkc:hover{transform:translateY(-2px);box-shadow:inset 0 0 0 1px var(--hair2)}
+.pkc .av{width:72px;height:72px;border-radius:50%;display:grid;place-items:center;font-size:28px;font-weight:800}
+.pkc b{font-size:14px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pkc small{color:var(--muted);font-size:11.5px;min-height:14px}
+.pkshow{margin-top:26px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -543,17 +599,20 @@ body[data-ov]:not([data-ov=""]) #recov{display:none!important}
   <div class="card glass"><h2>Everyone on this PC</h2><div id="proflist"></div>
     <div class="row"><div>New profile<small>Its own cookies, logins, bookmarks, history and settings</small></div>
       <span><input class="txt" style="width:200px" id="pf-new" placeholder="Name"><button class="pill sm" id="pf-create">Create and open</button></span></div>
+    <div class="row"><div>Show the profile picker when Lemon starts<small>The default profile (marked) opens when the picker is off, and always takes links from other apps</small></div><button class="sw" id="pf-picker"></button></div>
+    <p class="note">Drag ⠿ or use ↑ ↓ to change the order; the picker and this list follow it.</p>
   </div>
   <div class="card glass"><h2 id="pf-cur">This profile</h2>
     <div class="row"><div>Name</div><span><input class="txt" style="width:200px" id="pf-name"><button class="pill sm ghost" id="pf-rename">Rename</button></span></div>
     <div class="row"><div>Colour</div><div class="sws" id="pf-colors"></div></div>
     <div class="row"><div>Picture<small>Letters, font and colour, or a JPEG / PNG photo</small></div>
       <div class="avedit"><div class="avprev" id="av-prev"></div>
-        <input class="txt" style="width:70px" id="av-init" maxlength="2" placeholder="Aa">
+        <input class="txt" style="width:70px" id="av-init" maxlength="12" placeholder="Aa">
         <select id="av-font"><option value="">Segoe UI</option><option>Georgia</option><option>Consolas</option><option>Impact</option><option>Comic Sans MS</option><option>Segoe Script</option><option>Tahoma</option><option>Times New Roman</option></select>
         <input type="color" id="av-fg" title="Letter colour"><input type="color" id="av-bg" title="Background colour">
         <label class="pill sm ghost" style="cursor:pointer">Photo<input type="file" id="av-file" accept="image/jpeg,image/png" style="display:none"></label>
         <button class="pill sm ghost" id="av-noimg">Remove photo</button></div></div>
+    <div class="row"><div>Emoji<small>Shown instead of letters; type any emoji in the letters box too</small></div><div class="emo" id="av-emoji"></div></div>
     <div class="row"><div>Password<small id="pf-pwnote"></small></div>
       <span><input class="txt" type="password" style="width:150px" id="pf-old" placeholder="Current"><input class="txt" type="password" style="width:150px" id="pf-new1" placeholder="New"><input class="txt" type="password" style="width:150px" id="pf-new2" placeholder="Repeat new">
       <button class="pill sm" id="pf-pwsave">Save</button><button class="pill sm ghost" id="pf-pwdel">Remove</button></span></div>
@@ -562,6 +621,14 @@ body[data-ov]:not([data-ov=""]) #recov{display:none!important}
     <p class="note">The password locks this profile inside Lemon. The files on disk are not encrypted, so for a shared PC use a separate Windows account as well.</p>
   </div>
 </div>
+
+<!-- 0.4.7: who's using Lemon (at start) -->
+<div class="ov" id="ov-picker"><div class="pick">
+  <div class="pkmark">Lemon<span style="color:var(--accent)">.</span></div>
+  <h1 class="pkh">Who's using Lemon?</h1>
+  <div id="pk-grid"></div>
+  <label class="chk pkshow"><input type="checkbox" id="pk-show" checked> Show this when Lemon starts</label>
+</div></div>
 
 <!-- locked profile -->
 <div class="ov" id="ov-lock">
@@ -663,9 +730,10 @@ body[data-ov]:not([data-ov=""]) #recov{display:none!important}
 </div>
 
 <div class="ov" id="ov-settings">
-  <h1><span>Lemon<span style="color:var(--accent)">.</span></span><button class="pill close">Done</button></h1>
+  <h1><span>Lemon<span style="color:var(--accent)">.</span></span><label class="ssbox" id="ss-box"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input id="ss-q" type="text" placeholder="Search settings" autocomplete="off" spellcheck="false" aria-label="Search settings"><button class="ssx" id="ss-x" title="Clear (Esc)">&#x2715;</button><kbd class="sskbd" title="Ctrl+F or /">/</kbd></label><button class="pill close">Done</button></h1>
+  <div id="ss-res" role="listbox"></div>
 
-  <div class="card glass"><h2>Look</h2>
+  <div class="card glass" data-sec="look"><h2>Look</h2>
     <div class="grid" id="themes"></div>
     <div class="row"><div>Tabs</div><div class="seg" id="layout"><button data-l="horizontal">Horizontal</button><button data-l="vertical">Vertical</button></div></div>
     <div class="row"><div>Accent</div><div class="sws" id="accents"></div></div>
@@ -676,26 +744,33 @@ body[data-ov]:not([data-ov=""]) #recov{display:none!important}
     <div class="row"><div>Videos go truly full screen<small>On: a video's full-screen button fills the whole screen and hides Lemon. Off: it fills only the window, like Firefox. F11 puts the whole browser in full screen</small></div><button class="sw" data-k="video_full_screen"></button></div>
   </div>
 
-  <div class="card glass" id="langcard"><h2>Language and start</h2>
+  <div class="card glass" data-sec="language" id="langcard"><h2>Language and start</h2>
     <div class="row"><div>Language · زبان<small>Menus and panels of Lemon. Automatic follows the Windows display language</small></div>
       <select id="lang"><option value="auto">Automatic</option><option value="en">English</option><option value="fa">فارسی</option></select></div>
     <div class="row"><div>When Lemon starts</div><div class="seg" id="startup"><button data-su="restore">Continue where you left off</button><button data-su="home">Open the home page</button></div></div>
     <div class="row"><div>Home page<small>New tabs and the home page open this address</small></div><span style="display:flex;gap:8px;flex-wrap:wrap"><input class="txt" id="home" spellcheck="false"><button class="pill sm ghost" id="home-eng">Search engine's page</button></span></div>
   </div>
 
-  <div class="card glass"><h2>Tabs and windows</h2>
+  <div class="card glass" data-sec="tabs"><h2>Tabs and windows</h2>
     <div class="row"><div>Switch to tabs opened from links<small>Off: middle click, Ctrl+click and "Open link in new tab" open in the background, like Chrome. Shift+Ctrl+click always opens in front</small></div><button class="sw" data-k="switch_to_new_tabs"></button></div>
     <div class="row"><div>Show the bookmarks bar<small>Ctrl+Shift+B</small></div><button class="sw" data-k="show_bookmarks_bar"></button></div>
+    <div class="row"><div>Open Settings in<small>A tab keeps your pages one click away, like Chrome and Edge (no extra engine process: Lemon draws it). Full window covers the pages until you press Done</small></div><div class="seg" id="setopen"><button data-so="tab">A tab</button><button data-so="window">Full window</button></div></div>
     <p class="note">Right-click a link for new tab, new tab in front, new window. Right-click a tab for its menu: reload, duplicate, pin, mute, close others and more. Drag a tab to move it.</p>
   </div>
 
-  <div class="card glass" id="keycard"><h2>Keyboard shortcuts</h2>
+  <div class="card glass" data-sec="profiles" id="profcard"><h2>Profiles</h2>
+    <div class="row"><div>People on this PC<small>Add, rename, reorder, colour, letters, emoji or photo, password, duplicate, delete, desktop shortcut</small></div><button class="pill sm" id="sp-manage">Manage profiles</button></div>
+    <div class="row"><div>Default profile<small>Opens when Lemon starts and takes links from other apps</small></div><select id="sp-def"></select></div>
+    <div class="row"><div>Show the profile picker when Lemon starts<small>Asks who is using Lemon before any tab opens. Links from other apps still go straight to the default profile</small></div><button class="sw" id="sp-picker"></button></div>
+  </div>
+
+  <div class="card glass" data-sec="shortcuts" id="keycard"><h2>Keyboard shortcuts</h2>
     <div class="tools"><input class="txt" id="k-q" placeholder="Find an action or a shortcut" spellcheck="false"><span class="grow"></span><button class="pill sm ghost" id="k-resetall">Reset all</button></div>
     <p class="note" style="margin:0 0 8px">Click a shortcut, then press the new keys. Two steps: press the first combo, let go, then press the second key within a second (for example Ctrl+K, then X). Backspace removes a shortcut, Esc cancels. Shortcuts follow the key's place on the keyboard, so they work with the Persian layout too.</p>
     <div id="keylist"></div>
   </div>
 
-  <div class="card glass"><h2>Proxy</h2>
+  <div class="card glass" data-sec="proxy"><h2>Proxy</h2>
     <div class="row"><div>Mode<small>Applies at once, no restart</small></div>
       <select id="p-mode"><option value="direct">Direct</option><option value="system">System proxy</option><option value="socks5">SOCKS5</option><option value="http">HTTP</option></select></div>
     <div class="row"><div>Server</div><span><input class="txt" style="width:200px" id="p-host"> : <input class="num" id="p-port" inputmode="numeric"></span></div>
@@ -703,7 +778,7 @@ body[data-ov]:not([data-ov=""]) #recov{display:none!important}
     <p class="note" id="p-stats"></p>
   </div>
 
-  <div class="card glass"><h2>Tab sleeping</h2>
+  <div class="card glass" data-sec="sleeping"><h2>Tab sleeping</h2>
     <div class="row"><div>Lower memory of hidden tabs after<small>Memory target Low: the page trims its caches but keeps running</small></div><span><input class="num" type="number" min="3" data-n="low_after_secs"> s</span></div>
     <div class="row"><div>Freeze hidden tabs after<small>Timers and scripts stop, memory is trimmed</small></div><span><input class="num" type="number" min="5" data-n="sleep_after_secs"> s</span></div>
     <div class="row"><div>Discard hidden tabs after<small>Renderer is closed, only the address is kept</small></div><span><input class="num" type="number" min="30" data-n="discard_after_secs"> s</span></div>
@@ -713,7 +788,7 @@ body[data-ov]:not([data-ov=""]) #recov{display:none!important}
     <p class="note">Tabs playing audio and the tabs in split view are never frozen or discarded.</p>
   </div>
 
-  <div class="card glass" id="dlcard"><h2>Downloads</h2>
+  <div class="card glass" data-sec="downloads" id="dlcard"><h2>Downloads</h2>
     <div class="row"><div>Save files to<small class="pathbox" id="dl-path"></small></div><span style="display:flex;gap:8px"><button class="pill sm" id="dl-change">Change…</button><button class="pill sm ghost" id="dl-reset">Windows Downloads</button></span></div>
     <div class="row"><div>Ask where to save each file<small>A Save As dialog for every download, opened in the folder above (or the last folder, below) with the file's own name</small></div><button class="sw" data-k="download_ask"></button></div>
     <div class="row"><div>Remember the last folder I used<small>With asking on: the dialog opens in the last folder you picked. With asking off: files go to the last folder you picked in a Save As dialog. Both can be on together</small><small class="pathbox" id="dl-last"></small></div><button class="sw" data-k="download_remember"></button></div>
@@ -725,7 +800,7 @@ body[data-ov]:not([data-ov=""]) #recov{display:none!important}
     <div class="row"><div>On every site<small>Off keeps it to the sites above. On: any site's JSZip export is streamed (some sites use the zip for something other than a download; leave this off unless you need it)</small></div><button class="sw" data-k="stream_all"></button></div>
   </div>
 
-  <div class="card glass" id="storecard"><h2>Storage</h2>
+  <div class="card glass" data-sec="storage" id="storecard"><h2>Storage</h2>
     <div id="st-warn" class="stwarn" style="display:none"></div>
     <div class="row"><div>Lemon's data folder<small class="pathbox" id="st-path"></small><small id="st-kind"></small></div><span style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="pill sm" id="st-change">Change…</button><button class="pill sm ghost" id="st-open">Open folder</button><button class="pill sm ghost" id="st-default" style="display:none">Back to default</button></span></div>
     <div class="stbars" id="st-bars"><small class="mut">…</small></div>
@@ -734,7 +809,7 @@ body[data-ov]:not([data-ov=""]) #recov{display:none!important}
     <p class="note">Everything Lemon writes stays in this folder: settings, profiles, history, bookmarks, cookies and the engine's cache, ad-block lists, logs, reports, update downloads and temporary files. Change… moves it all: Lemon closes, copies and checks every file, deletes the old folder only after success, and opens again.</p>
   </div>
 
-  <div class="card glass"><h2>Privacy</h2>
+  <div class="card glass" data-sec="privacy"><h2>Privacy</h2>
     <div class="row"><div>Block ads and trackers<small>Brave's adblock engine</small></div><button class="sw" data-k="adblock"></button></div>
     <div class="row"><div>Hide ad leftovers on pages</div><button class="sw" data-k="cosmetic_filtering"></button></div>
     <div class="row"><div>Block pop-ups and pop-unders<small>A window may open only right after you click a real link or button</small></div><button class="sw" data-k="block_popups"></button></div>
@@ -754,12 +829,12 @@ body[data-ov]:not([data-ov=""]) #recov{display:none!important}
     <div class="row" id="custrow" style="display:none"><div>Custom search address<small>Put %s where the words go, for example https://example.com/?q=%s</small></div><input class="txt" id="custurl" spellcheck="false"></div>
   </div>
 
-  <div class="card glass" id="permcard"><h2>Site permissions</h2>
+  <div class="card glass" data-sec="permissions" id="permcard"><h2>Site permissions</h2>
     <p class="note" style="margin:0 0 8px">Sites ask for the camera, microphone, location or notifications with the engine's own prompt. What you answered is listed here; reset a site to be asked again.</p>
     <div id="permlist"><button class="pill sm ghost" id="perm-load">Show sites</button></div>
   </div>
 
-  <div class="card glass" id="clearcard"><h2>Clear browsing data</h2>
+  <div class="card glass" data-sec="clear" id="clearcard"><h2>Clear browsing data</h2>
     <div class="row"><div>Time range</div><select id="cl-range"><option value="3600">Last hour</option><option value="86400">Last 24 hours</option><option value="604800">Last 7 days</option><option value="2419200">Last 4 weeks</option><option value="0" selected>All time</option></select></div>
     <div style="padding:8px 0">
       <label class="chk"><input type="checkbox" data-cl="history" checked> History</label>
@@ -772,11 +847,11 @@ body[data-ov]:not([data-ov=""]) #recov{display:none!important}
     <div class="row"><div>Cookies and site data sign you out of most sites<small>Downloaded files stay on disk</small></div><button class="pill warn" id="cl-go">Clear data</button></div>
   </div>
 
-  <div class="card glass" id="defcard"><h2>Default browser</h2>
+  <div class="card glass" data-sec="default-browser" id="defcard"><h2>Default browser</h2>
     <div class="row"><div>Open links from other apps in Lemon<small>Registers Lemon for web links and .html / .pdf files for your Windows user, then opens Windows Default apps, where you pick Lemon (Windows lets only you choose). Links from other apps open as a new tab in the running Lemon</small></div><button class="pill" id="def-go">Make Lemon the default</button></div>
   </div>
 
-  <div class="card glass"><h2>Engine</h2>
+  <div class="card glass" data-sec="engine"><h2>Engine</h2>
     <div class="row"><div>One process per site<small>Off by default since 0.4.3. On: every page of one site (all google.com pages, for example) shares ONE engine process, so one heavy page can run that process out of memory and take the others with it</small></div><button class="sw" data-k="process_per_site"></button></div>
     <div class="row"><div>Lite JavaScript<small>Less memory, heavy web apps get slower</small></div><button class="sw" data-k="lite_js"></button></div>
     <div class="row"><div>Big page files on disk, not in memory<small>Files a page builds of at least this size (a zip export, for example) are written into Lemon's data folder instead of the engine's memory. 0 = off. Restart to apply</small></div><span><input class="num" type="number" min="0" max="4096" data-n="blob_disk_mb"> MB</span></div>
@@ -787,11 +862,11 @@ body[data-ov]:not([data-ov=""]) #recov{display:none!important}
     <p class="note">Engine changes apply after restarting Lemon.</p>
   </div>
 
-  <div class="card glass"><h2>Diagnostics · عیب‌یابی</h2>
+  <div class="card glass" data-sec="diagnostics"><h2>Diagnostics · عیب‌یابی</h2>
     <div class="row"><div>Performance report · گزارش کارایی<small>45 s of memory and CPU per engine process, each tab's state, start/close timings, engine events and the log. You see it before anything is copied or saved. Site names only: no full addresses, no user folder, no proxy port, no tokens, no titles (unless you tick them) · ۴۵ ثانیه؛ قبل از ذخیره پیش‌نمایش می‌بینید؛ فقط نام سایت‌ها، بدون آدرس کامل و مسیر پوشه کاربر</small><small data-perf-st></small></div><button class="pill perfbtn">Start · شروع</button></div>
   </div>
 
-  <div class="card glass"><h2>About Lemon</h2>
+  <div class="card glass" data-sec="about"><h2>About Lemon</h2>
     <div class="row"><div>Version<small id="ab-ver"></small></div><button class="pill" id="ab-check">Check for update</button></div>
     <div class="row"><div>Look for updates by itself<small>Once a day when Lemon starts, on GitHub Releases. Nothing is downloaded until you say so</small></div><button class="sw" data-k="auto_update"></button></div>
   </div>
@@ -831,7 +906,7 @@ function setOverlay(name,sub){
   if(document.body.dataset.ov==="diag"&&name!=="diag"){clearInterval(diagTimer);send({cmd:"diagClose"})}
   if(name==="diag"){clearInterval(diagTimer);send({cmd:"diagLive"});diagTimer=setInterval(()=>send({cmd:"diagLive"}),1500)}
   if(name)document.body.dataset.ov=name;else delete document.body.dataset.ov;
-  send({cmd:"overlay",on:!!name,name:name||""});
+  send({cmd:"overlay",on:!!name&&!(name==="settings"&&document.body.classList.contains("settab")),name:name||""});
   if(name==="library")openLibrary(sub||libTab);
   if(name==="profiles"){send({cmd:"profiles"});fillProfile()}
   if(name==="lock")setTimeout(()=>$("lk-pw").focus(),0);
@@ -1211,7 +1286,7 @@ $("dg-clear").onclick=()=>send({cmd:"diagClear"});
 let _cy=-1;
 function reportChrome(){
   let y=0;for(const id of ["tool","bmbar","stats","tsearch"]){const el=$(id);if(!el||getComputedStyle(el).display==="none")continue;y=Math.max(y,el.getBoundingClientRect().bottom)}
-  y=Math.ceil(y+7);if(y>20&&y!==_cy){_cy=y;send({cmd:"chromeH",y})}
+  y=Math.ceil(y+7);if(y>20)document.documentElement.style.setProperty("--cy",y+"px");if(y>20&&y!==_cy){_cy=y;send({cmd:"chromeH",y})}
 }
 new ResizeObserver(()=>reportChrome()).observe($("chrome"));
 for(const id of ["tool","bmbar","stats","tsearch"])new ResizeObserver(()=>reportChrome()).observe($(id));
@@ -1754,7 +1829,8 @@ function applyLang(fa){
   LANG_FA=fa;document.documentElement.dataset.langSet=1;document.documentElement.classList.toggle("fa",fa);document.documentElement.lang=fa?"fa":"en";
   trBusy=true;try{trNode(document.body)}finally{trBusy=false}
   trObs.disconnect();if(fa)trObs.observe(document.body,{childList:true,subtree:true,characterData:true});
-  if(S){_setKey="";render(S)}
+  // 0.4.7: re-render with the new language (the old state still said the old one, which switched it back)
+  if(S){S.fa=fa;_setKey="";render(S)}
 }
 const _toast=toast;toast=t=>_toast(T(t));window.__toast=toast;
 
@@ -1855,6 +1931,249 @@ setOverlay=function(name,sub){
   if(name==="settings"){send({cmd:"storageInfo"});if(sub==="storage")setTimeout(()=>$("storecard").scrollIntoView({block:"start",behavior:"smooth"}),30)}
 };
 Object.assign(FA,{"Storage":"فضای ذخیره‌سازی","Lemon's data folder":"پوشهٔ داده‌های لیمو","Open folder":"باز کردن پوشه","Back to default":"برگشت به پیش‌فرض","Disk cache limit":"سقف کش دیسک","Pages and images the engine keeps to open sites faster. Restart to apply. A cache that grows past twice the limit is deleted when Lemon starts":"صفحه‌ها و تصاویری که موتور نگه می‌دارد تا سایت‌ها سریع‌تر باز شوند. پس از راه‌اندازی دوباره اعمال می‌شود. کشی که از دو برابر سقف بیشتر شود هنگام شروع لیمو پاک می‌شود","Engine default":"پیش‌فرض موتور","Clear cache":"پاک کردن کش","Everything Lemon writes stays in this folder: settings, profiles, history, bookmarks, cookies and the engine's cache, ad-block lists, logs, reports, update downloads and temporary files. Change… moves it all: Lemon closes, copies and checks every file, deletes the old folder only after success, and opens again.":"هر چیزی که لیمو می‌نویسد در همین پوشه می‌ماند: تنظیمات، نمایه‌ها، تاریخچه، نشانک‌ها، کوکی‌ها و کش موتور، فهرست‌های مسدودساز، گزارش‌ها، دانلود به‌روزرسانی و فایل‌های موقت. «تغییر…» همه را منتقل می‌کند: لیمو بسته می‌شود، همهٔ فایل‌ها را کپی و بررسی می‌کند، پوشهٔ قبلی را فقط پس از موفقیت پاک می‌کند و دوباره باز می‌شود.","Portable copy":"نسخهٔ قابل‌حمل","Installed copy":"نسخهٔ نصبی","drive":"درایو","the system drive":"درایو سیستم","Engine cache":"کش موتور","Cookies and site data":"کوکی‌ها و داده‌های سایت","Profiles, history, bookmarks":"نمایه‌ها، تاریخچه، نشانک‌ها","Ad-block lists":"فهرست‌های مسدودساز","Logs and reports":"گزارش‌ها و لاگ","Updates and temp files":"به‌روزرسانی و فایل‌های موقت","Total":"مجموع","Now":"اکنون","free":"آزاد","Clearing…":"در حال پاک کردن…","Recovering after the engine stopped…":"بازیابی پس از توقف موتور…","Performance report saved; its folder is open":"گزارش کارایی ذخیره شد؛ پوشه‌اش باز است","Close the other Lemon windows (all profiles) first · اول پنجره‌های دیگر لیمو را ببندید":"اول پنجره‌های دیگر لیمو (همهٔ نمایه‌ها) را ببندید","This WebView2 runtime can't clear the cache; Lemon deletes it at the next start":"این نسخهٔ WebView2 نمی‌تواند کش را پاک کند؛ لیمو آن را در شروع بعدی پاک می‌کند"});
+if(S)render(S);
+/* ---- 0.4.7: settings search, Settings as a tab, profiles ---- */
+Object.assign(FA,{
+ "Search settings":"جست‌وجو در تنظیمات","Clear (Esc)":"پاک کردن (Esc)","Ctrl+F or /":"Ctrl+F یا /",
+ "Open Settings in":"باز کردن تنظیمات در","A tab":"یک زبانه","Full window":"تمام پنجره",
+ "A tab keeps your pages one click away, like Chrome and Edge (no extra engine process: Lemon draws it). Full window covers the pages until you press Done":"زبانه مثل کروم و اج است و صفحه‌هایتان یک کلیک فاصله دارند (بدون فرایند اضافهٔ موتور؛ خود لیمو آن را می‌کشد). تمام پنجره تا زدن «تمام» روی صفحه‌ها می‌ماند",
+ "Profiles":"نمایه‌ها","People on this PC":"افراد این رایانه",
+ "Add, rename, reorder, colour, letters, emoji or photo, password, duplicate, delete, desktop shortcut":"افزودن، تغییر نام، ترتیب، رنگ، حروف، ایموجی یا عکس، گذرواژه، تکثیر، حذف، میان‌بر روی دسکتاپ",
+ "Manage profiles":"مدیریت نمایه‌ها","Default profile":"نمایهٔ پیش‌فرض",
+ "Opens when Lemon starts and takes links from other apps":"هنگام شروع لیمو باز می‌شود و پیوندهای برنامه‌های دیگر را می‌گیرد",
+ "Show the profile picker when Lemon starts":"نمایش انتخاب نمایه هنگام شروع لیمو",
+ "Asks who is using Lemon before any tab opens. Links from other apps still go straight to the default profile":"پیش از باز شدن هر زبانه می‌پرسد چه کسی از لیمو استفاده می‌کند. پیوندهای برنامه‌های دیگر همچنان مستقیم به نمایهٔ پیش‌فرض می‌روند",
+ "The default profile (marked) opens when the picker is off, and always takes links from other apps":"وقتی انتخابگر خاموش است نمایهٔ پیش‌فرض (علامت‌دار) باز می‌شود و پیوندهای برنامه‌های دیگر همیشه به آن می‌روند",
+ "Drag ⠿ or use ↑ ↓ to change the order; the picker and this list follow it.":"برای تغییر ترتیب ⠿ را بکشید یا از ↑ ↓ استفاده کنید؛ انتخابگر و این فهرست از همین ترتیب پیروی می‌کنند.",
+ "Emoji":"ایموجی","Shown instead of letters; type any emoji in the letters box too":"به جای حروف نشان داده می‌شود؛ هر ایموجی را می‌توانید در کادر حروف هم بنویسید",
+ "Who's using Lemon?":"چه کسی از لیمو استفاده می‌کند؟","Show this when Lemon starts":"این صفحه هنگام شروع لیمو نشان داده شود",
+ "Default":"پیش‌فرض","Make default":"پیش‌فرض شود","Duplicate":"تکثیر","Desktop shortcut":"میان‌بر روی دسکتاپ","Delete":"حذف",
+ "Move up":"بالاتر","Move down":"پایین‌تر","Drag to reorder":"برای تغییر ترتیب بکشید","This window":"همین پنجره","Closed":"بسته",
+ "Open in another window":"در پنجرهٔ دیگری باز است","New window":"پنجرهٔ جدید","Its password":"گذرواژهٔ آن",
+ "Click again to delete":"برای حذف دوباره بزنید","Section":"بخش","Settings":"تنظیمات",
+ "Deletes its bookmarks, history, cookies, logins and settings from this PC. Click Delete again to confirm":"نشانک‌ها، تاریخچه، کوکی‌ها، ورودها و تنظیمات آن از این رایانه پاک می‌شود. برای تأیید دوباره «حذف» را بزنید",
+ "Lemon needs at least one profile":"لیمو دست‌کم یک نمایه لازم دارد","Close that profile's window first":"اول پنجرهٔ آن نمایه را ببندید",
+ "This profile is open here and cannot be deleted":"این نمایه همین‌جا باز است و حذف نمی‌شود","Wrong password for that profile":"گذرواژهٔ آن نمایه نادرست است",
+ "Could not make the shortcut":"میان‌بر ساخته نشد","Could not open that profile":"آن نمایه باز نشد",
+ "Settings can't be shown in split view":"تنظیمات در نمای دوتایی نشان داده نمی‌شود",
+ "Try another word, in English or Persian":"واژهٔ دیگری امتحان کنید، فارسی یا انگلیسی",
+ "Keyboard shortcuts":"میان‌برهای صفحه‌کلید"
+});
+FA_RE.push(
+ [/^(.+) opens when Lemon starts$/,m=>`${m[1]} هنگام شروع لیمو باز می‌شود`],
+ [/^Deleted (.+)\. (.+) now opens when Lemon starts$/,m=>`${m[1]} حذف شد. اکنون ${m[2]} هنگام شروع لیمو باز می‌شود`],
+ [/^Deleted (.+)$/,m=>`${m[1]} حذف شد`],[/^Made (.+)$/,m=>`${m[1]} ساخته شد`],
+ [/^Shortcut "(.+)" is on the desktop$/,m=>`میان‌بر «${m[1]}» روی دسکتاپ است`]
+);
+
+/* -- normalising for search: case, Latin accents, Arabic/Persian letter
+   forms, harakat, tatweel, ZWNJ and Persian/Arabic digits -- */
+const SS_MAP={"ي":"ی","ى":"ی","ئ":"ی","ك":"ک","ة":"ه","ۀ":"ه","أ":"ا","إ":"ا","آ":"ا","ٱ":"ا","ؤ":"و"};
+const SS_DROP=/[\u0300-\u036f\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed\u0640\u200b-\u200f\u00ad]/g;
+function ssNormMap(s){s=String(s||"");let t="";const m=[];
+  for(let i=0;i<s.length;){const cp=s.codePointAt(i),ch=String.fromCodePoint(cp);let n=SS_MAP[ch]||ch;
+    if(cp>=0x6f0&&cp<=0x6f9)n=String(cp-0x6f0);else if(cp>=0x660&&cp<=0x669)n=String(cp-0x660);
+    else n=n.normalize("NFD").replace(SS_DROP,"").toLowerCase();
+    if(/\s/.test(n))n=" ";
+    for(const x of n){t+=x;m.push(i)}i+=ch.length}
+  return {t,m}}
+const ssNorm=s=>ssNormMap(s).t.replace(/ +/g," ").trim();
+window.__ssNorm=ssNorm;
+
+const SS={idx:null,lang:null,q:"",sel:0,timer:0,res:[],t0:0,mode:""};
+const ssQ=$("ss-q"),ssBox=$("ss-box"),ssPanel=$("ov-settings");
+// every text of a node: as shown, its English original, and the Persian of that original
+function ssTexts(root,skip){const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);const sh=[],en=[],fa=[];
+  for(let n;(n=w.nextNode());){const p=n.parentElement;if(!p||(skip&&p.closest(skip))||p.closest("script,style,option[hidden]"))continue;
+    const v=n.nodeValue;if(!v.trim())continue;const o=ORIG.get(n)??v;sh.push(v.trim());en.push(o.trim());const f=FA[o.trim()];if(f)fa.push(f)}
+  const j=a=>a.join(" ").replace(/\s+/g," ").trim();return {sh:j(sh),all:j([...sh,...en,...fa])}}
+function ssBuild(){
+  const t=performance.now();const items=[];
+  for(const card of ssPanel.querySelectorAll(":scope>.card")){
+    const h2=card.querySelector("h2");if(!h2)continue;const sec=ssTexts(h2);
+    items.push({kind:"sec",el:card,sec:"",label:sec.sh,desc:"",k:{l:ssNorm(sec.all),s:"",d:"",x:""}});
+    const rows=card.querySelectorAll(".row,.chk,#keylist .kb");
+    for(const row of rows){
+      let lab,desc,extra;
+      if(row.classList.contains("kb")){lab=ssTexts(row.querySelector(".lb")||row,".cust");const kb=row.querySelector(".kbd");desc={sh:kb?kb.textContent.trim():"",all:kb?kb.textContent:""};extra={all:""}}
+      else if(row.classList.contains("chk")){lab=ssTexts(row);desc={sh:"",all:""};extra={all:""}}
+      else{const first=row.firstElementChild;if(!first)continue;lab=ssTexts(first,"small");
+        desc={sh:"",all:""};const smalls=[...first.querySelectorAll(":scope>small:not(.pathbox)")];
+        if(smalls.length){const ds=smalls.map(x=>ssTexts(x));desc={sh:ds.map(d=>d.sh).filter(Boolean).join(" · "),all:ds.map(d=>d.all).join(" ")}}
+        extra={all:[...row.children].slice(1).map(c=>ssTexts(c,".pathbox,textarea").all).join(" ")}}
+      if(!lab.sh)continue;
+      const kid=row.querySelector("[data-krec]");
+      items.push({kind:"row",el:row,krec:kid?kid.dataset.krec:"",sec:sec.sh,label:lab.sh,desc:desc.sh,k:{l:ssNorm(lab.all),s:ssNorm(sec.all),d:ssNorm(desc.all),x:ssNorm(extra.all)}});
+    }
+  }
+  SS.idx=items;SS.lang=LANG_FA;SS.buildMs=performance.now()-t;return items}
+function ssSearch(q){
+  const toks=ssNorm(q).split(" ").filter(Boolean);if(!toks.length)return [];
+  if(!SS.idx||SS.lang!==LANG_FA)ssBuild();
+  const out=[];
+  SS.idx.forEach((it,order)=>{let sc=0;
+    for(const tk of toks){const k=it.k;let s=0;
+      const li=k.l.indexOf(tk);
+      if(li>=0)s+=10+(li===0||k.l[li-1]===" "?5:0);
+      else if(k.s.includes(tk))s+=4;else if(k.d.includes(tk))s+=3;else if(k.x.includes(tk))s+=1;else return;
+      sc+=s}
+    if(it.kind==="sec")sc+=2;
+    out.push({it,sc,order,toks})});
+  out.sort((a,b)=>b.sc-a.sc||a.order-b.order);return out}
+// highlight the query's words in text as shown (works through accents and letter forms)
+function ssHl(str,toks){if(!str)return "";const {t,m}=ssNormMap(str);const rs=[];
+  for(const tk of toks){let from=0,i;while(tk&&(i=t.indexOf(tk,from))>=0){const a=m[i];let k=i+tk.length;const last=m[k-1];while(k<m.length&&m[k]===last)k++;rs.push([a,k<m.length?m[k]:str.length]);from=i+tk.length}}
+  if(!rs.length)return esc(str);rs.sort((x,y)=>x[0]-y[0]);const mg=[];for(const r of rs){const l=mg[mg.length-1];if(l&&r[0]<=l[1])l[1]=Math.max(l[1],r[1]);else mg.push(r.slice())}
+  let o="",p=0;for(const [a,b] of mg){o+=esc(str.slice(p,a))+"<mark>"+esc(str.slice(a,b))+"</mark>";p=b}return o+esc(str.slice(p))}
+function ssRender(){
+  const q=ssQ.value;SS.q=q;ssBox.classList.toggle("has",!!q);
+  const on=!!q.trim();ssPanel.classList.toggle("searching",on);
+  const box=$("ss-res");if(!on){box.innerHTML="";SS.res=[];return}
+  const t=performance.now();const res=ssSearch(q);SS.res=res;SS.sel=0;const MAX=60;
+  if(!res.length){box.innerHTML=`<div class="ss-empty"><b>${LANG_FA?`تنظیمی با «${esc(q.trim())}» پیدا نشد`:`No settings match \u201c${esc(q.trim())}\u201d`}</b><small>${esc(T("Try another word, in English or Persian"))}</small></div>`}
+  else box.innerHTML=`<p class="ss-count">${LANG_FA?`${res.length.toLocaleString("fa")} نتیجه`:`${res.length} result${res.length===1?"":"s"}`}</p>`+res.slice(0,MAX).map((r,i)=>{const it=r.it;
+    return `<button class="ssr ${i===0?"sel":""}" data-ssi="${i}" role="option"><span class="ssec">${it.kind==="sec"?esc(T("Section")):ssHl(it.sec,r.toks)}</span><span class="ssl">${ssHl(it.label,r.toks)}</span>${it.desc?`<small>${ssHl(it.desc,r.toks)}</small>`:""}</button>`}).join("");
+  SS.lastMs=performance.now()-t;
+}
+function ssClear(){ssQ.value="";clearTimeout(SS.timer);ssRender()}
+function ssFlash(el,block,instant){if(!el)return;el.scrollIntoView({block:block||"center",behavior:instant?"instant":"smooth"});el.classList.remove("ss-flash");void el.offsetWidth;el.classList.add("ss-flash");
+  el.addEventListener("animationend",()=>el.classList.remove("ss-flash"),{once:true})}
+function ssOpenResult(r){if(!r)return;const it=r.it;ssClear();
+  let el=it.el;if(it.krec){const k=document.querySelector(`[data-krec="${CSS.escape(it.krec)}"]`);el=k?k.closest(".kb"):null;if(!el){kQ="";const kq=$("k-q");if(kq)kq.value="";renderKeys();const k2=document.querySelector(`[data-krec="${CSS.escape(it.krec)}"]`);el=k2&&k2.closest(".kb")}}
+  if(!el||!el.isConnected)return;requestAnimationFrame(()=>ssFlash(el,it.kind==="sec"?"start":"center"))}
+ssQ.addEventListener("input",()=>{clearTimeout(SS.timer);SS.timer=setTimeout(()=>requestAnimationFrame(ssRender),ssQ.value.length<2?40:70)});
+// the index is built when the box gets focus, in idle time, so the first key press is quick
+ssQ.addEventListener("focus",()=>{if(!SS.idx||SS.lang!==LANG_FA){SS.idx=null;(window.requestIdleCallback||setTimeout)(()=>{if(!SS.idx)ssBuild()},{timeout:300})}});
+ssQ.addEventListener("keydown",e=>{
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){if(!SS.res.length)return;e.preventDefault();const n=Math.min(SS.res.length,60);SS.sel=(SS.sel+(e.key==="ArrowDown"?1:n-1))%n;
+    $("ss-res").querySelectorAll(".ssr").forEach((b,i)=>{b.classList.toggle("sel",i===SS.sel);if(i===SS.sel)b.scrollIntoView({block:"nearest"})});return}
+  if(e.key==="Enter"){e.preventDefault();clearTimeout(SS.timer);ssRender();ssOpenResult(SS.res[SS.sel]);ssQ.blur()}});
+$("ss-x").addEventListener("click",e=>{e.preventDefault();ssClear();ssQ.focus()});
+$("ss-res").addEventListener("click",e=>{const b=e.target.closest("[data-ssi]");if(b)ssOpenResult(SS.res[+b.dataset.ssi])});
+// a renderKeys / language change makes the index stale
+const _renderKeys47=renderKeys;renderKeys=function(){_renderKeys47();SS.idx=null};
+// Ctrl+F and "/" focus the box while Settings is shown (before the shortcut table sees them)
+window.addEventListener("keydown",e=>{
+  if(document.body.dataset.ov!=="settings"||typeof REC!=="undefined"&&REC)return;
+  const typing=/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement||{}).tagName||"");
+  const ctrlF=e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey&&e.code==="KeyF";
+  const slash=!typing&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&(e.key==="/"||(e.code==="Slash"&&!e.shiftKey));
+  if(ctrlF||slash){e.preventDefault();e.stopImmediatePropagation();ssPanel.scrollTop=0;ssQ.focus();ssQ.select()}
+},true);
+
+/* -- sections (deep links lemon://settings/<section>) -- */
+const SEC_ALIAS={dl:"downloads",perm:"permissions",lang:"language",keys:"shortcuts",search:"privacy"};
+function secEl(sec){sec=SEC_ALIAS[sec]||sec;if(!sec)return null;return ssPanel.querySelector(`:scope>.card[data-sec="${CSS.escape(sec)}"]`)}
+function ssGoSection(sec){const el=secEl(sec);if(el)setTimeout(()=>ssFlash(el,"start",true),30)}
+
+/* -- Settings as a tab -- */
+let SETTAB=false,SETTAB_SEC="",SETTAB_ENTER=false;
+const setMode=()=>(S&&S.settings&&S.settings.settings_open)||"tab";
+function ssLogOpen(sec){const t0=SS.t0;SS.t0=0;if(!t0)return;const mode=SETTAB?"tab":"window";
+  requestAnimationFrame(()=>requestAnimationFrame(()=>send({cmd:"settingsOpened",ms:Math.round((performance.now()-t0)*10)/10,mode,sec:SEC_ALIAS[sec]||sec||""})))}
+const _setOverlay47=setOverlay;
+setOverlay=function(name,sub){
+  const cur=document.body.dataset.ov;
+  // Settings opens as a tab (one per window) unless set to full window
+  if(name==="settings"&&!SETTAB_ENTER&&setMode()==="tab"&&!(S&&S.locked)){
+    if(SETTAB){if(cur!=="settings")enterSetTab(SETTAB_SEC,true);if(sub)ssGoSection(sub);if(cur!=="settings"||sub)send({cmd:"settingsTab",sec:SEC_ALIAS[sub]||sub||""});return}
+    SS.t0=performance.now();send({cmd:"settingsTab",sec:SEC_ALIAS[sub]||sub||""});return}
+  // Esc: first clears the search; in the tab it never closes the tab
+  if(!name&&cur==="settings"&&ssQ.value){ssClear();return}
+  if(!name&&cur==="picker"&&S&&S.picking)return;
+  if(!name&&SETTAB&&cur==="settings"){if(typeof tsOpen!=="undefined"&&tsOpen)toggleTS(false);else if(document.activeElement===ssQ)ssQ.blur();return}
+  if(name==="settings"&&!SETTAB_ENTER&&!SS.t0)SS.t0=performance.now();
+  if(name!=="settings"&&cur==="settings"&&ssQ.value)ssClear();
+  _setOverlay47(name,sub);
+  if(name==="settings"){send({cmd:"profiles"});if(sub)ssGoSection(sub);ssLogOpen(sub)}
+  // another panel closed over the Settings tab: back to it
+  if(!name&&SETTAB)enterSetTab(SETTAB_SEC,true);
+};
+function enterSetTab(sec,quiet){
+  SETTAB=true;SETTAB_SEC=sec;document.body.classList.add("settab");
+  const cur=document.body.dataset.ov;
+  if(cur&&cur!=="settings"&&cur!=="search")return; // a panel is open over it; shown when it closes
+  if(!quiet&&!SS.t0)SS.t0=performance.now();
+  SETTAB_ENTER=true;try{setOverlay("settings",sec||null)}finally{SETTAB_ENTER=false}
+}
+function leaveSetTab(){
+  SETTAB=false;SETTAB_SEC="";document.body.classList.remove("settab");
+  if(document.body.dataset.ov==="settings"){if(ssQ.value)ssClear();_setOverlay47(null)}
+}
+const isLemonUrl=u=>/^lemon:\/\//i.test(u||"");
+const GEAR_SVG='<svg class="tgear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
+const _render47=render;
+render=function(s){
+  // the picker comes before the password
+  _render47(s);
+  // lemon:// tabs: a gear and "Settings" in the strip
+  for(const t of s.tabs){if(!isLemonUrl(t.url))continue;const el=$("tabs").querySelector(`.tab[data-id="${t.id}"]`);if(!el)continue;
+    const tt=el.querySelector(".t");const want=T("Settings");if(tt&&tt.textContent!==want)tt.textContent=want;el.title=want;
+    if(!el.querySelector(".tgear")){const d=el.querySelector(".dot");if(d)d.remove();el.insertAdjacentHTML("afterbegin",GEAR_SVG)}}
+  const a=s.tabs.find(t=>t.active);const on=!!a&&isLemonUrl(a.url);
+  const sec=on?(a.url.split("/")[3]||""):"";
+  if(on){const lk=$("lock");lk.textContent="\u2699";lk.className=""}
+  if(on&&!SETTAB)enterSetTab(sec);
+  else if(on&&sec!==SETTAB_SEC){SETTAB_SEC=sec;if(document.body.dataset.ov==="settings"){if(sec)ssGoSection(sec)}else enterSetTab(sec,true)}
+  else if(!on&&SETTAB)leaveSetTab();
+  // who's using Lemon
+  if(s.picking&&document.body.dataset.ov!=="picker"){_setOverlay47("picker");send({cmd:"profiles"})}
+  else if(!s.picking&&document.body.dataset.ov==="picker")_setOverlay47(null);
+};
+window.__state=render;
+const _fill47=fillSettings;
+fillSettings=function(st){_fill47(st);document.querySelectorAll("#setopen [data-so]").forEach(b=>b.classList.toggle("on",b.dataset.so===(st.settings_open||"tab")));SS.idx=null};
+$("setopen").addEventListener("click",e=>{const b=e.target.closest("[data-so]");if(b)set({settings_open:b.dataset.so})});
+
+/* -- profiles -- */
+let PFMETA={picker:false,picking:false},pfDrag=null;
+function renderProfList(){const n=PF.length;
+  $("proflist").innerHTML=PF.map((p,i)=>`<div class="prof" data-pid="${esc(p.id)}">
+  <span class="pfgrip" title="${esc(T("Drag to reorder"))}">&#x283F;</span>
+  <span class="av" style="${avStyle(p)}">${p.image?"":esc(avText(p))}</span>
+  <div class="n">${esc(p.name)}${p.has_pw?" &#x1f512;":""}${p.default?`<span class="pfdef">${esc(T("Default"))}</span>`:""}<small>${esc(T(p.current?"This window":p.running?"Open in another window":"Closed"))}</small></div>
+  <span class="pfmv"><button class="pill sm ghost" data-pfmv="-1" ${i===0?"disabled":""} title="${esc(T("Move up"))}">&#x2191;</button><button class="pill sm ghost" data-pfmv="1" ${i===n-1?"disabled":""} title="${esc(T("Move down"))}">&#x2193;</button></span>
+  <button class="pill sm ${p.current?"ghost":""}" data-pfopen="${esc(p.id)}">${esc(T(p.current?"New window":"Open"))}</button>
+  <span class="pfacts">${p.default?"":`<button class="pill sm ghost" data-pfdef="1">${esc(T("Make default"))}</button>`}<button class="pill sm ghost" data-pfdup="1">${esc(T("Duplicate"))}</button><button class="pill sm ghost" data-pflnk="1">${esc(T("Desktop shortcut"))}</button>${p.current||n<2?"":`<input type="password" class="txt" style="width:130px;display:${p.has_pw?"":"none"}" placeholder="${esc(T("Its password"))}" data-pfpw="${esc(p.id)}"><button class="pill sm ghost" data-pfdel="${esc(p.id)}" style="color:var(--berry)">${esc(T("Delete"))}</button>`}</span></div>`).join("");
+  $("pf-picker").classList.toggle("on",!!PFMETA.picker);$("sp-picker").classList.toggle("on",!!PFMETA.picker);
+  const sd=$("sp-def");if(document.activeElement!==sd){sd.innerHTML=PF.map(p=>`<option value="${esc(p.id)}" ${p.default?"selected":""}>${esc(p.name)}</option>`).join("")}}
+function renderPicker(){if(!PFMETA.picking&&document.body.dataset.ov!=="picker")return;
+  $("pk-grid").innerHTML=PF.map(p=>`<button class="pkc" data-pick="${esc(p.id)}"><span class="av" style="${avStyle(p)}">${p.image?"":esc(avText(p))}</span><b>${esc(p.name)}</b><small>${p.default?esc(T("Default")):p.has_pw?"&#x1f512;":""}</small></button>`).join("");
+  $("pk-show").checked=!!PFMETA.picker}
+window.__profiles=(list,meta)=>{PF=list||[];if(meta)PFMETA=meta;renderProfList();renderPicker()};
+$("proflist").addEventListener("click",e=>{const row=e.target.closest(".prof");if(!row)return;const id=row.dataset.pid;let b;
+  if(b=e.target.closest("[data-pfmv]")){if(!b.disabled)send({cmd:"profileMove",id,dir:+b.dataset.pfmv});e.stopImmediatePropagation();return}
+  if(e.target.closest("[data-pfdef]")){send({cmd:"profileDefault",id});e.stopImmediatePropagation();return}
+  if(e.target.closest("[data-pfdup]")){send({cmd:"profileDuplicate",id});e.stopImmediatePropagation();return}
+  if(e.target.closest("[data-pflnk]")){send({cmd:"profileShortcut",id});e.stopImmediatePropagation();return}
+  if(b=e.target.closest("[data-pfdel]")){e.stopImmediatePropagation();
+    if(!b._arm){b._arm=1;b.textContent=T("Click again to delete");toast("Deletes its bookmarks, history, cookies, logins and settings from this PC. Click Delete again to confirm");setTimeout(()=>{if(b.isConnected){b._arm=0;b.textContent=T("Delete")}},4000);return}
+    const pw=row.querySelector("[data-pfpw]");send({cmd:"profileDelete",id,pw:pw?pw.value:""});return}
+},true);
+// drag to reorder (from the grip)
+$("proflist").addEventListener("pointerdown",e=>{const g=e.target.closest(".pfgrip");if(g)g.closest(".prof").draggable=true});
+$("proflist").addEventListener("dragstart",e=>{const r=e.target.closest(".prof");if(!r||!r.draggable){e.preventDefault();return}pfDrag=r.dataset.pid;r.classList.add("drag");e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",pfDrag)}catch(_){}});
+function pfClearMarks(){$("proflist").querySelectorAll(".ovt,.ovb,.drag").forEach(x=>x.classList.remove("ovt","ovb","drag"))}
+$("proflist").addEventListener("dragover",e=>{if(!pfDrag)return;const r=e.target.closest(".prof");if(!r)return;e.preventDefault();const box=r.getBoundingClientRect();const top=e.clientY<box.top+box.height/2;
+  if(!r.classList.contains(top?"ovt":"ovb")){$("proflist").querySelectorAll(".ovt,.ovb").forEach(x=>x.classList.remove("ovt","ovb"));r.classList.add(top?"ovt":"ovb")}});
+$("proflist").addEventListener("drop",e=>{if(!pfDrag)return;e.preventDefault();const r=e.target.closest(".prof");const from=pfDrag;pfDrag=null;
+  if(r&&r.dataset.pid!==from){const top=r.classList.contains("ovt");const ids=PF.map(p=>p.id).filter(x=>x!==from);let at=ids.indexOf(r.dataset.pid);if(!top)at++;ids.splice(at,0,from);
+    PF=ids.map(id=>PF.find(p=>p.id===id));renderProfList();send({cmd:"profileOrder",ids})}else pfClearMarks()});
+$("proflist").addEventListener("dragend",e=>{pfDrag=null;pfClearMarks();$("proflist").querySelectorAll("[draggable=true]").forEach(x=>x.draggable=false)});
+const pfPicker=()=>send({cmd:"profilePicker",on:!PFMETA.picker});
+$("pf-picker").onclick=pfPicker;$("sp-picker").onclick=pfPicker;
+$("sp-def").onchange=e=>send({cmd:"profileDefault",id:e.target.value});
+$("sp-manage").onclick=()=>setOverlay("profiles");
+$("pk-grid").addEventListener("click",e=>{const b=e.target.closest("[data-pick]");if(b)send({cmd:"profilePick",id:b.dataset.pick})});
+$("pk-show").onchange=e=>send({cmd:"profilePicker",on:e.target.checked});
+// emoji pictures
+const EMOJI=["🍋","😀","😎","🦊","🐱","🐼","🦁","🐸","🌙","⭐","🔥","⚽","🎮","🎧","💼","🏠","📚","🚀","🌸","❤️"];
+$("av-emoji").innerHTML=EMOJI.map(x=>`<button data-emo="${x}">${x}</button>`).join("");
+$("av-emoji").addEventListener("click",e=>{const b=e.target.closest("[data-emo]");if(!b)return;$("av-init").value=b.dataset.emo;avSend({image:""})});
+// letters box: two letters, or one emoji (a whole emoji, even with skin tone or ZWJ)
+$("av-init").addEventListener("change",e=>{const v=e.target.value.trim();let out=v;
+  try{const seg=[...new Intl.Segmenter(undefined,{granularity:"grapheme"}).segment(v)].map(x=>x.segment);out=/\p{Extended_Pictographic}/u.test(v)?seg[0]||"":seg.slice(0,2).join("")}catch(_){out=[...v].slice(0,2).join("")}
+  e.target.value=out},true);
 if(S)render(S);
 </script>
 </body>

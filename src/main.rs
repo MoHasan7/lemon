@@ -34,7 +34,9 @@ mod omni;
 mod perf;
 mod proxy;
 mod recovery;
+mod settab;
 mod settings;
+mod profiles;
 mod space;
 mod storage;
 mod store;
@@ -699,6 +701,10 @@ struct App {
     material: &'static str,
     /// third-party hosts inside the element picked last (offered for blocking)
     pick_hosts: Vec<String>,
+    /// 0.4.7: "Who's using Lemon?" is shown; the session waits in `pending`
+    picking: bool,
+    /// 0.4.7: when the Settings tab was asked for (for its [settings] line)
+    settab_t0: Option<(Instant, bool)>,
     diag_open: bool,
     /// the tab being opened now was asked for by a page
     opening_popup: bool,
@@ -918,8 +924,19 @@ fn main() {
     // pending or first-start move, before anything is read or logged
     storage::init(&argv);
     let profiles = store::load_profiles();
-    let profile = arg("--profile")
-        .and_then(|id| profiles.iter().find(|p| p.id == id).cloned())
+    // 0.4.7: without --profile, the profile set as default starts (and takes
+    // links from other apps); before, always the first in the list
+    let pprefs = store::profile_prefs();
+    let default_id = store::default_profile_id(&profiles, &pprefs);
+    let given = arg("--profile").and_then(|id| profiles.iter().find(|p| p.id == id).cloned());
+    // the picker only for a plain start: no profile, link, window or restart
+    let picking = given.is_none()
+        && pprefs.picker
+        && profiles.len() > 1
+        && browse::external_arg(&argv).is_none()
+        && !argv.iter().any(|a| matches!(a.as_str(), "--new-window" | "--after-update" | "--after-crash" | "--lean" | "--move-data"));
+    let profile = given
+        .or_else(|| profiles.iter().find(|p| p.id == default_id).cloned())
         .unwrap_or_else(|| profiles[0].clone());
     settings::set_profile(&profile.id);
     log(&format!("start v{} profile {}", env!("CARGO_PKG_VERSION"), profile.id));
@@ -1238,6 +1255,8 @@ fn main() {
         diag: Rc::new(diag::Diag::new()),
         material,
         pick_hosts: vec![],
+        picking,
+        settab_t0: None,
         diag_open: false,
         opening_popup: false,
         learn_counts: std::collections::HashMap::new(),
@@ -1324,8 +1343,11 @@ fn main() {
         },
         _ => session,
     };
-    if app.locked {
+    if app.locked || app.picking {
         app.pending = Some(session);
+        if app.picking {
+            log("[profiles] picker shown at start");
+        }
     } else {
         app.restore(session);
     }
@@ -1472,6 +1494,10 @@ fn to_url(input: &str, search: &str) -> Option<String> {
     if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("about:")
     {
         return Some(s.to_string());
+    }
+    // 0.4.7: Lemon's own pages (lemon://settings, lemon://settings/downloads)
+    if lower.starts_with("lemon://") || lower.starts_with("edge://settings") || lower.starts_with("chrome://settings") {
+        return Some(settab::canonical(&lower));
     }
     let looks_like_host = !s.contains(' ')
         && (s.contains('.') || lower.starts_with("localhost"))
@@ -1737,6 +1763,10 @@ impl App {
     // ---------------------------------------------------------------- tabs
 
     fn build_view(&self, id: u64, url: &str, page_url: Rc<RefCell<String>>, hooks: Rc<TabHooks>) -> Option<WebView> {
+        // 0.4.7: lemon:// pages (Settings) are drawn by the chrome itself
+        if settab::is_internal(url) {
+            return None;
+        }
         let hooks_new = hooks.clone();
         let diag_new = self.diag.clone();
         let p_ipc = self.proxy.clone();
@@ -1869,8 +1899,22 @@ impl App {
     /// `load`: start loading now even when it opens in the background.
     /// `opener`: tabs opened from one page line up after it, like Chrome.
     fn open_tab_at(&mut self, url: String, activate: bool, load: bool, opener: Option<u64>) {
-        if self.locked {
+        if self.locked || self.picking {
             return;
+        }
+        // 0.4.7: one Settings tab per window: focus the one that is open
+        let internal = settab::is_internal(&url);
+        if internal {
+            if let Some(i) = self.settings_tab_index() {
+                self.tabs[i].url = url.clone();
+                *self.tabs[i].page_url.borrow_mut() = url;
+                if activate {
+                    self.select(i);
+                } else {
+                    self.push_state();
+                }
+                return;
+            }
         }
         let id = self.alloc_id();
         let page_url = Rc::new(RefCell::new(url.clone()));
@@ -1906,7 +1950,7 @@ impl App {
                 url: url.clone(),
                 title: String::new(),
                 pinned: false,
-                loading: load,
+                loading: load && !internal,
                 view,
                 frozen: false,
                 hidden_since: Instant::now(),
@@ -1937,6 +1981,11 @@ impl App {
     }
 
     fn ensure_view(&mut self, idx: usize) {
+        // 0.4.7: a Settings tab never gets an engine view
+        if settab::is_internal(&self.tabs[idx].url) {
+            self.tabs[idx].loading = false;
+            return;
+        }
         // the ad-block engine is still being read (first second of a start)
         if self.engine_wait && self.tabs[idx].view.is_none() {
             self.tabs[idx].loading = true;
@@ -1994,6 +2043,9 @@ impl App {
             }
         }
         self.active = idx;
+        if settab::is_internal(&self.tabs[idx].url) {
+            self.split = None;
+        }
         self.ensure_view(idx);
         if let Some(r) = self.split.and_then(|id| self.index_of(id)) {
             self.ensure_view(r);
@@ -2069,11 +2121,16 @@ impl App {
             self.push_state();
             return;
         }
+        if self.tabs.get(self.active).is_some_and(|t| settab::is_internal(&t.url)) {
+            self.toast("Settings can't be shown in split view");
+            return;
+        }
         let active_id = self.active_id();
+        let ok = |s: &Self, id: u64| s.index_of(id).is_some_and(|i| !settab::is_internal(&s.tabs[i].url));
         let partner = self
             .last_active
-            .filter(|id| Some(*id) != active_id && self.index_of(*id).is_some())
-            .or_else(|| self.tabs.iter().map(|t| t.id).find(|id| Some(*id) != active_id));
+            .filter(|id| Some(*id) != active_id && ok(self, *id))
+            .or_else(|| self.tabs.iter().filter(|t| !settab::is_internal(&t.url)).map(|t| t.id).find(|id| Some(*id) != active_id));
         match partner {
             Some(id) => {
                 self.split = Some(id);
@@ -2908,13 +2965,16 @@ impl App {
         if !matches!(cmd, "ready" | "stats" | "chromeH" | "tabMenu" | "menuClose" | "tabAct") {
             self.hide_menu();
         }
-        if self.locked && !matches!(cmd, "ready" | "unlock" | "chromeH" | "overlay") {
+        if self.locked && !matches!(cmd, "ready" | "unlock" | "chromeH" | "overlay" | "profiles" | "profilePick" | "settingsOpened") {
             return;
         }
         if !cmd.starts_with("omni") && !matches!(cmd, "ready" | "stats" | "chromeH" | "perfState") {
             self.omni_hide();
         }
         if self.on_omni(cmd, &v) || self.on_perf_cmd(cmd, &v) {
+            return;
+        }
+        if self.on_ui_settab(cmd, &v) || self.on_ui_profiles(cmd, &v) {
             return;
         }
         if self.on_ui_storage(cmd, &v) || self.on_ui_v43(cmd, &v) || self.on_ui_v4(cmd, &v) {
@@ -3270,6 +3330,10 @@ impl App {
     }
 
     fn navigate_active(&mut self, url: &str) {
+        if settab::is_internal(url) {
+            self.navigate_internal(url);
+            return;
+        }
         let idx = self.active;
         if let Some(t) = self.tabs.get_mut(idx) {
             t.url = url.to_string();
@@ -3420,6 +3484,7 @@ impl App {
                     "icon": t.favicon,
                     "muted": !self.muted_sites.is_empty() && self.muted_sites.contains(&blocker::site_key(&t.url)),
                     "state": match t.state() {
+                        _ if settab::is_internal(&t.url) => "live",
                         TabState::Live => "live",
                         TabState::Frozen => "frozen",
                         TabState::Discarded => "discarded",
@@ -3461,7 +3526,9 @@ impl App {
             "keys": keys::ui_json(&self.settings.hotkeys),
             "update_last": self.upd_memo.last_check,
             "update_new": self.upd.as_ref().filter(|r| r.version != self.upd_memo.skip).map(|r| r.version.clone()),
-            "locked": self.locked,
+            // the picker comes first; the password after a profile is picked
+            "locked": self.locked && !self.picking,
+            "picking": self.picking,
             "profile": {
                 "id": self.profile.id,
                 "name": self.profile.name,
@@ -3506,7 +3573,7 @@ impl App {
     fn save_session(&self) {
         // a second window must not overwrite the main window's tabs, and a
         // locked window has none to save
-        if self.secondary || self.locked || self.closing {
+        if self.secondary || self.locked || self.closing || self.picking {
             return;
         }
         Session {
@@ -3918,7 +3985,10 @@ impl App {
     }
 
     fn push_profiles(&self) {
-        let list: Vec<_> = store::load_profiles()
+        let all = store::load_profiles();
+        let prefs = store::profile_prefs();
+        let def = store::default_profile_id(&all, &prefs);
+        let list: Vec<_> = all
             .into_iter()
             .map(|p| {
                 serde_json::json!({
@@ -3926,10 +3996,15 @@ impl App {
                     "has_pw": p.has_password(), "current": p.id == self.profile.id,
                     "initials": p.initials, "font": p.font, "fg": p.fg, "image": p.image,
                     "running": p.id == self.profile.id || store::profile_running(&p.id),
+                    "default": p.id == def,
                 })
             })
             .collect();
-        let _ = self.ui.evaluate_script(&format!("window.__profiles&&window.__profiles({})", serde_json::Value::from(list)));
+        let _ = self.ui.evaluate_script(&format!(
+            "window.__profiles&&window.__profiles({},{})",
+            serde_json::Value::from(list),
+            serde_json::json!({ "picker": prefs.picker, "picking": self.picking })
+        ));
     }
 
     /// wrong passwords: a growing wait after the third try
@@ -4134,7 +4209,12 @@ impl App {
                 self.push_state();
             }
             "profileAvatar" => {
-                self.profile.initials = str_of("initials").trim().chars().take(2).collect();
+                // two letters, or one emoji (0.4.7; an emoji with a skin tone
+                // or a ZWJ sequence is several chars)
+                let ini = str_of("initials");
+                let ini = ini.trim();
+                let emoji = ini.chars().any(|c| (c as u32) >= 0x2000 && !c.is_alphanumeric());
+                self.profile.initials = ini.chars().take(if emoji { 12 } else { 2 }).collect();
                 self.profile.font = str_of("font").chars().take(40).collect();
                 self.profile.fg = str_of("fg").chars().take(9).collect();
                 let img = str_of("image");
@@ -4213,28 +4293,6 @@ impl App {
                 self.profile.lock_private = v["on"].as_bool().unwrap_or(false);
                 self.save_profile();
                 self.push_state();
-            }
-            "profileDelete" => {
-                let id = str_of("id");
-                if id == "default" || id == self.profile.id {
-                    self.toast("This profile is open here and cannot be deleted");
-                    return true;
-                }
-                if store::profile_running(&id) {
-                    self.toast("Close that profile's window first");
-                    return true;
-                }
-                let mut list = store::load_profiles();
-                let Some(p) = list.iter().find(|p| p.id == id).cloned() else { return true };
-                if !p.verify(&str_of("pw")) {
-                    self.toast("Wrong password for that profile");
-                    return true;
-                }
-                list.retain(|p| p.id != id);
-                store::save_profiles(&list);
-                let _ = std::fs::remove_dir_all(settings::root_dir().join("profiles").join(&id));
-                self.toast(&format!("Deleted {}", p.name));
-                self.push_profiles();
             }
             // ---- bookmarks
             "bmToggle" => self.bookmark_active(),
@@ -4612,7 +4670,11 @@ impl App {
                 }
             },
             "duplicate" => {
-                self.open_at(url, idx + 1, true);
+                if settab::is_internal(&url) {
+                    self.select(idx);
+                } else {
+                    self.open_at(url, idx + 1, true);
+                }
             }
             "pin" => {
                 self.tabs[idx].pinned = !self.tabs[idx].pinned;

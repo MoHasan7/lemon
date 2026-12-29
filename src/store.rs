@@ -587,9 +587,45 @@ impl Profile {
     }
 }
 
+/// 0.4.7: which profile starts (and takes links from other apps), the
+/// profile picker at start, and whether the first profile (the one whose
+/// data sits in the data folder itself) was deleted. A separate file, so
+/// profiles.json keeps the shape older Lemon versions read.
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+#[serde(default)]
+pub struct ProfilePrefs {
+    /// profile id; empty = the first in the list (what older versions used)
+    pub default: String,
+    /// show "Who's using Lemon?" when Lemon starts without a profile given
+    pub picker: bool,
+    /// the first profile ("default" id) was deleted: do not bring it back
+    pub main_removed: bool,
+}
+
+pub fn profile_prefs() -> ProfilePrefs {
+    read_json(root_dir().join("profile-prefs.json"))
+}
+
+pub fn save_profile_prefs(p: &ProfilePrefs) {
+    write_json(root_dir().join("profile-prefs.json"), p)
+}
+
+/// The profile Lemon starts with when none is given: the one set as default,
+/// else the first in the list (the order the user arranged).
+pub fn default_profile_id(list: &[Profile], prefs: &ProfilePrefs) -> String {
+    if !prefs.default.is_empty() && list.iter().any(|p| p.id == prefs.default) {
+        return prefs.default.clone();
+    }
+    list.first().map(|p| p.id.clone()).unwrap_or_else(|| "default".into())
+}
+
 pub fn load_profiles() -> Vec<Profile> {
     let mut list: Vec<Profile> = read_json(root_dir().join("profiles.json"));
-    if !list.iter().any(|p| p.id == "default") {
+    // ids must be unique (a hand-edited file could repeat one)
+    let mut seen = std::collections::HashSet::new();
+    list.retain(|p| !p.id.is_empty() && seen.insert(p.id.clone()));
+    let removed = !list.is_empty() && profile_prefs().main_removed;
+    if !removed && !list.iter().any(|p| p.id == "default") {
         list.insert(
             0,
             Profile { id: "default".into(), name: "Main".into(), color: "#C7F24E".into(), ..Default::default() },

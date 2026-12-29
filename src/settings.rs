@@ -197,6 +197,16 @@ pub struct Settings {
     /// only zips whose files add up to at least this many MB
     #[serde(default = "stream_min_default")]
     pub stream_min_mb: u32,
+    // ---- 0.4.7
+    /// where Settings opens: "tab" (a lemon://settings tab in the strip,
+    /// drawn by the chrome itself, no extra engine view) or "window" (the
+    /// full-window panel of earlier versions)
+    #[serde(default = "settings_open_default")]
+    pub settings_open: String,
+}
+
+fn settings_open_default() -> String {
+    "tab".into()
 }
 
 fn stream_sites_default() -> Vec<String> {
@@ -287,6 +297,7 @@ impl Default for Settings {
             stream_all: false,
             stream_sites: stream_sites_default(),
             stream_min_mb: stream_min_default(),
+            settings_open: settings_open_default(),
         }
     }
 }
