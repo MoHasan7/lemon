@@ -34,6 +34,8 @@ mod perf;
 mod proxy;
 mod recovery;
 mod settings;
+mod space;
+mod storage;
 mod store;
 mod telemetry;
 mod update;
@@ -527,6 +529,11 @@ enum UserEvent {
     Cleared(bool),
     /// 0.4.3: a link or file handed over by another Lemon start
     OpenExternal(String),
+    /// 0.4.4: free space (level, json, log line) from the checker thread
+    Space(u8, serde_json::Value, String),
+    /// 0.4.4: Settings › Storage sizes, or (freed bytes) after Clear cache
+    Storage(serde_json::Value),
+    CacheMeasured(u64, bool),
 }
 
 /// Carries a value without Debug through UserEvent.
@@ -603,6 +610,18 @@ impl Tab {
 }
 
 struct App {
+    /// 0.4.4: started after an engine crash or with the disk critically low:
+    /// window shown early, first page built after the chrome is ready
+    recovering: bool,
+    chrome_ready: bool,
+    /// 0.4.4: free space level (0 fine, 1 low, 2 critical) and its details
+    space_level: u8,
+    space_json: serde_json::Value,
+    /// the highest level a toast was shown for (reset when it gets better)
+    space_warned: u8,
+    last_space_check: Instant,
+    /// engine cache size before "Clear cache"
+    cache_before: Option<u64>,
     window: Window,
     ui: WebView,
     #[cfg(windows)]
@@ -796,7 +815,7 @@ pub fn phases() -> Vec<(String, u64)> {
     PHASES.lock().map(|p| p.clone()).unwrap_or_default()
 }
 
-/// Append a line to %LOCALAPPDATA%\Lemon\lemon.log (kept small).
+/// Append a line to lemon.log in the profile's data folder (kept small).
 pub fn log(line: &str) {
     use std::io::Write;
     let path = settings::data_dir().join("lemon.log");
@@ -816,7 +835,8 @@ fn fatal(msg: &str) {
     unsafe {
         use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
         let text = windows_core::HSTRING::from(format!(
-            "{msg}\n\nDetails are in %LOCALAPPDATA%\\Lemon\\lemon.log"
+            "{msg}\n\nDetails are in lemon.log in Lemon's data folder:\n{}",
+            settings::data_dir().display()
         ));
         MessageBoxW(None, &text, windows_core::w!("Lemon"), MB_OK | MB_ICONERROR);
     }
@@ -882,13 +902,22 @@ fn main() {
     // lemon.exe [--profile ID] [--new-window URL] [--unlock TOKEN]
     let argv: Vec<String> = std::env::args().collect();
     let arg = |name: &str| argv.iter().position(|a| a == name).and_then(|i| argv.get(i + 1)).cloned();
+    // 0.4.4: the data folder first (portable: next to lemon.exe), with a
+    // pending or first-start move, before anything is read or logged
+    storage::init(&argv);
     let profiles = store::load_profiles();
     let profile = arg("--profile")
         .and_then(|id| profiles.iter().find(|p| p.id == id).cloned())
         .unwrap_or_else(|| profiles[0].clone());
     settings::set_profile(&profile.id);
     log(&format!("start v{} profile {}", env!("CARGO_PKG_VERSION"), profile.id));
+    storage::flush_early();
     phase("startup", "profiles read", since_start());
+    // 0.4.4: free disk on the system drive (page file) and the data drive,
+    // and free commit, at every start
+    let space0 = storage::space();
+    log(&format!("[startup] {}", space0.summary()));
+    let recovering = argv.iter().any(|a| a == "--after-crash") || space0.level() >= 2;
     // 0.4.2: the wait for the previous Lemon (after an update or an engine
     // crash) is its own step. In 0.4.1 it sat inside "settings and session
     // read" (1093 ms in the first report, 800 ms of it a fixed sleep) and
@@ -992,6 +1021,18 @@ fn main() {
         .expect("window");
     let material = apply_material(&window, &settings, win_build);
     phase("startup", &format!("window created (hidden; material {material}, Windows build {win_build})"), since_start());
+    // 0.4.4: after an engine crash (or with the disk/commit critically low)
+    // the window shows at once, in the theme colour, titled "recovering".
+    // In his 0.4.3 log the restart after the out-of-memory crash took 40 s
+    // with the window hidden: engine 9.2 s, then the first tab's view built
+    // before the event loop ran, so "chrome ready" waited ~30 s and the
+    // window only appeared from the fallback timer.
+    if recovering {
+        window.set_background_color(Some(theme_solid(&settings.theme)));
+        window.set_title("Lemon · recovering… · در حال بازیابی…");
+        window.set_visible(true);
+        phase("startup", "window shown early (recovering)", since_start());
+    }
     let t_env = Instant::now();
 
     // ---- the chrome is one transparent WebView under the page views
@@ -1231,7 +1272,17 @@ fn main() {
         downloads: browse::load_downloads(),
         zoom_expect: Default::default(),
         zoom_site: Default::default(),
+        recovering,
+        chrome_ready: false,
+        space_level: space0.level(),
+        space_json: space0.json(),
+        space_warned: 0,
+        last_space_check: Instant::now(),
+        cache_before: None,
     };
+    if recovering {
+        app.shown = true;
+    }
     #[cfg(windows)]
     win::attach_process_failed(&app.ui, 0, app.proxy.clone());
     forensics::LAST_PONG.store(since_start().max(1), Ordering::Relaxed);
@@ -1290,7 +1341,20 @@ fn main() {
     }
     app.layout();
     app.refresh_extensions();
-    app.auto_update_check();
+    if !app.recovering {
+        app.auto_update_check();
+    }
+    storage::set_report_dir(&app.settings.download_dir);
+    // 0.4.4: the cache limit is checked off the window's thread; a cache
+    // past twice its limit is deleted at the next start
+    if !secondary {
+        let limit = app.settings.cache_mb;
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(20));
+            let size = storage::check_cache_limit(limit);
+            log(&format!("[storage] engine cache {} MB (limit {} MB)", size / 1_048_576, limit));
+        });
+    }
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + TICK);
@@ -1497,6 +1561,16 @@ impl App {
         }
         if what == "gpu_kick" {
             self.gpu_kick();
+        }
+        if what == "open_pages_recover" {
+            self.ui_ready = true;
+            self.end_engine_wait();
+        }
+        if what == "space_now" {
+            self.check_space(true);
+        }
+        if what == "recover_done" && self.recovering {
+            self.end_recovering();
         }
         if what == "show" {
             self.show_window("fallback timer (chrome did not report ready)");
@@ -2026,6 +2100,10 @@ impl App {
         self.apply_external_settings();
         forensics::set_snapshot(self.snapshot());
         self.check_chrome_alive();
+        // 0.4.4: free disk and commit every 3 minutes (off this thread)
+        if now.duration_since(self.last_space_check) >= Duration::from_secs(180) {
+            self.check_space(false);
+        }
         if self.settings.glass_auto && (self.win_build == 0 || self.win_build >= 22000) {
             self.check_power();
         }
@@ -2475,8 +2553,15 @@ impl App {
                 };
                 let _ = self.ui.evaluate_script(&format!("window.__perms&&window.__perms({v})"));
             }
-            UserEvent::Cleared(ok) => self.toast(if ok { "Browsing data cleared" } else { "Some data could not be cleared" }),
+            UserEvent::Cleared(ok) => {
+                if !self.cache_cleared() {
+                    self.toast(if ok { "Browsing data cleared" } else { "Some data could not be cleared" })
+                }
+            }
             UserEvent::OpenExternal(url) => self.open_external(url),
+            UserEvent::Space(level, json, line) => self.on_space(level, json, line),
+            UserEvent::Storage(v) => self.on_storage_event(v),
+            UserEvent::CacheMeasured(b, before) => self.on_cache_measured(b, before),
             UserEvent::Ui(msg) => self.on_ui(&msg),
             UserEvent::Content(id, msg) => self.on_content(id, &msg),
             UserEvent::Title(id, title) => {
@@ -2749,6 +2834,11 @@ impl App {
         if !self.engine_wait {
             return;
         }
+        // 0.4.4: while recovering, no page view is built before the chrome
+        // has drawn (building one blocks this thread while the engine is slow)
+        if self.recovering && !self.chrome_ready {
+            return;
+        }
         self.engine_wait = false;
         if self.tabs.is_empty() || self.locked {
             return;
@@ -2794,7 +2884,7 @@ impl App {
         if self.on_omni(cmd, &v) || self.on_perf_cmd(cmd, &v) {
             return;
         }
-        if self.on_ui_v43(cmd, &v) || self.on_ui_v4(cmd, &v) {
+        if self.on_ui_storage(cmd, &v) || self.on_ui_v43(cmd, &v) || self.on_ui_v4(cmd, &v) {
             return;
         }
         if self.on_ui_v3(cmd, &v) {
@@ -2807,6 +2897,17 @@ impl App {
                 // the chrome has its state: show the window now, already drawn
                 phase("startup", "chrome ready", since_start());
                 self.later("show_now", 30);
+                self.chrome_ready = true;
+                if self.recovering {
+                    // the chrome shows "recovering" first; then the pages
+                    self.later("open_pages_recover", 150);
+                }
+                if let Some(note) = storage::take_moved_note() {
+                    self.toast(&note);
+                }
+                if self.space_level > 0 {
+                    self.later("space_now", 1500);
+                }
                 if self.just_updated {
                     self.just_updated = false;
                     self.toast(&format!("Lemon is up to date: v{}", update::CURRENT));
@@ -3199,6 +3300,7 @@ impl App {
                 || new.adblock_allow != self.settings.adblock_allow
                 || new.adblock != self.settings.adblock;
             self.settings = new;
+            storage::set_report_dir(&self.settings.download_dir);
             // settings that came from another window are already on disk;
             // writing them back would make the two windows reload each other
             if !self.external_apply {
@@ -3315,6 +3417,9 @@ impl App {
             "closed": self.closed.iter().enumerate().rev().take(12).map(|(i, (u, t, ic, _))| serde_json::json!({"i": i, "url": u, "title": t, "icon": if ic.len() < 4096 { ic.as_str() } else { "" }})).collect::<Vec<_>>(),
             "zoom": self.tabs.get(self.active).map(|t| self.zoom_for(&t.url)).unwrap_or(1.0),
             "fa": self.ui_fa(),
+            "recovering": self.recovering,
+            "disk": self.space_json,
+            "data_dir": storage::root().display().to_string(),
             "dl_dir": self.dl_default_dir(),
             "dl_win": browse::windows_downloads(),
             "version": update::CURRENT,

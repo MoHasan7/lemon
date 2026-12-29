@@ -109,7 +109,15 @@ fn known_dirs() -> Vec<(String, &'static str)> {
     if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.display().to_string())) {
         v.push((d, "<lemon>"));
     }
-    for (var, name) in [("LOCALAPPDATA", "%LOCALAPPDATA%"), ("TEMP", "%TEMP%"), ("APPDATA", "%APPDATA%"), ("USERPROFILE", "%USERPROFILE%")] {
+    // 0.4.4: the data folder (it can be anywhere the user picked) and
+    // Windows' own %TEMP% (Lemon's TEMP now points into the data folder)
+    for (p, name) in [(crate::storage::root(), "<data>"), (crate::storage::sys_temp(), "%TEMP%")] {
+        let p = p.display().to_string().trim_end_matches('\\').to_string();
+        if p.len() > 3 {
+            v.push((p, name));
+        }
+    }
+    for (var, name) in [("LOCALAPPDATA", "%LOCALAPPDATA%"), ("APPDATA", "%APPDATA%"), ("USERPROFILE", "%USERPROFILE%")] {
         if let Ok(p) = std::env::var(var) {
             let p = p.trim_end_matches('\\').to_string();
             if p.len() > 3 {

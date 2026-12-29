@@ -4,14 +4,16 @@
 //!   most once a day (main window only) and from Settings > Check for update.
 //!   The request goes through Lemon's proxy bridge like every page.
 //! * Download: the asset for this copy of Lemon (portable zip or installer),
-//!   to %TEMP%\lemon-update, checked against the SHA-256 in the release's
-//!   lemon-update.json manifest.
+//!   to <data>\updates (0.4.4; before: %TEMP%\lemon-update on C:), checked
+//!   against the SHA-256 in the release's lemon-update.json manifest. A
+//!   disk-full error (os error 112/39) moves on to the next folder (the
+//!   Lemon folder itself for the portable copy) and ends with a clear message.
 //! * Portable copy: the zip is unpacked next to lemon.exe in .lemon-update,
 //!   the running lemon.exe is renamed to lemon.old.exe (Windows allows that),
 //!   the new files are moved in, and the new lemon.exe is started with
 //!   --after-update <pid>: it waits for this process to end, removes the old
-//!   files and opens normally. User data (in %LOCALAPPDATA%\Lemon) and the
-//!   bundled "webview2" folder are never touched.
+//!   files and opens normally. User data (<lemon>\data, data-location.txt or
+//!   %LOCALAPPDATA%\Lemon) and the bundled "webview2" folder are never touched.
 //! * Installed copy: the installer runs silently (/VERYSILENT) once Lemon has
 //!   closed, then Lemon is started again.
 //! Every step is written to lemon.log with the [update] tag.
@@ -184,9 +186,29 @@ pub fn check(bridge_port: u16) -> Result<Release, String> {
 }
 
 pub fn temp_dir() -> PathBuf {
-    let d = std::env::temp_dir().join("lemon-update");
+    let d = crate::storage::root().join("updates");
     let _ = std::fs::create_dir_all(&d);
     d
+}
+
+/// Folders tried for the download, in order: <data>\updates, then (portable)
+/// .lemon-download next to lemon.exe when that is another drive.
+fn download_dirs() -> Vec<PathBuf> {
+    let mut v = vec![temp_dir()];
+    if kind() == "portable" {
+        if let Some(d) = exe_dir() {
+            let d = d.join(".lemon-download");
+            if !crate::storage::same_drive(&d, &v[0]) {
+                v.push(d);
+            }
+        }
+    }
+    v
+}
+
+enum DlErr {
+    DiskFull(PathBuf, String),
+    Other(String),
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -195,7 +217,6 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Download the asset for this copy, report progress, verify it.
 pub fn download(bridge_port: u16, rel: &Release, progress: &dyn Fn(u64, u64)) -> Result<PathBuf, String> {
-    use sha2::{Digest, Sha256};
     let asset = rel.asset().ok_or_else(|| format!("this release has no {} file", kind()))?.clone();
     let ag = agent(bridge_port, 60 * 60);
     // the expected checksum first: no point downloading what cannot be checked
@@ -211,10 +232,41 @@ pub fn download(bridge_port: u16, rel: &Release, progress: &dyn Fn(u64, u64)) ->
     let Some(want) = want else {
         return Err("the release has no checksum for this file".into());
     };
-    log(&format!("downloading {} ({} bytes)", asset.name, asset.size));
-    let path = temp_dir().join(&asset.name);
+    let mut last_full = None;
+    for dir in download_dirs() {
+        let _ = std::fs::create_dir_all(&dir);
+        if let Some((free, _)) = crate::storage::free_space(&dir) {
+            if free < asset.size + 16 * 1_048_576 {
+                log(&format!("{} has {} MB free; {} MB needed, trying the next folder", crate::storage::drive_of(&dir), free / 1_048_576, asset.size / 1_048_576 + 16));
+                last_full = Some((dir.clone(), format!("{} MB free", free / 1_048_576)));
+                continue;
+            }
+        }
+        match fetch(&ag, &asset, &want, &dir, progress) {
+            Ok(p) => return Ok(p),
+            Err(DlErr::DiskFull(d, e)) => {
+                log(&format!("download failed, disk full on {}: {e}; trying the next folder", crate::storage::drive_of(&d)));
+                last_full = Some((d, e));
+            }
+            Err(DlErr::Other(e)) => return Err(e),
+        }
+    }
+    let (d, _) = last_full.unwrap_or((temp_dir(), String::new()));
+    let drive = crate::storage::drive_of(&d);
+    let free = crate::storage::free_space(&d).map(|f| f.0 / 1_048_576).unwrap_or(0);
+    Err(format!(
+        "Not enough free space on {drive} for the update ({} MB needed, {free} MB free). Free some space or move Lemon's data in Settings › Storage, then try again · جای خالی درایو {drive} برای به‌روزرسانی کافی نیست",
+        asset.size / 1_048_576 + 16
+    ))
+}
+
+fn fetch(ag: &ureq::Agent, asset: &Asset, want: &str, dir: &Path, progress: &dyn Fn(u64, u64)) -> Result<PathBuf, DlErr> {
+    use sha2::{Digest, Sha256};
+    let io = |e: std::io::Error| if crate::storage::is_disk_full(&e) { DlErr::DiskFull(dir.to_path_buf(), e.to_string()) } else { DlErr::Other(e.to_string()) };
+    log(&format!("downloading {} ({} bytes) to {}", asset.name, asset.size, dir.display()));
+    let path = dir.join(&asset.name);
     let part = path.with_extension("part");
-    let mut r = ag.get(&asset.url).call().map_err(|e| e.to_string())?;
+    let mut r = ag.get(&asset.url).call().map_err(|e| DlErr::Other(e.to_string()))?;
     let total = r
         .headers()
         .get("content-length")
@@ -222,36 +274,43 @@ pub fn download(bridge_port: u16, rel: &Release, progress: &dyn Fn(u64, u64)) ->
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(asset.size);
     let mut reader = r.body_mut().with_config().limit(u64::MAX).reader();
-    let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    let mut file = std::fs::File::create(&part).map_err(io)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut done = 0u64;
     let mut last = std::time::Instant::now();
     progress(0, total);
-    loop {
-        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
+    let res: Result<(), DlErr> = (|| {
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| DlErr::Other(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            file.write_all(&buf[..n]).map_err(io)?;
+            done += n as u64;
+            if last.elapsed().as_millis() >= 200 {
+                last = std::time::Instant::now();
+                progress(done, total);
+            }
         }
-        hasher.update(&buf[..n]);
-        file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        done += n as u64;
-        if last.elapsed().as_millis() >= 200 {
-            last = std::time::Instant::now();
-            progress(done, total);
-        }
-    }
-    file.flush().map_err(|e| e.to_string())?;
+        file.flush().map_err(io)?;
+        Ok(())
+    })();
     drop(file);
+    if let Err(e) = res {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
     progress(done, total);
     let got = hex(&hasher.finalize());
     if got != want {
         let _ = std::fs::remove_file(&part);
         log(&format!("checksum mismatch: got {got}, want {want}"));
-        return Err("the download is damaged (checksum does not match)".into());
+        return Err(DlErr::Other("the download is damaged (checksum does not match)".into()));
     }
     let _ = std::fs::remove_file(&path);
-    std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+    std::fs::rename(&part, &path).map_err(io)?;
     log(&format!("downloaded and verified {} (sha256 {got})", path.display()));
     Ok(path)
 }
@@ -307,7 +366,7 @@ pub fn apply(file: &Path, profile: &str) -> Result<(), String> {
     for rel in &files {
         let first = rel.components().next().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).unwrap_or_default();
         // never touch the bundled engine or the user's things
-        if first == "webview2" || first == ".lemon-update" || first == "lemon.old.exe" {
+        if first == "webview2" || first == ".lemon-update" || first == "lemon.old.exe" || first == "data" || first == "data-location.txt" || first == ".lemon-download" {
             continue;
         }
         let src = root.join(rel);
@@ -431,8 +490,12 @@ fn tidy_after_update() {
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
         let _ = std::fs::remove_dir_all(dir.join(".lemon-update"));
+        let _ = std::fs::remove_dir_all(dir.join(".lemon-download"));
     }
-    let _ = std::fs::remove_dir_all(std::env::temp_dir().join("lemon-update"));
+    // 0.4.4: the data folder's downloads, and what 0.4.3 and older left in
+    // Windows' %TEMP% on C:
+    let _ = std::fs::remove_dir_all(temp_dir());
+    let _ = std::fs::remove_dir_all(crate::storage::sys_temp().join("lemon-update"));
 }
 
 #[cfg(test)]

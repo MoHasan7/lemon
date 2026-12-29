@@ -206,7 +206,7 @@ impl Bookmarks {
         out.push_str("    </DL><p>\n");
         write(self, OTHER, &mut out, 1);
         out.push_str("</DL><p>\n");
-        let dir = dirs::download_dir().unwrap_or_else(data_dir);
+        let dir = crate::storage::reports_dir();
         let path = dir.join("lemon-bookmarks.html");
         std::fs::write(&path, out).ok()?;
         Some(path)

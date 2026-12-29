@@ -1,4 +1,5 @@
-//! Settings and session, saved as JSON in %LOCALAPPDATA%\Lemon.
+//! Settings and session, saved as JSON in Lemon's data folder (see storage.rs:
+//! next to lemon.exe for the portable copy, %LOCALAPPDATA%\Lemon installed).
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -162,6 +163,15 @@ pub struct Settings {
     /// "auto" | "high": high asks Chromium for the discrete GPU
     /// (--force_high_performance_gpu); needs a restart
     pub gpu_pref: String,
+
+    // ---- 0.4.4
+    /// the engine's disk cache limit in MB (--disk-cache-size); 0 = engine default
+    #[serde(default = "cache_default")]
+    pub cache_mb: u32,
+}
+
+fn cache_default() -> u32 {
+    256
 }
 
 impl Default for Settings {
@@ -229,6 +239,7 @@ impl Default for Settings {
             password_autosave: true,
             autofill: true,
             gpu_pref: "auto".into(),
+            cache_mb: cache_default(),
         }
     }
 }
@@ -260,11 +271,11 @@ pub fn profile_id() -> &'static str {
     PROFILE.get().map(|s| s.as_str()).unwrap_or("default")
 }
 
-/// %LOCALAPPDATA%\Lemon: the log, the profile list and the ad-blocker cache
+/// Lemon's data folder: the log, the profile list and the ad-blocker cache.
+/// 0.4.4: chosen by storage::init (portable: <lemon>\data; installed:
+/// %LOCALAPPDATA%\Lemon; or the folder picked in Settings › Storage).
 pub fn root_dir() -> PathBuf {
-    let dir = dirs::data_local_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Lemon");
+    let dir = crate::storage::root();
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -410,6 +421,12 @@ impl Settings {
             0 => {}
             1 => args.push(format!("--js-flags={}", js[0])),
             _ => args.push(format!("--js-flags=\"{}\"", js.join(" "))),
+        }
+        // 0.4.4: a modest disk cache (Chromium switch kDiskCacheSize, bytes;
+        // applies to the HTTP cache of the engine's profile). Lemon also
+        // deletes the cache at start when it grew past twice this (storage.rs)
+        if self.cache_mb > 0 {
+            args.push(format!("--disk-cache-size={}", self.cache_mb as u64 * 1_048_576));
         }
         if self.disable_gpu {
             args.push("--disable-gpu".into());

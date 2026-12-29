@@ -184,7 +184,7 @@ impl Diag {
             }
         }
         let text = crate::forensics::scrub(&serde_json::to_string_pretty(&report).ok()?);
-        let dir = dirs::download_dir().unwrap_or_else(crate::settings::root_dir);
+        let dir = crate::storage::reports_dir();
         let path = dir.join(format!("lemon-diagnostics-{}.json", crate::telemetry::now()));
         std::fs::write(&path, text.as_bytes()).ok()?;
         Some(path)

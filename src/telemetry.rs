@@ -204,7 +204,7 @@ impl Store {
 
 /// Write a report file to Downloads and return its path.
 pub fn export(store: &Store, extra: serde_json::Value) -> Option<PathBuf> {
-    let dir = dirs::download_dir().unwrap_or_else(crate::settings::data_dir);
+    let dir = crate::storage::reports_dir();
     let file = dir.join(format!("Lemon-report-{}.json", now()));
     let report = serde_json::json!({
         "app": "Lemon",

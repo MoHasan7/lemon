@@ -65,6 +65,9 @@ impl App {
         if !FIRST_PAINT.swap(true, Ordering::Relaxed) {
             phase("startup", "first page has content (DOMContentLoaded)", since_start());
         }
+        if self.recovering {
+            self.end_recovering();
+        }
         self.layout();
     }
 
@@ -126,7 +129,7 @@ impl App {
                 desc,
                 self.tab_label(id),
                 if frames.is_empty() { "not reported by this runtime" } else { frames },
-                self.fail_context(id)
+                format!("{} · {}", self.fail_context(id), crate::storage::space_line())
             ),
         );
         match kind {
@@ -265,6 +268,21 @@ impl App {
         self.save_session();
         if self.data_loaded {
             self.history.save();
+        }
+        // 0.4.4: with the disk or commit critically low a blind restart would
+        // most likely crash again (his 0.4.3 log: browser process
+        // 0xE0000008 with C: full, then a 40 s restart); explain instead
+        let sp = crate::storage::space();
+        if sp.level() >= 2 {
+            log(&format!("[engine] not restarting blindly: {}", sp.summary()));
+            let text = format!(
+                "موتور مرورگر به خاطر کمبود حافظه بسته شد.\n\n{}\n\nYes: لیمو دوباره باز شود · Restart Lemon now\nNo: بستن لیمو و باز کردن تنظیمات حافظهٔ مجازی · Close Lemon and open the virtual memory settings",
+                crate::storage::low_disk_text(&sp)
+            );
+            if crate::storage::ask(&text, crate::storage::Kind::YesNo) != crate::storage::Answer::Yes {
+                crate::storage::open_virtual_memory();
+                std::process::exit(0);
+            }
         }
         let again = std::env::args().any(|a| a == "--after-crash") && since_start() < 30_000;
         if again {

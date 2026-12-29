@@ -438,6 +438,20 @@ html.fa .ov,html.fa .toast,html.fa #stats,html.fa #tsearch{direction:rtl;font-fa
 html.fa .ov .txt,html.fa .ov .num,html.fa .pathbox,html.fa .permrow .o,html.fa .kbd,html.fa pre{direction:ltr}
 html.fa .ov .row small{text-align:right}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.stwarn{border-radius:12px;padding:10px 12px;margin:4px 0 10px;background:rgba(255,92,138,.12);box-shadow:inset 0 0 0 1px rgba(255,92,138,.35);font-size:12.5px;line-height:1.55}
+.stwarn.low{background:rgba(245,230,99,.10);box-shadow:inset 0 0 0 1px rgba(245,230,99,.35)}
+.stwarn b{display:block;font-size:13.5px;margin-bottom:4px}
+.stwarn ol{margin:6px 0;padding-inline-start:20px}
+.stwarn .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.stbars{display:grid;gap:6px;padding:8px 0 4px}
+.stbar{display:grid;grid-template-columns:150px 1fr 70px;gap:10px;align-items:center;font-size:12.5px}
+.stbar i{display:block;height:6px;border-radius:3px;background:var(--surface2);overflow:hidden;box-shadow:inset 0 0 0 1px var(--line)}
+.stbar i span{display:block;height:100%;background:var(--accent);border-radius:3px}
+.stbar em{font-style:normal;text-align:end;color:var(--muted);font-variant-numeric:tabular-nums}
+#recov{position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);padding:14px 20px;border-radius:16px;font-size:14px;text-align:center;display:none;z-index:5;max-width:440px;line-height:1.6}
+#recov.on{display:block}
+body[data-ov]:not([data-ov=""]) #recov{display:none!important}
+#recov small{display:block;color:var(--muted);font-size:12px}
 </style>
 </head>
 <body>
@@ -705,6 +719,15 @@ html.fa .ov .row small{text-align:right}
     <p class="note" id="idm-warn">While IDM is on and installed, IDM takes web downloads and saves them with its own settings: the folder and ask options above apply only to what IDM does not take (files made by the page, such as AI Studio's zip export).</p>
   </div>
 
+  <div class="card glass" id="storecard"><h2>Storage</h2>
+    <div id="st-warn" class="stwarn" style="display:none"></div>
+    <div class="row"><div>Lemon's data folder<small class="pathbox" id="st-path"></small><small id="st-kind"></small></div><span style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="pill sm" id="st-change">Change…</button><button class="pill sm ghost" id="st-open">Open folder</button><button class="pill sm ghost" id="st-default" style="display:none">Back to default</button></span></div>
+    <div class="stbars" id="st-bars"><small class="mut">…</small></div>
+    <div class="row"><div>Disk cache limit<small>Pages and images the engine keeps to open sites faster. Restart to apply. A cache that grows past twice the limit is deleted when Lemon starts</small></div><select id="st-cache"><option value="128">128 MB</option><option value="256">256 MB</option><option value="512">512 MB</option><option value="1024">1 GB</option><option value="0">Engine default</option></select></div>
+    <div class="row"><div>Clear cache<small id="st-cachesz"></small></div><button class="pill sm" id="st-clear">Clear cache</button></div>
+    <p class="note">Everything Lemon writes stays in this folder: settings, profiles, history, bookmarks, cookies and the engine's cache, ad-block lists, logs, reports, update downloads and temporary files. Change… moves it all: Lemon closes, copies and checks every file, deletes the old folder only after success, and opens again.</p>
+  </div>
+
   <div class="card glass"><h2>Privacy</h2>
     <div class="row"><div>Block ads and trackers<small>Brave's adblock engine</small></div><button class="sw" data-k="adblock"></button></div>
     <div class="row"><div>Hide ad leftovers on pages</div><button class="sw" data-k="cosmetic_filtering"></button></div>
@@ -767,6 +790,7 @@ html.fa .ov .row small{text-align:right}
   </div>
 </div>
 
+<div id="recov" class="glass"><b>Recovering after the engine stopped…</b><small>Pages come back one at a time · صفحه‌ها یکی‌یکی برمی‌گردند</small><small id="recov-disk"></small></div>
 <!-- update -->
 <div class="ov" id="ov-update"><div class="card glass upd" id="upd"></div></div>
 
@@ -1759,6 +1783,66 @@ runKey=function(id){
 };
 if(S)render(S);
 send({cmd:"downloads"});
+
+/* ---- 0.4.4: storage, low-disk banner, recovering ---- */
+const stB=b=>{b=+b||0;if(b>=1073741824)return (b/1073741824).toFixed(1)+" GB";if(b>=1048576)return Math.round(b/1048576)+" MB";return Math.round(b/1024)+" KB"};
+const stG=b=>(((+b||0)/1073741824)).toFixed(1);
+let ST=null;
+window.__storage=function(j){ST=j;renderStorage()};
+function renderStorage(){
+  const j=ST;if(!j){return}
+  $("st-path").textContent=j.path||"";
+  $("st-kind").textContent=(j.portable?T("Portable copy"):T("Installed copy"))+" · "+T("drive")+" "+(j.drive||"")+(j.drive===j.sys_drive?" ("+T("the system drive")+")":"");
+  $("st-default").style.display=j.default?"none":"";
+  const rows=[["Engine cache",j.cache],["Cookies and site data",j.engine],["Profiles, history, bookmarks",j.profiles],["Ad-block lists",j.adblock],["Logs and reports",j.logs],["Updates and temp files",j.temp]];
+  const max=Math.max(1,...rows.map(r=>r[1]||0));
+  $("st-bars").innerHTML=rows.map(r=>`<div class="stbar"><span>${T(r[0])}</span><i><span style="width:${Math.max(1,Math.round((r[1]||0)*100/max))}%"></span></i><em dir="ltr">${stB(r[1])}</em></div>`).join("")+`<div class="stbar"><b>${T("Total")}</b><span></span><em dir="ltr"><b>${stB(j.total)}</b></em></div>`;
+  $("st-cachesz").textContent=T("Now")+": "+stB(j.cache);
+  if(j.space){S&&(S.disk=Object.assign({},S.disk||{},j.space));renderDisk()}
+}
+function renderDisk(){
+  const d=S&&S.disk;const w=$("st-warn");if(!w)return;
+  $("recov-disk").textContent=d&&d.level>0?`${d.sys_drive} ${stG(d.sys_free)} GB ${T("free")}`:"";
+  if(!d||!d.level){w.style.display="none";return}
+  w.style.display="";w.classList.toggle("low",d.level<2);
+  const c=d.sys_drive||"C:";
+  if(LANG_FA){
+    w.innerHTML=`<b>${d.level>1?"درایو "+c+" تقریباً پر است":"جای خالی درایو "+c+" کم است"}: ${stG(d.sys_free)} گیگابایت</b>`+
+    `ویندوز فایل صفحه‌بندی (حافظهٔ مجازی) را روی ${c} نگه می‌دارد. وقتی جا برای بزرگ شدنش نباشد، صفحه‌ها و موتور با خطای «کمبود حافظه» بسته می‌شوند، حتی اگر RAM پر نباشد.`+
+    (d.commit_limit?` حافظهٔ commit آزاد: ${stG(d.commit_free)} از ${stG(d.commit_limit)} گیگابایت.`:"")+
+    `<ol><li>روی ${c} جا خالی کنید (Disk Cleanup)، یا</li><li>فایل صفحه‌بندی را جابه‌جا کنید: «تنظیمات حافظهٔ مجازی» ← زبانهٔ Advanced ← Change ← تیک Automatically manage را بردارید ← درایو دیگر (مثلاً E:) ← System managed size ← Set ← درایو ${c} ← No paging file ← Set ← OK و ری‌استارت ویندوز.</li></ol>`+
+    (d.same?`داده‌های لیمو هم روی ${c} است؛ با «تغییر…» آن را به درایو دیگر ببرید.`:"")+
+    `<div class="btns"><button class="pill sm" data-st="storageVm">تنظیمات حافظهٔ مجازی</button><button class="pill sm ghost" data-st="storageCleanup">Disk Cleanup</button><button class="pill sm ghost" data-st="storageWin">تنظیمات Storage ویندوز</button></div>`;
+  }else{
+    w.innerHTML=`<b>${d.level>1?c+" is almost full":"Low disk space on "+c}: ${stG(d.sys_free)} GB free</b>`+
+    `Windows keeps its page file (virtual memory) on ${c}. When it cannot grow, pages and the engine crash with "out of memory" even though RAM is not full.`+
+    (d.commit_limit?` Free commit: ${stG(d.commit_free)} of ${stG(d.commit_limit)} GB.`:"")+
+    `<ol><li>Free space on ${c} (Disk Cleanup), or</li><li>move the page file: Virtual memory settings › Advanced › Change › untick "Automatically manage" › another drive (E:) › System managed size › Set › ${c} › No paging file › Set › OK, then restart Windows.</li></ol>`+
+    (d.same?`Lemon's data is on ${c} too: move it with Change….`:"")+
+    `<div class="btns"><button class="pill sm" data-st="storageVm">Virtual memory settings</button><button class="pill sm ghost" data-st="storageCleanup">Disk Cleanup</button><button class="pill sm ghost" data-st="storageWin">Windows storage settings</button></div>`;
+  }
+}
+$("st-warn").addEventListener("click",e=>{const b=e.target.closest("[data-st]");if(b)send({cmd:b.dataset.st})});
+$("st-change").onclick=()=>send({cmd:"storagePick"});
+$("st-open").onclick=()=>send({cmd:"storageOpen"});
+$("st-default").onclick=()=>send({cmd:"storageDefault"});
+$("st-clear").onclick=()=>{$("st-cachesz").textContent=T("Clearing…");send({cmd:"storageClearCache"})};
+$("st-cache").onchange=e=>set({cache_mb:+e.target.value});
+const _render44=render;
+render=function(s){
+  _render44(s);
+  $("recov").classList.toggle("on",!!s.recovering);
+  if(s.settings&&document.activeElement!==$("st-cache"))$("st-cache").value=String(s.settings.cache_mb??256);
+  renderDisk();
+};
+window.__state=render;
+const _setOverlay44=setOverlay;
+setOverlay=function(name,sub){
+  _setOverlay44(name,sub);
+  if(name==="settings"){send({cmd:"storageInfo"});if(sub==="storage")setTimeout(()=>$("storecard").scrollIntoView({block:"start",behavior:"smooth"}),30)}
+};
+Object.assign(FA,{"Storage":"فضای ذخیره‌سازی","Lemon's data folder":"پوشهٔ داده‌های لیمو","Open folder":"باز کردن پوشه","Back to default":"برگشت به پیش‌فرض","Disk cache limit":"سقف کش دیسک","Pages and images the engine keeps to open sites faster. Restart to apply. A cache that grows past twice the limit is deleted when Lemon starts":"صفحه‌ها و تصاویری که موتور نگه می‌دارد تا سایت‌ها سریع‌تر باز شوند. پس از راه‌اندازی دوباره اعمال می‌شود. کشی که از دو برابر سقف بیشتر شود هنگام شروع لیمو پاک می‌شود","Engine default":"پیش‌فرض موتور","Clear cache":"پاک کردن کش","Everything Lemon writes stays in this folder: settings, profiles, history, bookmarks, cookies and the engine's cache, ad-block lists, logs, reports, update downloads and temporary files. Change… moves it all: Lemon closes, copies and checks every file, deletes the old folder only after success, and opens again.":"هر چیزی که لیمو می‌نویسد در همین پوشه می‌ماند: تنظیمات، نمایه‌ها، تاریخچه، نشانک‌ها، کوکی‌ها و کش موتور، فهرست‌های مسدودساز، گزارش‌ها، دانلود به‌روزرسانی و فایل‌های موقت. «تغییر…» همه را منتقل می‌کند: لیمو بسته می‌شود، همهٔ فایل‌ها را کپی و بررسی می‌کند، پوشهٔ قبلی را فقط پس از موفقیت پاک می‌کند و دوباره باز می‌شود.","Portable copy":"نسخهٔ قابل‌حمل","Installed copy":"نسخهٔ نصبی","drive":"درایو","the system drive":"درایو سیستم","Engine cache":"کش موتور","Cookies and site data":"کوکی‌ها و داده‌های سایت","Profiles, history, bookmarks":"نمایه‌ها، تاریخچه، نشانک‌ها","Ad-block lists":"فهرست‌های مسدودساز","Logs and reports":"گزارش‌ها و لاگ","Updates and temp files":"به‌روزرسانی و فایل‌های موقت","Total":"مجموع","Now":"اکنون","free":"آزاد","Clearing…":"در حال پاک کردن…","Recovering after the engine stopped…":"بازیابی پس از توقف موتور…","Performance report saved; its folder is open":"گزارش کارایی ذخیره شد؛ پوشه‌اش باز است","Close the other Lemon windows (all profiles) first · اول پنجره‌های دیگر لیمو را ببندید":"اول پنجره‌های دیگر لیمو (همهٔ نمایه‌ها) را ببندید","This WebView2 runtime can't clear the cache; Lemon deletes it at the next start":"این نسخهٔ WebView2 نمی‌تواند کش را پاک کند؛ لیمو آن را در شروع بعدی پاک می‌کند"});
+if(S)render(S);
 </script>
 </body>
 </html>

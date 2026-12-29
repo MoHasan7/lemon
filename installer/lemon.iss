@@ -76,4 +76,4 @@ Filename: "{app}\lemon.exe"; Description: "{cm:LaunchProgram,Lemon}"; Flags: now
 
 [UninstallDelete]
 Type: files; Name: "{app}\lemon.old.exe"
-; settings, tabs and bookmarks stay in %LOCALAPPDATA%\Lemon
+; settings, tabs and bookmarks stay in %LOCALAPPDATA%\Lemon (or the folder in its data-location.txt)

@@ -138,17 +138,16 @@ impl App {
                     let ok = false;
                     self.toast(if ok { "Report copied · گزارش کپی شد" } else { "Could not copy" });
                 } else {
-                    let dir = dirs::download_dir()
-                        .filter(|d| d.is_dir())
-                        .or_else(|| dirs::desktop_dir().filter(|d| d.is_dir()))
-                        .unwrap_or_else(settings::data_dir);
+                    // 0.4.4: Lemon's download folder, else Downloads when it is
+                    // not on the (full) system drive, else <data>\reports
+                    let dir = crate::storage::reports_dir();
                     let path = dir.join(&name);
                     if std::fs::write(&path, text.as_bytes()).is_ok() {
                         log(&format!("[perf] report saved: {}", path.display()));
                         #[cfg(windows)]
                         let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
                         self.perf_ui(serde_json::json!({"state": "saved", "path": crate::forensics::scrub(&path.display().to_string())}));
-                        self.toast("Performance report saved in Downloads");
+                        self.toast("Performance report saved; its folder is open");
                     } else {
                         self.perf_ui(serde_json::json!({"state": "error"}));
                     }
@@ -401,6 +400,12 @@ impl App {
         if run.total_samples.is_empty() {
             hints.push("No samples (the report was too short).".into());
         }
+        {
+            let sp = crate::storage::space();
+            if sp.level() > 0 {
+                hints.push(format!("Disk space is {}: {}. Windows' page file lives on {}; when it cannot grow, the engine dies with 0xE0000008 (out of memory) even with RAM left. Free space there or move the page file (Settings › Storage).", if sp.level() == 2 { "critically low" } else { "low" }, sp.summary(), sp.sys_drive));
+            }
+        }
 
         let gpu = {
             let mut g = crate::forensics::gpu_info();
@@ -446,6 +451,8 @@ impl App {
             "tabs": tabs,
             "gpu": gpu,
             "system_memory": crate::forensics::system_memory(),
+            "free_space": crate::storage::space_line(),
+            "data_folder": if crate::storage::portable() { "portable" } else { "installed" },
             "engine_events": engine_events,
             "timings": timings,
             "settings": st,
@@ -463,6 +470,8 @@ impl App {
         pr(&mut txt, format!("Lemon {} · {} · {} s · WebView2 {}", env!("CARGO_PKG_VERSION"), when, run.started.elapsed().as_secs(), runtime));
         pr(&mut txt, format!("Average total: {avg_mb} MB private working set, {avg_cpu}% CPU (whole machine, like Task Manager)"));
         pr(&mut txt, format!("Engine switches: {}", self.engine_args));
+        pr(&mut txt, format!("{} · {}", crate::forensics::system_memory(), crate::storage::space_line()));
+        pr(&mut txt, format!("Data folder: {} (drive {})", crate::forensics::scrub(&crate::storage::root().display().to_string()), crate::storage::drive_of(&crate::storage::root())));
         pr(&mut txt, String::new());
         pr(&mut txt, "== Findings ==".into());
         for h in &hints {
