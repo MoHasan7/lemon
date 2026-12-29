@@ -168,6 +168,24 @@ pub struct Settings {
     /// the engine's disk cache limit in MB (--disk-cache-size); 0 = engine default
     #[serde(default = "cache_default")]
     pub cache_mb: u32,
+
+    // ---- 0.4.5
+    /// lean mode when Windows' commit (RAM + page file) is short: background
+    /// tabs discarded early (lean.rs) and, if short when the engine starts
+    /// or after an out-of-memory engine exit, no spare renderer and no
+    /// back-forward cache
+    #[serde(default = "yes")]
+    pub lean_auto: bool,
+    /// blobs a page makes of at least this many MB are written by the page
+    /// straight into the engine's blob_storage folder (inside Lemon's data
+    /// folder) instead of being held in the engine's browser process memory
+    /// (Chromium switch --blob-transport-by-file-trigger); 0 = engine default
+    #[serde(default = "blob_disk_default")]
+    pub blob_disk_mb: u32,
+}
+
+fn blob_disk_default() -> u32 {
+    32
 }
 
 fn cache_default() -> u32 {
@@ -240,6 +258,8 @@ impl Default for Settings {
             autofill: true,
             gpu_pref: "auto".into(),
             cache_mb: cache_default(),
+            lean_auto: true,
+            blob_disk_mb: blob_disk_default(),
         }
     }
 }
@@ -390,7 +410,10 @@ impl Settings {
         // wry's default list also disables SmartScreen; we keep SmartScreen ON
         // (phishing / malware protection), so only the two UI features are off.
         let mut off = vec!["msWebOOUI", "msPdfOOUI"];
-        if self.low_memory {
+        // 0.4.5: lean engine when commit (RAM + page file) is short at
+        // start, or right after the engine ended out of memory (--lean)
+        let lean = self.lean_auto && (std::env::args().any(|a| a == "--lean") || crate::lean::tight_at_start());
+        if self.low_memory || lean {
             // pages kept whole in memory for the Back button
             off.push("BackForwardCache");
             // 0.4.2: no pre-started spare renderer waiting for the next
@@ -427,6 +450,23 @@ impl Settings {
         // deletes the cache at start when it grew past twice this (storage.rs)
         if self.cache_mb > 0 {
             args.push(format!("--disk-cache-size={}", self.cache_mb as u64 * 1_048_576));
+        }
+        // 0.4.5: big blobs go to disk instead of the browser process's
+        // memory. Chromium's BlobMemoryController keeps every blob in the
+        // browser process up to 2 GB (64-bit desktop) and only pages to
+        // disk past that or under memory pressure, and never when the
+        // blob folder's drive has less than ~4 GB free
+        // (storage/browser/blob/blob_memory_controller.cc,
+        // CalculateBlobStorageLimitsImpl / AdjustDiskUsage). The switch is
+        // read in release builds (BlobStorageLimits constructor,
+        // storage/browser/blob/blob_storage_constants.cc) and makes
+        // DetermineStrategy pick FILE transport: the renderer writes the
+        // bytes into files under <user data>\EBWebView\<profile>\blob_storage,
+        // which lives in Lemon's data folder (E: for his portable copy).
+        // When that drive has too little room the engine silently keeps
+        // using memory, as before.
+        if self.blob_disk_mb > 0 {
+            args.push(format!("--blob-transport-by-file-trigger={}", self.blob_disk_mb as u64 * 1_048_576));
         }
         if self.disable_gpu {
             args.push("--disable-gpu".into());

@@ -33,7 +33,10 @@ impl App {
         } else if level > self.space_warned || (force && self.space_warned == 0) {
             self.space_warned = level;
             let gb = |k: &str| json[k].as_u64().unwrap_or(0) as f64 / 1_073_741_824.0;
-            let drive = json["sys_drive"].as_str().unwrap_or("C:").to_string();
+            // 0.4.5: name the drive that is actually short
+            let (dk, fk) = if json["data_free"].as_u64().unwrap_or(u64::MAX) < json["sys_free"].as_u64().unwrap_or(u64::MAX) { ("data_drive", "data_free") } else { ("sys_drive", "sys_free") };
+            let drive = json[dk].as_str().unwrap_or("C:").to_string();
+            let gb = |k: &str| gb(if k == "sys_free" { fk } else { k });
             let text = if self.ui_fa() {
                 if level == 2 {
                     format!("درایو {drive} تقریباً پر است ({:.1} گیگابایت). ممکن است صفحه‌ها با «کمبود حافظه» بسته شوند. تنظیمات › فضای ذخیره‌سازی", gb("sys_free"))

@@ -70,6 +70,72 @@ pub fn windows_downloads() -> String {
         .unwrap_or_default()
 }
 
+/// 0.4.5: free bytes on the drive of `dir` (u64::MAX when unknown).
+pub fn free_at(dir: &str) -> u64 {
+    crate::storage::free_space(Path::new(dir)).map(|(f, _)| f).unwrap_or(u64::MAX)
+}
+
+/// 0.4.5: Chrome's or Edge's own download folder (download.default_directory
+/// in their Default profile's Preferences), when one is set and exists. His
+/// Chrome saves to another drive while Windows' Downloads sits on a full C:.
+pub fn other_browser_download_dir() -> Option<String> {
+    static DIR: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let la = std::env::var_os("LOCALAPPDATA")?;
+        for rel in ["Google\\Chrome\\User Data\\Default\\Preferences", "Microsoft\\Edge\\User Data\\Default\\Preferences"] {
+            let Ok(b) = std::fs::read(Path::new(&la).join(rel)) else { continue };
+            let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else { continue };
+            if let Some(d) = v["download"]["default_directory"].as_str() {
+                if !d.is_empty() && Path::new(d).is_dir() {
+                    return Some(d.to_string());
+                }
+            }
+        }
+        None
+    })
+    .clone()
+}
+
+const GB: u64 = 1_073_741_824;
+
+/// 0.4.5: the folder for downloads when the user picked none: Windows'
+/// Downloads, unless its drive lacks room (`need` bytes + 1 GB); then
+/// Chrome's / Edge's download folder, then `<data>\Downloads` (Lemon's data
+/// drive), whichever has the most room. 0.4.3/0.4.4 always used Windows'
+/// Downloads, so on a full C: the engine's temporary download file and the
+/// zip itself had nowhere to go, while Chrome saved to his other drive.
+pub fn roomy_default(need: u64) -> String {
+    let win = windows_downloads();
+    let want = need.saturating_add(GB);
+    let wf = free_at(&win);
+    if wf >= want {
+        return win;
+    }
+    let mut best = (win.clone(), wf);
+    let data_dl = crate::storage::root().join("Downloads").to_string_lossy().to_string();
+    for c in [other_browser_download_dir(), Some(data_dl.clone())].into_iter().flatten() {
+        let f = free_at(&c);
+        if f > best.1 && f != u64::MAX {
+            best = (c, f);
+        }
+    }
+    if best.0 == data_dl {
+        let _ = std::fs::create_dir_all(&data_dl);
+    }
+    if best.0 != win {
+        static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            crate::log(&format!(
+                "[download] Windows Downloads has {:.1} GB free; downloads go to drive {} ({:.1} GB free) until a folder is chosen",
+                wf as f64 / GB as f64,
+                crate::storage::drive_of(Path::new(&best.0)),
+                best.1 as f64 / GB as f64
+            ));
+        }
+    }
+    best.0
+}
+
 /// `dir/name`, or `dir/name (1).ext`, `(2)`… when taken (on disk or by a
 /// running download).
 pub fn unique_path(dir: &str, name: &str, taken: &[String]) -> String {
@@ -122,7 +188,7 @@ impl App {
 
     pub(crate) fn dl_default_dir(&self) -> String {
         let d = &self.settings.download_dir;
-        if !d.is_empty() && Path::new(d).is_dir() { d.clone() } else { windows_downloads() }
+        if !d.is_empty() && Path::new(d).is_dir() { d.clone() } else { roomy_default(0) }
     }
 
     /// The engine's own default folder follows Lemon's choice (used by the
@@ -194,7 +260,23 @@ impl App {
                     }
                     picked
                 } else {
-                    Some(unique_path(&self.dl_folder(), &name, &taken))
+                    // 0.4.5: a folder without room for a file of known size
+                    // (plus 256 MB) gives way to the roomiest default, with a toast
+                    let mut dir = self.dl_folder();
+                    let need = if m.total > 0 { m.total as u64 } else { 0 };
+                    if free_at(&dir) < need.saturating_add(256 * 1_048_576) {
+                        let alt = roomy_default(need);
+                        if alt != dir && free_at(&alt) > free_at(&dir) {
+                            let msg = if self.ui_fa() {
+                                format!("جای کافی در {} نبود؛ فایل در {} ذخیره می‌شود", crate::storage::drive_of(Path::new(&dir)), alt)
+                            } else {
+                                format!("Not enough room on {}; saving to {}", crate::storage::drive_of(Path::new(&dir)), alt)
+                            };
+                            self.toast(&msg);
+                            dir = alt;
+                        }
+                    }
+                    Some(unique_path(&dir, &name, &taken))
                 };
                 winx::finish_download(m.id, path.as_deref());
                 match path {

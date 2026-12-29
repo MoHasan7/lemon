@@ -134,7 +134,7 @@ impl App {
         );
         match kind {
             // the whole engine is gone: every view is dead
-            0 => self.relaunch_after_engine_crash(),
+            0 => self.relaunch_after_engine_crash(exit as u32 == 0xE000_0008),
             // a renderer ended
             1 => {
                 if id == 0 {
@@ -148,6 +148,12 @@ impl App {
                 let (n, first) = self.tabs[i].hooks.crashes.get();
                 let (n, first) = if now.saturating_sub(first) > 60_000 { (1, now) } else { (n + 1, first) };
                 self.tabs[i].hooks.crashes.set((n, first));
+                // 0.4.5: a renderer that ran out of memory means commit is
+                // short for everyone: give back what the other background
+                // tabs and helper views hold, so a Reload / retry has room
+                // (Chrome's browser process does the same trade at a commit
+                // failure by terminating a background renderer)
+                let freed = if reason == 5 { self.free_memory("a page ran out of memory", false) } else { 0 };
                 if !visible {
                     // a hidden tab simply loses its page; it loads again when picked
                     let t = &mut self.tabs[i];
@@ -172,7 +178,15 @@ impl App {
                         self.tabs[i].hooks.painted.set(true);
                     }
                     self.layout();
-                    self.toast("This page ran out of memory. Close heavy tabs, then press Reload");
+                    let (free, _) = crate::lean::commit_now();
+                    let free_mb = if free == u64::MAX { 0 } else { free / 1_048_576 };
+                    let text = match (self.ui_fa(), freed) {
+                        (true, 0) => format!("حافظهٔ این صفحه تمام شد (حافظهٔ آزاد ویندوز: {free_mb} MB). برنامه‌های سنگین (مثلاً Chrome) را ببندید و «بارگذاری دوباره» را بزنید."),
+                        (true, n) => format!("حافظهٔ این صفحه تمام شد. لیمو {n} زبانهٔ دیگر را خواباند تا جا باز شود (آزاد: {free_mb} MB). «بارگذاری دوباره» را بزنید و دوباره امتحان کنید."),
+                        (false, 0) => format!("This page ran out of memory (Windows has {free_mb} MB free). Close heavy programs such as Chrome, then press Reload."),
+                        (false, n) => format!("This page ran out of memory. Lemon put {n} other tabs to sleep to make room ({free_mb} MB free now). Press Reload and try again."),
+                    };
+                    self.toast(&text);
                     self.push_state();
                     return;
                 }
@@ -255,7 +269,7 @@ impl App {
 
     /// The browser process ended: no view can come back in this process.
     /// Save, start a new Lemon that waits for this one, and end.
-    fn relaunch_after_engine_crash(&mut self) {
+    fn relaunch_after_engine_crash(&mut self, oom: bool) {
         static ONCE: AtomicBool = AtomicBool::new(false);
         if ONCE.swap(true, Ordering::Relaxed) {
             return;
@@ -289,9 +303,15 @@ impl App {
             fatal("The browser engine stopped again right after starting.\n\nOpen Lemon again; if it keeps happening, turn on Settings › Disable GPU and send lemon.log.");
             std::process::exit(1);
         }
-        forensics::event("engine", "restarting Lemon after the engine ended");
+        forensics::event("engine", if oom { "restarting Lemon after the engine ran out of memory (lean engine switches)" } else { "restarting Lemon after the engine ended" });
         if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe)
+            let mut cmd = std::process::Command::new(exe);
+            // 0.4.5: after an out-of-memory engine exit the next engine
+            // starts lean (no spare renderer, no back-forward cache)
+            if oom {
+                cmd.arg("--lean");
+            }
+            let _ = cmd
                 .arg("--after-crash")
                 .arg(std::process::id().to_string())
                 .arg("--profile")

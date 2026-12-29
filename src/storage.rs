@@ -903,7 +903,17 @@ pub fn space() -> Space {
 impl Space {
     /// 0 fine, 1 low (below 2 GB free / commit tight), 2 critical (below 500 MB / commit nearly gone)
     pub fn level(&self) -> u8 {
-        let disk = self.sys_free.min(self.data_free);
+        // 0.4.5: only the data drive (engine profile, cache, blob files,
+        // TEMP) and commit can make it critical. A full system drive alone
+        // is level 1: what it breaks (a page file that cannot grow) shows
+        // up in the commit numbers. 0.4.4 counted a full C: as critical,
+        // so with Lemon's data already on E: every engine crash still
+        // stopped at a MessageBox.
+        let disk = self.data_free;
+        if self.sys_free < LOW_BYTES && !(disk < CRITICAL_BYTES) {
+            let commit_crit = self.commit_limit > 0 && (self.commit_free < 400 * 1_048_576 || self.commit_free * 100 < self.commit_limit * 4);
+            return if commit_crit { 2 } else { 1 };
+        }
         let commit_crit = self.commit_limit > 0 && (self.commit_free < 400 * 1_048_576 || self.commit_free * 100 < self.commit_limit * 4);
         let commit_low = self.commit_limit > 0 && (self.commit_free < 1024 * 1_048_576 || self.commit_free * 100 < self.commit_limit * 10);
         if disk < CRITICAL_BYTES || commit_crit {

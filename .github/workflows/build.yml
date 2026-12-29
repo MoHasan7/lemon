@@ -65,7 +65,7 @@ jobs:
           New-Item -ItemType Directory -Force dist, pkg | Out-Null
           Copy-Item target/release/lemon.exe pkg/
           Copy-Item README.md pkg/README.md
-          Set-Content pkg/portable.txt "Portable Lemon: it updates itself from GitHub Releases (Settings > About Lemon). Keep this file next to lemon.exe. Your settings, tabs and bookmarks live in %LOCALAPPDATA%\Lemon."
+          Set-Content pkg/portable.txt "Portable Lemon: it updates itself from GitHub Releases (Settings > About Lemon). Keep this file next to lemon.exe. Your settings, tabs, bookmarks, logs and the engine data live in the data folder next to lemon.exe (or the folder named in data-location.txt). Change it in Settings > Storage."
           Compress-Archive -Path pkg/* -DestinationPath "dist/Lemon-$v-portable-x64.zip" -Force
 
           $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source

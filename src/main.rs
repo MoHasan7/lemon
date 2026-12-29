@@ -29,6 +29,7 @@ mod crx;
 mod diag;
 mod forensics;
 mod keys;
+mod lean;
 mod omni;
 mod perf;
 mod proxy;
@@ -468,6 +469,8 @@ HTMLFormElement.prototype.submit = mask(function () { try { if (newWin(this) && 
 
 #[derive(Debug)]
 enum UserEvent {
+    /// 0.4.5: commit level changed: (level, available, limit) bytes
+    Commit(u8, u64, u64),
     Ui(String),
     Content(u64, String),
     Title(u64, String),
@@ -619,6 +622,10 @@ struct App {
     space_json: serde_json::Value,
     /// the highest level a toast was shown for (reset when it gets better)
     space_warned: u8,
+    /// 0.4.5: commit level from lean.rs (0 fine .. 3 critical)
+    commit_level: u8,
+    /// 0.4.5: the lean-mode toast was shown this session
+    commit_warned: bool,
     last_space_check: Instant,
     /// engine cache size before "Clear cache"
     cache_before: Option<u64>,
@@ -1277,6 +1284,8 @@ fn main() {
         space_level: space0.level(),
         space_json: space0.json(),
         space_warned: 0,
+        commit_level: 0,
+        commit_warned: false,
         last_space_check: Instant::now(),
         cache_before: None,
     };
@@ -1287,6 +1296,7 @@ fn main() {
     win::attach_process_failed(&app.ui, 0, app.proxy.clone());
     forensics::LAST_PONG.store(since_start().max(1), Ordering::Relaxed);
     forensics::start_watchdog(app.proxy.clone());
+    lean::start_watch(app.proxy.clone());
     app.adblock_on.set_custom_all(&app.settings.custom_hide, &app.settings.custom_block, &app.settings.auto_block);
     *app.diag.engine.borrow_mut() = "loading the cached engine".into();
     app.engine_args = used.1.clone();
@@ -2115,7 +2125,14 @@ impl App {
         }
         let s = self.settings.clone();
         let sleep_after = Duration::from_secs(s.sleep_after_secs.max(5));
-        let discard_after = Duration::from_secs(s.discard_after_secs.max(30));
+        let mut discard_after = Duration::from_secs(s.discard_after_secs.max(30));
+        // 0.4.5: lean mode (commit below 2 GB): hidden tabs are discarded
+        // after 90 s and at most one stays alive in the background
+        let mut s = s;
+        if self.commit_level >= 1 && s.lean_auto {
+            discard_after = discard_after.min(Duration::from_secs(90));
+            s.max_live_background = s.max_live_background.min(1);
+        }
         let split_idx = self.split.and_then(|id| self.index_of(id));
 
         let low_after = Duration::from_secs(s.low_after_secs.max(3));
@@ -2532,6 +2549,7 @@ impl App {
     fn on_user_event(&mut self, ev: UserEvent) {
         forensics::set_current(recovery::ev_name(&ev));
         match ev {
+            UserEvent::Commit(level, free, limit) => self.on_commit(level, free, limit),
             UserEvent::Ping => {
                 forensics::LAST_PONG.store(since_start().max(1), Ordering::Relaxed);
             }
