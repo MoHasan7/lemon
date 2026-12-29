@@ -192,7 +192,7 @@ div.chip:has(#pxmode){padding:0 5px}
 /* ---------- overlays (content is hidden while one is open) ---------- */
 .ov{display:none;position:fixed;inset:0;padding:22px clamp(14px,3vw,34px);overflow:auto;overflow-x:hidden;background:var(--bg)}
 .ov>*{max-width:980px;margin-left:auto;margin-right:auto}
-body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="diag"] #ov-diag,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield,body[data-ov="library"] #ov-library,body[data-ov="profiles"] #ov-profiles,body[data-ov="lock"] #ov-lock,body[data-ov="update"] #ov-update{display:block}
+body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="diag"] #ov-diag,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield,body[data-ov="library"] #ov-library,body[data-ov="profiles"] #ov-profiles,body[data-ov="lock"] #ov-lock,body[data-ov="update"] #ov-update,body[data-ov="perf"] #ov-perf{display:block}
 body[data-ov] #chrome{visibility:hidden}
 h1{font-size:clamp(24px,3.2vw,34px);font-weight:800;letter-spacing:-.5px;margin-bottom:18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;min-width:0}
 h1>span{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-width:0}
@@ -545,6 +545,15 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
   </div>
 </div>
 
+<!-- performance report preview (0.4.2) -->
+<div class="ov" id="ov-perf">
+  <h1><span>Performance report · گزارش کارایی</span>
+    <span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label class="note" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="pf-titles"> Include page titles · عنوان صفحه‌ها</label><button class="pill ghost" id="pf-copy">Copy · کپی</button><button class="pill" id="pf-save">Save · ذخیره</button><button class="pill close">Done</button></span></h1>
+  <p class="note">This is exactly what will be shared. Only site names (hosts) appear: no full addresses, query strings, user folder, proxy port, tokens or ids. Nothing is written until you press Save · دقیقاً همین متن به اشتراک گذاشته می‌شود؛ فقط نام سایت‌ها. تا Save نزنید چیزی ذخیره نمی‌شود.</p>
+  <p class="note" data-perf-st></p>
+  <pre id="pf-text" class="card glass" style="white-space:pre-wrap;word-break:break-word;font:11.5px/1.45 ui-monospace,Consolas,monospace;max-height:calc(100vh - 230px);overflow:auto;user-select:text;margin-top:10px"></pre>
+</div>
+
 <!-- diagnostics -->
 <div class="ov" id="ov-diag">
   <h1><span>Diagnostics <span class="sub" id="dg-site"></span></span>
@@ -591,6 +600,7 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
     <div class="row"><div>Accent</div><div class="sws" id="accents"></div></div>
     <div class="row"><div>Corner radius</div><input type="range" min="4" max="24" id="radius"></div>
     <div class="row"><div>Glass<small>How much the window material shows through</small></div><input type="range" min="0" max="100" id="glass"></div>
+    <div class="row"><div>Glass off on battery<small>Windows 11: Mica turns off on battery or battery saver to save GPU work. Windows 10 always uses the solid look (its blur never showed) · ویندوز ۱۰ همیشه ساده است</small></div><button class="sw" data-k="glass_auto"></button></div>
     <div class="row"><div>Compact toolbar</div><button class="sw" data-k="compact"></button></div>
     <div class="row"><div>Videos go truly full screen<small>On: a video's full-screen button fills the whole screen and hides Lemon. Off: it fills only the window, like Firefox. F11 puts the whole browser in full screen</small></div><button class="sw" data-k="video_full_screen"></button></div>
   </div>
@@ -645,13 +655,13 @@ mark{background:color-mix(in srgb,var(--accent) 45%,transparent);color:inherit;b
   <div class="card glass"><h2>Engine</h2>
     <div class="row"><div>One process per site<small>Tabs of the same site share memory</small></div><button class="sw" data-k="process_per_site"></button></div>
     <div class="row"><div>Lite JavaScript<small>Less memory, heavy web apps get slower</small></div><button class="sw" data-k="lite_js"></button></div>
-    <div class="row"><div>Low memory mode<small>Fewer engine processes, no back-forward page cache. Pictures keep full quality. Restart to apply</small></div><button class="sw" data-k="low_memory"></button></div>
+    <div class="row"><div>Low memory mode<small>No back-forward page cache, no spare engine process, V8 tuned for size (--optimize-for-size, as Chromium does on low-end devices). Pictures keep full quality. Restart to apply</small></div><button class="sw" data-k="low_memory"></button></div>
     <div class="row"><div>Disable GPU<small>Only for very old graphics drivers</small></div><button class="sw" data-k="disable_gpu"></button></div>
     <p class="note">Engine changes apply after restarting Lemon.</p>
   </div>
 
   <div class="card glass"><h2>Diagnostics · عیب‌یابی</h2>
-    <div class="row"><div>Performance report · گزارش کارایی<small>45 s of memory and CPU per engine process, each tab's state, start/close timings and the log. Saved as one .txt in Downloads; no passwords, cookies, history or bookmarks · ۴۵ ثانیه رم و CPU هر پردازش، وضعیت تب‌ها و زمان باز و بسته شدن؛ در Downloads ذخیره می‌شود</small><small data-perf-st></small></div><button class="pill perfbtn">Start · شروع</button></div>
+    <div class="row"><div>Performance report · گزارش کارایی<small>45 s of memory and CPU per engine process, each tab's state, start/close timings, engine events and the log. You see it before anything is copied or saved. Site names only: no full addresses, no user folder, no proxy port, no tokens, no titles (unless you tick them) · ۴۵ ثانیه؛ قبل از ذخیره پیش‌نمایش می‌بینید؛ فقط نام سایت‌ها، بدون آدرس کامل و مسیر پوشه کاربر</small><small data-perf-st></small></div><button class="pill perfbtn">Start · شروع</button></div>
   </div>
 
   <div class="card glass"><h2>About Lemon</h2>
@@ -742,7 +752,7 @@ function render(s){
   $("idmnote").textContent=s.idm_found?"Internet Download Manager found":"IDM is not installed on this PC";
   $("p-stats").textContent=`Bridge on 127.0.0.1:${s.bridge.port} · ${s.bridge.conns.toLocaleString()} connections · ${(s.bridge.down/1048576).toFixed(1)} MB down · ${s.bridge.failures} failed`;
   if(tsOpen)renderSearch();
-  document.documentElement.classList.toggle("mat-blur",s.material==="blur");
+  document.documentElement.classList.toggle("mat-blur",s.material!=="mica");
   renderPickCard(s);
 }
 function renderShield(s){
@@ -1438,9 +1448,17 @@ window.__focusUrl=()=>u.focus();
 /* ---- performance report (0.4.1) */
 let PERF={state:"idle"};
 document.querySelectorAll(".perfbtn").forEach(b=>b.addEventListener("click",()=>send(PERF.state==="running"?{cmd:"perfCancel"}:{cmd:"perfReport",secs:45})));
-window.__perf=p=>{PERF=p;
+let PERF_TXT=["",""];
+const pfShow=()=>{$("pf-text").textContent=PERF_TXT[$("pf-titles").checked?1:0]};
+$("pf-titles").onchange=pfShow;
+$("pf-copy").onclick=()=>send({cmd:"perfCopy",titles:$("pf-titles").checked});
+$("pf-save").onclick=()=>send({cmd:"perfSave",titles:$("pf-titles").checked});
+window.__perf=p=>{
+  if(p.state==="done"&&p.preview!=null){PERF_TXT=[p.preview,p.preview_titles||p.preview];$("pf-titles").checked=false;pfShow();setOverlay("perf")}
+  PERF=p;
   const t=p.state==="running"?`Collecting\u2026 ${p.left} s left \u00b7 \u062f\u0631 \u062d\u0627\u0644 \u062c\u0645\u0639\u200c\u0622\u0648\u0631\u06cc\u2026 ${p.left} \u062b\u0627\u0646\u06cc\u0647`
-    :p.state==="done"?`Saved \u00b7 \u0630\u062e\u06cc\u0631\u0647 \u0634\u062f: ${p.path}`:p.state==="error"?"Could not save the report \u00b7 \u0630\u062e\u06cc\u0631\u0647 \u0646\u0634\u062f":"";
+    :p.state==="done"?"Ready: check it below, then Copy or Save \u00b7 \u0622\u0645\u0627\u062f\u0647 \u0627\u0633\u062a"
+    :p.state==="saved"?`Saved \u00b7 \u0630\u062e\u06cc\u0631\u0647 \u0634\u062f: ${p.path}`:p.state==="error"?"Could not save the report \u00b7 \u0630\u062e\u06cc\u0631\u0647 \u0646\u0634\u062f":"";
   document.querySelectorAll("[data-perf-st]").forEach(e=>e.textContent=t);
   document.querySelectorAll(".perfbtn").forEach(b=>{if(!b.dataset.l)b.dataset.l=b.textContent;b.textContent=p.state==="running"?"Cancel \u00b7 \u0644\u063a\u0648":b.dataset.l})};
 window.__open=(name,sub)=>setOverlay(name,sub);

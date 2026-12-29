@@ -2,9 +2,13 @@
 //!
 //! For ~45 s it samples every engine process (memory and CPU from Windows,
 //! kind and frames from WebView2), each tab's state, and Lemon's own
-//! timings, then writes one .txt (readable summary + the full JSON) to
-//! Downloads and opens the folder. Nothing runs when no report is being
+//! timings, then shows the report (readable summary + the full JSON) in a
+//! preview; Copy / Save write it out. Nothing runs when no report is being
 //! made.
+//!
+//! 0.4.2 privacy: the whole text goes through forensics::scrub (hosts only,
+//! no full addresses, query strings, user folders, proxy port or tokens);
+//! page titles only when the user ticks "Include page titles".
 
 use crate::{log, phases, settings, telemetry, App, TabState, UserEvent};
 use std::collections::{HashMap, HashSet};
@@ -58,6 +62,8 @@ pub struct Run {
     /// tabs whose DevTools Performance domain the report switched on
     pub metrics_on: HashSet<u64>,
     pub total_samples: Vec<(f64, f64)>,
+    /// 0.4.2: each page's DevTools metrics (DOM nodes, frames, documents, JS heap used)
+    pub tab_metrics: HashMap<u64, serde_json::Value>,
 }
 
 fn r1(x: f64) -> f64 {
@@ -104,6 +110,7 @@ impl App {
                     tab_frames: HashMap::new(),
                     metrics_on: HashSet::new(),
                     total_samples: vec![],
+                    tab_metrics: HashMap::new(),
                 });
                 self.perf_step();
             }
@@ -111,6 +118,33 @@ impl App {
                 self.perf_stop();
                 log("[perf] report cancelled");
                 self.perf_ui(serde_json::json!({"state": "idle"}));
+            }
+            "perfCopy" | "perfSave" => {
+                let titles = v["titles"].as_bool().unwrap_or(false);
+                let Some((name, plain, titled)) = self.perf_preview.clone() else { return true };
+                let text = if titles { titled } else { plain };
+                if cmd == "perfCopy" {
+                    #[cfg(windows)]
+                    let ok = crate::win::set_clipboard(&text);
+                    #[cfg(not(windows))]
+                    let ok = false;
+                    self.toast(if ok { "Report copied · گزارش کپی شد" } else { "Could not copy" });
+                } else {
+                    let dir = dirs::download_dir()
+                        .filter(|d| d.is_dir())
+                        .or_else(|| dirs::desktop_dir().filter(|d| d.is_dir()))
+                        .unwrap_or_else(settings::data_dir);
+                    let path = dir.join(&name);
+                    if std::fs::write(&path, text.as_bytes()).is_ok() {
+                        log(&format!("[perf] report saved: {}", path.display()));
+                        #[cfg(windows)]
+                        let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+                        self.perf_ui(serde_json::json!({"state": "saved", "path": crate::forensics::scrub(&path.display().to_string())}));
+                        self.toast("Performance report saved in Downloads");
+                    } else {
+                        self.perf_ui(serde_json::json!({"state": "error"}));
+                    }
+                }
             }
             "perfState" => {
                 let st = match &self.perf_run {
@@ -267,8 +301,9 @@ impl App {
                 let heap = self.perf.get(&t.id).map(|p| r1(p.2));
                 serde_json::json!({
                     "index": i,
-                    "url": t.url,
+                    "site": crate::forensics::origin(&t.url),
                     "title": t.title,
+                    "page_metrics": run.tab_metrics.get(&t.id).cloned().unwrap_or(serde_json::Value::Null),
                     "visible": visible,
                     "state": match t.state() { TabState::Live => "live", TabState::Frozen => "frozen (suspend asked)", TabState::Discarded => "discarded (no page)" },
                     "engine_suspended": suspended,
@@ -293,7 +328,11 @@ impl App {
             if let Some(px) = o.get_mut("proxy").and_then(|p| p.as_object_mut()) {
                 px.remove("host");
                 px.remove("bypass");
+                px.remove("port");
+                px.remove("user");
+                px.remove("pass");
             }
+            o.remove("hotkeys");
         }
         let lists = crate::blocker::last_status();
         let adblock = serde_json::json!({
@@ -355,6 +394,19 @@ impl App {
             hints.push("No samples (the report was too short).".into());
         }
 
+        let gpu = {
+            let mut g = crate::forensics::gpu_info();
+            if let Some(o) = g.as_object_mut() {
+                o.insert("window_material".into(), serde_json::json!(self.material));
+                o.insert("glass_setting".into(), serde_json::json!(self.settings.glass));
+                o.insert("glass_auto".into(), serde_json::json!(self.settings.glass_auto));
+                o.insert("disable_gpu".into(), serde_json::json!(self.settings.disable_gpu));
+            }
+            g
+        };
+        let engine_events = crate::forensics::events();
+        let profile_id = self.profile.id.clone();
+        let render = |tabs: &Vec<serde_json::Value>| -> String {
         let json = serde_json::json!({
             "app": "Lemon",
             "version": env!("CARGO_PKG_VERSION"),
@@ -370,6 +422,9 @@ impl App {
             "findings": hints,
             "processes": procs,
             "tabs": tabs,
+            "gpu": gpu,
+            "system_memory": crate::forensics::system_memory(),
+            "engine_events": engine_events,
             "timings": timings,
             "settings": st,
             "adblock": adblock,
@@ -417,15 +472,36 @@ impl App {
         }
         pr(&mut txt, String::new());
         pr(&mut txt, "== Tabs ==".into());
-        for t in &tabs {
+        for t in tabs.iter() {
             pr(
                 &mut txt,
                 format!(
                     "#{} {} · {} · memory {} · audio {} · hidden {} s · {}",
                     t["index"], if t["visible"] == true { "VISIBLE" } else { "hidden" }, t["state"].as_str().unwrap_or(""),
-                    t["memory_target"].as_str().unwrap_or(""), t["playing_audio"], t["hidden_secs"], t["url"].as_str().unwrap_or("")
+                    t["memory_target"].as_str().unwrap_or(""), t["playing_audio"], t["hidden_secs"], t["site"].as_str().unwrap_or("")
                 ),
             );
+            if let Some(m) = t["page_metrics"].as_object() {
+                let g = |k: &str| m.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                pr(
+                    &mut txt,
+                    format!(
+                        "     page: {} DOM nodes · {} frames · {} documents · JS heap {:.1} of {:.1} MB · {} event listeners",
+                        g("Nodes"), g("Frames"), g("Documents"), g("JSHeapUsedSize") / 1_048_576.0, g("JSHeapTotalSize") / 1_048_576.0, g("JSEventListeners")
+                    ),
+                );
+            }
+        }
+        pr(&mut txt, String::new());
+        pr(&mut txt, "== Graphics ==".into());
+        pr(&mut txt, serde_json::to_string(&gpu).unwrap_or_default());
+        pr(&mut txt, String::new());
+        pr(&mut txt, "== Engine events (process failures, downloads, hangs) ==".into());
+        if engine_events.is_empty() {
+            pr(&mut txt, "none this session".into());
+        }
+        for e in &engine_events {
+            pr(&mut txt, e.clone());
         }
         pr(&mut txt, String::new());
         pr(&mut txt, "== Start / close timings (ms) ==".into());
@@ -438,24 +514,25 @@ impl App {
         pr(&mut txt, String::new());
         pr(&mut txt, "== Full data (JSON) ==".into());
         pr(&mut txt, serde_json::to_string_pretty(&json).unwrap_or_default());
-
-        let dir = dirs::download_dir()
-            .filter(|d| d.is_dir())
-            .or_else(|| dirs::desktop_dir().filter(|d| d.is_dir()))
-            .unwrap_or_else(settings::data_dir);
-        let path = dir.join(format!("Lemon-performance-{stamp}.txt"));
-        let ok = std::fs::write(&path, txt.as_bytes()).is_ok();
+        // 0.4.2: nothing personal leaves: hosts only, folders and ids masked
+        crate::forensics::scrub(&txt).replace(&profile_id, "<profile>")
+        };
+        let plain_tabs: Vec<serde_json::Value> = tabs
+            .iter()
+            .map(|t| {
+                let mut t = t.clone();
+                if let Some(o) = t.as_object_mut() {
+                    o.remove("title");
+                }
+                t
+            })
+            .collect();
+        let plain = render(&plain_tabs);
+        let titled = render(&tabs);
         self.perf_stop();
-        if ok {
-            log(&format!("[perf] report written: {}", path.display()));
-            #[cfg(windows)]
-            let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
-            self.perf_ui(serde_json::json!({"state": "done", "path": path.display().to_string()}));
-            self.toast("Performance report saved in Downloads");
-        } else {
-            log("[perf] could not write the report");
-            self.perf_ui(serde_json::json!({"state": "error"}));
-        }
+        log("[perf] report ready (preview)");
+        self.perf_ui(serde_json::json!({"state": "done", "preview": plain, "preview_titles": titled}));
+        self.perf_preview = Some((format!("Lemon-performance-{stamp}.txt"), plain, titled));
     }
 }
 

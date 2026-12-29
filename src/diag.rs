@@ -172,10 +172,21 @@ impl Diag {
             "per_tab": *self.tabs.borrow(),
             "events": *self.events.borrow(),
             "codes": "see the top of src/diag.rs",
+            "engine_events": crate::forensics::events(),
         });
+        // 0.4.2: hosts only, no full addresses, folders or tokens; no titles
+        let mut report = report;
+        if let Some(arr) = report.get_mut("tabs").and_then(|t| t.as_array_mut()) {
+            for t in arr {
+                if let Some(o) = t.as_object_mut() {
+                    o.remove("title");
+                }
+            }
+        }
+        let text = crate::forensics::scrub(&serde_json::to_string_pretty(&report).ok()?);
         let dir = dirs::download_dir().unwrap_or_else(crate::settings::root_dir);
         let path = dir.join(format!("lemon-diagnostics-{}.json", crate::telemetry::now()));
-        std::fs::write(&path, serde_json::to_vec_pretty(&report).ok()?).ok()?;
+        std::fs::write(&path, text.as_bytes()).ok()?;
         Some(path)
     }
 }

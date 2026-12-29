@@ -75,7 +75,7 @@ pub struct Settings {
     /// V8 lite mode: less memory for JavaScript, slower heavy pages
     pub lite_js: bool,
     pub disable_gpu: bool,
-    /// Chromium's low-end-device mode and fewer renderer processes
+    /// low memory: no back-forward cache, no spare renderer, V8 --optimize-for-size
     pub low_memory: bool,
 
     // ---- content ----
@@ -124,6 +124,13 @@ pub struct Settings {
     pub hotkeys: std::collections::BTreeMap<String, String>,
     /// look for a new Lemon on GitHub at start, at most once a day
     pub auto_update: bool,
+
+    // ---- 0.4.2
+    /// Windows 11: Mica off (solid chrome) while on battery or battery saver
+    #[serde(default = "yes")]
+    pub glass_auto: bool,
+    /// put page titles in the performance report (off: hosts only)
+    pub report_titles: bool,
 }
 
 impl Default for Settings {
@@ -177,6 +184,8 @@ impl Default for Settings {
             telemetry_every: 30,
             hotkeys: Default::default(),
             auto_update: true,
+            glass_auto: true,
+            report_titles: false,
         }
     }
 }
@@ -312,6 +321,11 @@ impl Settings {
         if self.low_memory {
             // pages kept whole in memory for the Back button
             off.push("BackForwardCache");
+            // 0.4.2: no pre-started spare renderer waiting for the next
+            // navigation (WebView2 browser flags: SpareRendererForSitePerProcess,
+            // learn.microsoft.com/microsoft-edge/webview2/concepts/webview-features-flags).
+            // A new site starts its process on demand instead: a few ms slower.
+            off.push("SpareRendererForSitePerProcess");
         }
         let mut args = vec![format!("--disable-features={}", off.join(","))];
         // every connection goes through Lemon's local bridge (see proxy.rs),
@@ -321,8 +335,22 @@ impl Settings {
         if self.process_per_site {
             args.push("--process-per-site".into());
         }
+        // 0.4.2: low memory also runs V8 with --optimize-for-size, the flag
+        // Chromium itself sets on low-end devices (content/renderer/
+        // render_process_impl.cc: IsLowEndDevice() -> "--optimize-for-size"):
+        // smaller heap growth and caches, a little slower heavy scripts. It
+        // changes how V8 spends memory, not what pages can do.
+        let mut js = vec![];
         if self.lite_js {
-            args.push("--js-flags=--lite-mode".into());
+            js.push("--lite-mode");
+        }
+        if self.low_memory {
+            js.push("--optimize-for-size");
+        }
+        match js.len() {
+            0 => {}
+            1 => args.push(format!("--js-flags={}", js[0])),
+            _ => args.push(format!("--js-flags=\"{}\"", js.join(" "))),
         }
         if self.disable_gpu {
             args.push("--disable-gpu".into());

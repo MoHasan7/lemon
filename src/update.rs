@@ -374,10 +374,13 @@ fn run_installer(setup: &Path, exe: &Path, pid: &str) -> Result<(), String> {
 
 /// lemon.exe --after-update <pid>: wait for the old Lemon to end, then tidy up.
 pub fn after_update(argv: &[String]) -> bool {
-    let Some(pid) = argv.iter().position(|a| a == "--after-update").and_then(|i| argv.get(i + 1)).and_then(|p| p.parse::<u32>().ok()) else {
+    // 0.4.2: also after an engine crash (--after-crash <pid>, see recovery.rs)
+    let crash = argv.iter().any(|a| a == "--after-crash");
+    let flag = if crash { "--after-crash" } else { "--after-update" };
+    let Some(pid) = argv.iter().position(|a| a == flag).and_then(|i| argv.get(i + 1)).and_then(|p| p.parse::<u32>().ok()) else {
         return false;
     };
-    log(&format!("v{CURRENT} started by the updater; waiting for process {pid} to end"));
+    log(&format!("v{CURRENT} started {}; waiting for process {pid} to end", if crash { "after an engine crash" } else { "by the updater" }));
     #[cfg(windows)]
     unsafe {
         use windows::Win32::Foundation::CloseHandle;
@@ -402,12 +405,23 @@ pub fn after_update(argv: &[String]) -> bool {
     for e in std::fs::read_dir(root.join("profiles")).into_iter().flatten().flatten() {
         add(&e.path());
     }
+    // 0.4.2: no fixed 800 ms sleep any more; the lock files are polled
+    // every 50 ms (Chromium deletes them when its browser process ends)
     let t0 = std::time::Instant::now();
-    std::thread::sleep(std::time::Duration::from_millis(800));
     while locks.iter().any(|l| l.exists()) && t0.elapsed() < std::time::Duration::from_secs(12) {
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
     log(&format!("old engine gone after {} ms", t0.elapsed().as_millis()));
+    if crash {
+        return false;
+    }
+    // tidying up is not needed for the first paint: a worker does it
+    std::thread::spawn(tidy_after_update);
+    log(&format!("now running v{CURRENT}"));
+    true
+}
+
+fn tidy_after_update() {
     if let Some(dir) = exe_dir() {
         for _ in 0..10 {
             let old = dir.join("lemon.old.exe");
@@ -419,8 +433,6 @@ pub fn after_update(argv: &[String]) -> bool {
         let _ = std::fs::remove_dir_all(dir.join(".lemon-update"));
     }
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join("lemon-update"));
-    log(&format!("now running v{CURRENT}"));
-    true
 }
 
 #[cfg(test)]

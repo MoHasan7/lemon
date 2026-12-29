@@ -26,10 +26,12 @@
 mod blocker;
 mod crx;
 mod diag;
+mod forensics;
 mod keys;
 mod omni;
 mod perf;
 mod proxy;
+mod recovery;
 mod settings;
 mod store;
 mod telemetry;
@@ -502,6 +504,15 @@ enum UserEvent {
     PerfProcs(Vec<perf::ProcRow>),
     /// performance report: (tab, json of the page's frames)
     PerfTab(u64, String),
+    /// 0.4.2: the hang watchdog's ping
+    Ping,
+    /// 0.4.2: a tab's page has content (DOMContentLoaded): it may be shown
+    Painted(u64),
+    /// 0.4.2: an engine process failed: (view id, 0 = the chrome; kind,
+    /// reason, exit code, process description, origins of its frames)
+    ProcFailed(u64, i32, i32, i32, String, String),
+    /// 0.4.2: a download event for the log, and a toast when there is one
+    Download(u64, String, Option<String>),
 }
 
 /// Carries a value without Debug through UserEvent.
@@ -551,6 +562,13 @@ pub struct TabHooks {
     pub pending_new: RefCell<Vec<(String, bool, String)>>,
     /// result of the last TrySuspend: 0 waiting / none, 1 suspended, -1 refused
     pub suspend: Cell<i8>,
+    /// 0.4.2: the page has drawn something, so its view may be shown (until
+    /// then it waits off screen, instead of a white rectangle)
+    pub painted: Cell<bool>,
+    /// 0.4.2: renderer failures of this tab: (count in the last minute, unix ms of the first)
+    pub crashes: Cell<(u32, u64)>,
+    /// 0.4.2: RENDER_PROCESS_UNRESPONSIVE events in a row
+    pub unresponsive: Cell<u32>,
 }
 
 pub fn now_ms() -> u64 {
@@ -688,6 +706,22 @@ struct App {
     omni_rows_now: Vec<omni::Row>,
     first_load_logged: bool,
     close_t0: Option<Instant>,
+    // ---- 0.4.2
+    win_build: u32,
+    /// the cached ad-block engine is in (or failed): pages may load
+    engine_done: bool,
+    /// the window is shown with the chrome drawn: pages may be created
+    ui_ready: bool,
+    /// chrome page liveness: last ping sent / last pong received
+    ui_ping: Instant,
+    ui_pong: Instant,
+    ui_hang_logged: bool,
+    ui_reloads: u32,
+    last_power_check: Instant,
+    gpu_fails: Vec<Instant>,
+    /// the finished performance report waiting for Copy / Save:
+    /// (file name, text without titles, text with titles)
+    perf_preview: Option<(String, String, String)>,
 }
 
 impl Drop for App {
@@ -750,7 +784,8 @@ pub fn log(line: &str) {
         let _ = std::fs::remove_file(&path);
     }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "[{}] {line}", telemetry::now());
+        // 0.4.2: hosts only, no full addresses, user folders or tokens
+        let _ = writeln!(f, "[{}] {}", telemetry::now(), forensics::scrub(line));
     }
 }
 
@@ -826,7 +861,6 @@ fn main() {
     }));
     // lemon.exe [--profile ID] [--new-window URL] [--unlock TOKEN]
     let argv: Vec<String> = std::env::args().collect();
-    let just_updated = update::after_update(&argv);
     let arg = |name: &str| argv.iter().position(|a| a == name).and_then(|i| argv.get(i + 1)).cloned();
     let profiles = store::load_profiles();
     let profile = arg("--profile")
@@ -834,11 +868,34 @@ fn main() {
         .unwrap_or_else(|| profiles[0].clone());
     settings::set_profile(&profile.id);
     log(&format!("start v{} profile {}", env!("CARGO_PKG_VERSION"), profile.id));
+    phase("startup", "profiles read", since_start());
+    // 0.4.2: the wait for the previous Lemon (after an update or an engine
+    // crash) is its own step. In 0.4.1 it sat inside "settings and session
+    // read" (1093 ms in the first report, 800 ms of it a fixed sleep) and
+    // was logged into the default profile's lemon.log.
+    let t_wait = Instant::now();
+    let just_updated = update::after_update(&argv);
+    if argv.iter().any(|a| a == "--after-update" || a == "--after-crash") {
+        phase("startup", &format!("waited for the previous Lemon to end ({} ms)", t_wait.elapsed().as_millis()), since_start());
+    }
     use_bundled_runtime();
+    let t_read = Instant::now();
+    let size_of = |n: &str| std::fs::metadata(settings::data_dir().join(n)).map(|m| m.len()).unwrap_or(0);
     let settings = Settings::load();
     let session = Session::load();
     let new_window_url = arg("--new-window");
-    phase("startup", "settings and session read", since_start());
+    phase(
+        "startup",
+        &format!(
+            "settings and session read ({} ms; settings {} KB, session {} KB, {} tabs)",
+            t_read.elapsed().as_millis(),
+            size_of("settings.json") / 1024,
+            size_of("session.json") / 1024,
+            session.tabs.len()
+        ),
+        since_start(),
+    );
+    let win_build = forensics::windows_build();
 
     // A profile that is already open: join it as another window, with its
     // engine switches and its proxy bridge.
@@ -874,15 +931,18 @@ fn main() {
         .with_visible(false)
         .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 360.0))
-        .with_transparent(true)
+        // 0.4.2: on Windows 10 the chrome is opaque anyway (html.mat-blur),
+        // so the window is no longer transparent and gets no DWM blur
+        .with_transparent(win_build == 0 || win_build >= 22000)
         .with_theme(Some(tao::window::Theme::Dark))
         .with_window_icon(
             tao::window::Icon::from_rgba(include_bytes!("../assets/icon64.rgba").to_vec(), 64, 64).ok(),
         )
         .build(&event_loop)
         .expect("window");
-    let material = apply_material(&window, &settings);
-    phase("startup", "window created (hidden)", since_start());
+    let material = apply_material(&window, &settings, win_build);
+    phase("startup", &format!("window created (hidden; material {material}, Windows build {win_build})"), since_start());
+    let t_env = Instant::now();
 
     // ---- the chrome is one transparent WebView under the page views
     let folder = |attempt: u32| {
@@ -904,8 +964,9 @@ fn main() {
         let p = proxy.clone();
         let p_drop = proxy.clone();
         let ui_builder = WebViewBuilder::new_with_web_context(&mut ctx)
-            .with_html(UI_HTML.replace("/*__COMBO_JS__*/", keys::COMBO_JS))
-            .with_transparent(true)
+            .with_html(ui_html())
+            .with_transparent(material == "mica")
+            .with_background_color(theme_solid(&settings.theme))
             .with_devtools(cfg!(debug_assertions))
             .with_bounds(rect(0.0, 0.0, size.width, size.height))
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
@@ -939,7 +1000,11 @@ fn main() {
         match ui_builder.build_as_child(&window) {
             Ok(v) => {
                 log(&format!("engine started (attempt {attempt})"));
-                phase("startup", "WebView2 engine + chrome view created", since_start());
+                phase(
+                    "startup",
+                    &format!("WebView2 engine + chrome view created ({} ms)", t_env.elapsed().as_millis()),
+                    since_start(),
+                );
                 #[cfg(windows)]
                 let _ = win::frame_infos_safe();
                 ui = Some(v);
@@ -1065,7 +1130,12 @@ fn main() {
         pending: None,
         bad_tries: 0,
         try_after: Instant::now(),
-        bookmarks: store::Bookmarks::load(),
+        bookmarks: {
+            let t = Instant::now();
+            let b = store::Bookmarks::load();
+            phase("startup", &format!("bookmarks read ({} ms)", t.elapsed().as_millis()), since_start());
+            b
+        },
         history: store::History::default(),
         secondary,
         token,
@@ -1111,7 +1181,21 @@ fn main() {
         omni_rows_now: vec![],
         first_load_logged: false,
         close_t0: None,
+        win_build,
+        engine_done: false,
+        ui_ready: false,
+        ui_ping: Instant::now(),
+        ui_pong: Instant::now(),
+        ui_hang_logged: false,
+        ui_reloads: 0,
+        last_power_check: Instant::now(),
+        gpu_fails: vec![],
+        perf_preview: None,
     };
+    #[cfg(windows)]
+    win::attach_process_failed(&app.ui, 0, app.proxy.clone());
+    forensics::LAST_PONG.store(since_start().max(1), Ordering::Relaxed);
+    forensics::start_watchdog(app.proxy.clone());
     app.adblock_on.set_custom_all(&app.settings.custom_hide, &app.settings.custom_block, &app.settings.auto_block);
     *app.diag.engine.borrow_mut() = "loading the cached engine".into();
     app.engine_args = used.1.clone();
@@ -1184,22 +1268,46 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
 /// Windows 11: Mica (drawn by the compositor, almost free).
 /// Windows 10: DWM blur behind. Acrylic is skipped on 10 because it lags
 /// while the window is dragged.
-fn apply_material(window: &Window, s: &Settings) -> &'static str {
+/// The window material. 0.4.2: Windows 10 gets none ("solid"): its chrome
+/// was already drawn opaque over the DWM blur since 0.3.1, so the blur was
+/// work for the GPU that never showed. Windows 11 keeps Mica, and with
+/// glass_auto turns it off on battery or battery saver.
+fn apply_material(window: &Window, s: &Settings, win_build: u32) -> &'static str {
     #[cfg(windows)]
     {
         let dark = !s.theme.ends_with("light");
-        if window_vibrancy::apply_mica(window, Some(dark)).is_err() {
-            let tint = if dark { (12, 20, 15, 160) } else { (240, 246, 238, 160) };
-            let _ = window_vibrancy::apply_blur(window, Some(tint));
-            return "blur";
+        let win11 = win_build == 0 || win_build >= 22000;
+        let (battery, saver) = forensics::power();
+        let want_glass = win11 && !(s.glass_auto && (battery || saver));
+        if want_glass && window_vibrancy::apply_mica(window, Some(dark)).is_ok() {
+            return "mica";
         }
-        "mica"
+        let _ = window_vibrancy::clear_mica(window);
+        "solid"
     }
     #[cfg(not(windows))]
     {
-        let _ = (window, s);
+        let _ = (window, s, win_build);
         "mica"
     }
+}
+
+/// The theme's solid colour (ui.html --solid): what a page view shows
+/// before its page draws, instead of WebView2's default white.
+pub fn theme_solid(theme: &str) -> (u8, u8, u8, u8) {
+    match theme {
+        "mojito-light" => (0xF1, 0xF8, 0xEC, 255),
+        "noir" => (0x0B, 0x0B, 0x12, 255),
+        "glass-dark" => (0x1C, 0x1C, 0x26, 255),
+        "glass-light" => (0xEE, 0xF0, 0xF6, 255),
+        "royal" => (0x09, 0x0C, 0x1A, 255),
+        "mojito" => (0x0E, 0x1A, 0x13, 255),
+        _ => (0x0B, 0x0B, 0x12, 255),
+    }
+}
+
+fn ui_html() -> String {
+    UI_HTML.replace("/*__COMBO_JS__*/", keys::COMBO_JS)
 }
 
 /// Turn what was typed in the address bar into a URL. Script and file
@@ -1302,6 +1410,28 @@ impl App {
         if what == "show_now" {
             self.show_window("chrome ready");
         }
+        // 0.4.2: the first page is created only after the window is on
+        // screen with its chrome drawn (0.4.1 built it first, which held the
+        // window back ~600 ms and showed its white surface)
+        if what == "open_pages" {
+            self.ui_ready = true;
+            self.maybe_open_pages();
+        }
+        if what == "paint_fallback" {
+            let mut changed = false;
+            for t in &self.tabs {
+                if t.view.is_some() && !t.hooks.painted.get() {
+                    t.hooks.painted.set(true);
+                    changed = true;
+                }
+            }
+            if changed {
+                self.layout();
+            }
+        }
+        if what == "gpu_kick" {
+            self.gpu_kick();
+        }
         if what == "show" {
             self.show_window("fallback timer (chrome did not report ready)");
         }
@@ -1324,6 +1454,16 @@ impl App {
         let get = |n: &str| {
             v["metrics"].as_array().and_then(|a| a.iter().find(|m| m["name"] == n)).and_then(|m| m["value"].as_f64())
         };
+        // 0.4.2: page-level numbers for the performance report
+        if let Some(r) = self.perf_run.as_mut() {
+            let mut m = serde_json::Map::new();
+            for k in ["Nodes", "Frames", "Documents", "JSHeapUsedSize", "JSHeapTotalSize", "JSEventListeners", "LayoutCount", "RecalcStyleCount"] {
+                if let Some(x) = get(k) {
+                    m.insert(k.into(), serde_json::json!(x));
+                }
+            }
+            r.tab_metrics.insert(id, serde_json::Value::Object(m));
+        }
         let (Some(task), Some(ts)) = (get("TaskDuration"), get("Timestamp")) else { return };
         let heap = get("JSHeapTotalSize").unwrap_or(0.0) / 1_048_576.0;
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f64;
@@ -1406,7 +1546,10 @@ impl App {
                 // page moves off screen instead of being hidden: a hidden page
                 // drops its picture and shows black for a moment when it comes
                 // back; a moved one comes back already painted.
-                if self.overlay && visible {
+                // 0.4.2: a page that has not drawn yet waits off screen too
+                // (visible to the engine, so it renders at full speed), so the
+                // window never shows WebView2's empty white surface
+                if (self.overlay || !t.hooks.painted.get()) && visible {
                     if let wry::dpi::Position::Logical(p) = r.position {
                         r.position = LogicalPosition::new(p.x - 40000.0, p.y).into();
                     }
@@ -1454,9 +1597,16 @@ impl App {
                     .replace("__OFF__", &self.adblock_on.guard_off_json())
                     .replace("__BAD__", &self.adblock_on.blocked_hosts_json())
             });
+        hooks.painted.set(false);
+        let mut bounds = self.content_rects().0;
+        if let wry::dpi::Position::Logical(p) = bounds.position {
+            bounds.position = LogicalPosition::new(p.x - 40000.0, p.y).into();
+        }
+        // 0.4.2: the theme's colour, not white, before the page draws
         let builder = WebViewBuilder::new()
+            .with_background_color(theme_solid(&self.settings.theme))
             .with_url(url)
-            .with_bounds(self.content_rects().0)
+            .with_bounds(bounds)
             .with_initialization_script(
                 &CONTENT_JS
                     .replace("__KEYS__", &keys::page_json(&self.settings.hotkeys))
@@ -1478,22 +1628,9 @@ impl App {
                 let done = matches!(ev, PageLoadEvent::Finished);
                 let _ = p_load.send_event(UserEvent::Load(id, url, done));
             })
-            // Hand http(s) downloads to IDM when it is installed and enabled.
-            // IDM gets the address only, so downloads that need this site's
-            // login may fail there; turn the option off for those.
-            .with_download_started_handler(move |url, _path| {
-                if !idm_on.get() || !(url.starts_with("http://") || url.starts_with("https://")) {
-                    return true;
-                }
-                let Some(idm) = idm_path() else { return true };
-                match std::process::Command::new(idm).arg("/d").arg(&url).spawn() {
-                    Ok(_) => {
-                        let _ = p_dl.send_event(UserEvent::Toast("Sent to IDM".into()));
-                        false
-                    }
-                    Err(_) => true,
-                }
-            })
+            // 0.4.2: downloads are handled in win::attach_downloads (logged,
+            // IDM started off the window's thread, the engine's own download
+            // bubble kept; wry's handler hid it with SetHandled)
             // window.open / target=_blank. The engine's own event (see
             // win::attach_extras) already told us whether a real click caused
             // it and which frame asked; wry calls this a moment later.
@@ -1538,9 +1675,17 @@ impl App {
             self.diag.clone(),
         );
         #[cfg(windows)]
+        win::attach_process_failed(&view, id, self.proxy.clone());
+        #[cfg(windows)]
+        win::attach_downloads(&view, id, p_dl, idm_on);
+        #[cfg(not(windows))]
+        let _ = (p_dl, idm_on);
+        #[cfg(windows)]
         win::attach_extras(&view, id, self.proxy.clone(), self.engine.clone(), self.adblock_on.clone(), page_url_nav, hooks);
         #[cfg(not(windows))]
         let _ = hooks;
+        // never wait more than 2.5 s for the first paint
+        self.later("paint_fallback", 2500);
         #[cfg(not(windows))]
         let _ = page_url;
         Some(view)
@@ -1804,6 +1949,11 @@ impl App {
             return false;
         }
         self.apply_external_settings();
+        forensics::set_snapshot(self.snapshot());
+        self.check_chrome_alive();
+        if self.settings.glass_auto && (self.win_build == 0 || self.win_build >= 22000) {
+            self.check_power();
+        }
         // 0.4.1: every 30 s instead of every 5 s (each save reads, merges
         // and rewrites the whole file)
         if self.data_loaded && now.duration_since(self.last_hist_save) >= Duration::from_secs(30) {
@@ -2196,7 +2346,19 @@ impl App {
     // -------------------------------------------------------------- events
 
     fn on_user_event(&mut self, ev: UserEvent) {
+        forensics::set_current(recovery::ev_name(&ev));
         match ev {
+            UserEvent::Ping => {
+                forensics::LAST_PONG.store(since_start().max(1), Ordering::Relaxed);
+            }
+            UserEvent::Painted(id) => self.on_painted(id),
+            UserEvent::ProcFailed(id, kind, reason, exit, desc, frames) => self.on_proc_failed(id, kind, reason, exit, &desc, &frames),
+            UserEvent::Download(_id, text, toast) => {
+                forensics::event("download", &text);
+                if let Some(t) = toast {
+                    self.toast(&t);
+                }
+            }
             UserEvent::Ui(msg) => self.on_ui(&msg),
             UserEvent::Content(id, msg) => self.on_content(id, &msg),
             UserEvent::Title(id, title) => {
@@ -2209,9 +2371,13 @@ impl App {
                 }
             }
             UserEvent::Load(id, url, done) => {
+                if done {
+                    self.on_painted(id);
+                }
                 if let Some(i) = self.index_of(id) {
                     let t = &mut self.tabs[i];
                     t.loading = !done;
+                    t.hooks.unresponsive.set(0);
                     if !url.is_empty() && !url.starts_with("data:") {
                         if t.url != url {
                             t.favicon.clear();
@@ -2423,6 +2589,7 @@ impl App {
         };
         *self.diag.engine.borrow_mut() = note;
         phase("startup", &format!("ad-block engine ready ({ms} ms on a worker)"), since_start());
+        self.engine_done = true;
         if needs_build && !self.secondary {
             let lists = self.settings.filter_lists.clone();
             let p = self.proxy.clone();
@@ -2436,7 +2603,15 @@ impl App {
                 }
             });
         }
-        self.end_engine_wait();
+        self.maybe_open_pages();
+    }
+
+    /// Pages are built once the ad-block engine is in and the window is on
+    /// screen (the "engine_wait" timer forces it after 2.5 s).
+    fn maybe_open_pages(&mut self) {
+        if self.engine_wait && self.engine_done && self.ui_ready {
+            self.end_engine_wait();
+        }
     }
 
     /// Tab pages may be created now: build the visible ones.
@@ -2463,6 +2638,15 @@ impl App {
 
     fn on_ui(&mut self, msg: &str) {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(msg) else { return };
+        // 0.4.2: the chrome page's liveness answer (see check_chrome_alive)
+        if v["cmd"] == "pong" {
+            if self.ui_hang_logged {
+                forensics::event("hang", &format!("chrome page answers again after {} s", self.ui_pong.elapsed().as_secs()));
+                self.ui_hang_logged = false;
+            }
+            self.ui_pong = Instant::now();
+            return;
+        }
         let id = v["id"].as_u64();
         let cmd = v["cmd"].as_str().unwrap_or("");
         if !matches!(cmd, "ready" | "settings" | "extPopup" | "monitor" | "stats" | "chromeH") {
@@ -2868,7 +3052,7 @@ impl App {
                     }
                 }
             }
-            let look_changed = new.theme != self.settings.theme;
+            let look_changed = new.theme != self.settings.theme || new.glass_auto != self.settings.glass_auto;
             let layout_changed =
                 new.compact != self.settings.compact || new.tab_layout != self.settings.tab_layout;
             let proxy_changed = new.proxy != self.settings.proxy;
@@ -2925,7 +3109,14 @@ impl App {
                 .and_then(|m| m.modified())
                 .ok();
             if look_changed {
-                self.material = apply_material(&self.window, &self.settings);
+                let m = apply_material(&self.window, &self.settings, self.win_build);
+                self.set_material(m);
+                let bg = theme_solid(&self.settings.theme);
+                for t in &self.tabs {
+                    if let Some(v) = &t.view {
+                        let _ = v.set_background_color(bg);
+                    }
+                }
             }
             if layout_changed {
                 self.layout();
@@ -3145,6 +3336,8 @@ impl App {
         self.window.set_visible(true);
         self.window.set_focus();
         phase("startup", &format!("window shown ({why})"), since_start());
+        // let the window paint once before the first page view is created
+        self.later("open_pages", 16);
     }
 
     /// A new Lemon window. It is its own process that joins this profile's
@@ -4900,6 +5093,118 @@ mod win {
     /// - tab-under: right after opening a pop-up a page may not send itself
     ///   to another site without a click;
     /// - link entries in the right-click menu and the site's icon.
+    /// 0.4.2: every engine process failure seen by this view, with what the
+    /// engine says about it. `id` 0 = the chrome view.
+    pub fn attach_process_failed(view: &WebView, id: u64, proxy: EventLoopProxy<UserEvent>) {
+        let webview = view.webview();
+        unsafe {
+            let h = webview2_com::ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                let _ = args.ProcessFailedKind(&mut kind);
+                let (mut reason, mut exit, mut desc, mut frames) = (0i32, 0i32, String::new(), String::new());
+                if let Ok(a2) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+                    let mut r = COREWEBVIEW2_PROCESS_FAILED_REASON::default();
+                    let _ = a2.Reason(&mut r);
+                    reason = r.0;
+                    let _ = a2.ExitCode(&mut exit);
+                    desc = pwstr(|p| a2.ProcessDescription(p));
+                    // the frame list crashed runtimes before 159.0.4399 (see frame_infos_safe)
+                    if frame_infos_safe() {
+                        if let Ok(it) = a2.FrameInfosForFailedProcess().and_then(|c| c.GetIterator()) {
+                            let mut seen: Vec<String> = vec![];
+                            let mut has = BOOL::default();
+                            let _ = it.HasCurrent(&mut has);
+                            while has.as_bool() && seen.len() < 8 {
+                                if let Ok(f) = it.GetCurrent() {
+                                    let o = crate::forensics::origin(&pwstr(|p| f.Source(p)));
+                                    if !o.is_empty() && !seen.contains(&o) {
+                                        seen.push(o);
+                                    }
+                                }
+                                let _ = it.MoveNext(&mut has);
+                            }
+                            frames = seen.join(", ");
+                        }
+                    }
+                }
+                let _ = proxy.send_event(UserEvent::ProcFailed(id, kind.0, reason, exit, desc, frames));
+                Ok(())
+            }));
+            let mut t = 0i64;
+            let _ = webview.add_ProcessFailed(&h, &mut t);
+        }
+    }
+
+    /// 0.4.2: downloads. Logged (origin, type, size, how it ended, the
+    /// engine's interrupt reason), never with the file's name or full
+    /// address. http(s) downloads go to IDM when it is on; IDM is started on
+    /// a worker thread (on a busy disk with antivirus scanning, starting a
+    /// program can take seconds, and 0.4.1 did it on the window's thread).
+    /// Everything else (blob:, data:, AI Studio's zip export) is left to the
+    /// engine, with its own download bubble: wry's handler marked downloads
+    /// handled, which hid all progress.
+    pub fn attach_downloads(view: &WebView, id: u64, proxy: EventLoopProxy<UserEvent>, idm_on: Rc<Cell<bool>>) {
+        let Ok(w4) = view.webview().cast::<ICoreWebView2_4>() else { return };
+        unsafe {
+            let h = webview2_com::DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let Ok(op) = args.DownloadOperation() else { return Ok(()) };
+                let uri = pwstr(|p| op.Uri(p));
+                let mime = pwstr(|p| op.MimeType(p));
+                let mut total = 0i64;
+                let _ = op.TotalBytesToReceive(&mut total);
+                let file = crate::forensics::file_kind(&pwstr(|p| args.ResultFilePath(p)));
+                let origin = crate::forensics::origin(&uri);
+                let size = if total > 0 { format!("{:.1} MB", total as f64 / 1_048_576.0) } else { "size unknown".into() };
+                let web = uri.starts_with("http://") || uri.starts_with("https://");
+                if web && idm_on.get() {
+                    if let Some(idm) = crate::idm_path() {
+                        let _ = args.SetCancel(true);
+                        let p = proxy.clone();
+                        let text = format!("start {origin} {mime} {file} {size} -> IDM");
+                        let _ = std::thread::Builder::new().name("lemon-idm".into()).spawn(move || {
+                            let t = std::time::Instant::now();
+                            let r = std::process::Command::new(idm).arg("/d").arg(&uri).spawn();
+                            let ms = t.elapsed().as_millis();
+                            let (line, toast) = match r {
+                                Ok(_) => (format!("{text} (IDM started in {ms} ms)"), "Sent to IDM".to_string()),
+                                Err(e) => (format!("{text} FAILED to start IDM: {e}"), "Could not start IDM; turn the IDM option off and download again".to_string()),
+                            };
+                            let _ = p.send_event(UserEvent::Download(id, line, Some(toast)));
+                        });
+                        return Ok(());
+                    }
+                }
+                let _ = proxy.send_event(UserEvent::Download(id, format!("start {origin} {mime} {file} {size} -> engine"), None));
+                let p = proxy.clone();
+                let sc = webview2_com::StateChangedEventHandler::create(Box::new(move |sender, _| {
+                    let Some(op) = sender else { return Ok(()) };
+                    let mut st = COREWEBVIEW2_DOWNLOAD_STATE::default();
+                    let _ = op.State(&mut st);
+                    let mut got = 0i64;
+                    let _ = op.BytesReceived(&mut got);
+                    let mb = got as f64 / 1_048_576.0;
+                    if st == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                        let _ = p.send_event(UserEvent::Download(id, format!("done {origin} {file} {mb:.1} MB"), Some(format!("Downloaded ({file}, {mb:.1} MB)"))));
+                    } else if st == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                        let mut r = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+                        let _ = op.InterruptReason(&mut r);
+                        let name = crate::forensics::interrupt_reason(r.0);
+                        let toast = (r.0 != 26).then(|| format!("Download failed: {}", name.to_lowercase().replace('_', " ")));
+                        let _ = p.send_event(UserEvent::Download(id, format!("interrupted {origin} {file} after {mb:.1} MB: {name} ({})", r.0), toast));
+                    }
+                    Ok(())
+                }));
+                let mut t = 0i64;
+                let _ = op.add_StateChanged(&sc, &mut t);
+                Ok(())
+            }));
+            let mut t = 0i64;
+            let _ = w4.add_DownloadStarting(&h, &mut t);
+        }
+    }
+
     pub fn attach_extras(
         view: &WebView,
         id: u64,
@@ -5136,6 +5441,17 @@ mod win {
                 }));
                 let mut t = 0i64;
                 let _ = w11.add_ContextMenuRequested(&menu, &mut t);
+            }
+
+            // ---- 0.4.2: the page has content: its view may be shown
+            if let Ok(w2) = webview.cast::<ICoreWebView2_2>() {
+                let p = proxy.clone();
+                let dcl = webview2_com::DOMContentLoadedEventHandler::create(Box::new(move |_, _| {
+                    let _ = p.send_event(UserEvent::Painted(id));
+                    Ok(())
+                }));
+                let mut t = 0i64;
+                let _ = w2.add_DOMContentLoaded(&dcl, &mut t);
             }
 
             // ---- site icon
