@@ -192,7 +192,7 @@ div.chip:has(#pxmode){padding:0 5px}
 /* ---------- overlays (content is hidden while one is open) ---------- */
 .ov{display:none;position:fixed;inset:0;padding:22px clamp(14px,3vw,34px);overflow:auto;overflow-x:hidden;background:var(--bg)}
 .ov>*{max-width:980px;margin-left:auto;margin-right:auto}
-body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="diag"] #ov-diag,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield,body[data-ov="library"] #ov-library,body[data-ov="profiles"] #ov-profiles,body[data-ov="lock"] #ov-lock,body[data-ov="update"] #ov-update,body[data-ov="perf"] #ov-perf,body[data-ov="downloads"] #ov-downloads,body[data-ov="picker"] #ov-picker{display:block}
+body[data-ov="settings"] #ov-settings,body[data-ov="monitor"] #ov-monitor,body[data-ov="diag"] #ov-diag,body[data-ov="ext"] #ov-ext,body[data-ov="shield"] #ov-shield,body[data-ov="library"] #ov-library,body[data-ov="profiles"] #ov-profiles,body[data-ov="lock"] #ov-lock,body[data-ov="update"] #ov-update,body[data-ov="perf"] #ov-perf,body[data-ov="downloads"] #ov-downloads,body[data-ov="picker"] #ov-picker{display:block},body[data-ov="tagedit"] #ov-tagedit{display:grid}
 body[data-ov] #chrome{visibility:hidden}
 h1{font-size:clamp(24px,3.2vw,34px);font-weight:800;letter-spacing:-.5px;margin-bottom:18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;min-width:0}
 h1>span{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-width:0}
@@ -509,6 +509,59 @@ body[data-ov="picker"] #ov-picker{display:grid}
 .pkc b{font-size:14px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pkc small{color:var(--muted);font-size:11.5px;min-height:14px}
 .pkshow{margin-top:26px;color:var(--muted)}
+/* 0.4.8: profile picker, tab search filters, tags */
+#ov-picker{overflow:hidden}
+.pkbg{position:absolute;inset:0;background:radial-gradient(60% 50% at 50% 30%,color-mix(in srgb,var(--accent) 16%,transparent),transparent 70%),var(--solid);z-index:0}
+.pick{position:relative;z-index:1;max-width:980px}
+.pkmark{font-size:20px;letter-spacing:.2px}
+.pkh{font-size:30px;font-weight:800}
+#pk-grid{gap:18px;align-items:center}
+.pkc{position:relative;width:150px;padding:22px 12px 14px;outline:0;transition:transform .2s var(--spring),box-shadow .2s}
+.pkc .av{width:76px;height:76px;font-size:30px;box-shadow:0 0 0 3px color-mix(in srgb,var(--pc) 55%,transparent)}
+.pkc.def{width:184px;padding:30px 14px 18px;background:color-mix(in srgb,var(--accent) 12%,var(--surface2));box-shadow:inset 0 0 0 2px var(--accent),0 0 34px color-mix(in srgb,var(--accent) 38%,transparent)}
+.pkc.def .av{width:96px;height:96px;font-size:38px;box-shadow:0 0 0 4px var(--accent)}
+.pkc.def b{font-size:16px}
+.pkc.kb,.pkc:focus-visible{transform:translateY(-4px) scale(1.03);box-shadow:inset 0 0 0 2px var(--text),0 10px 28px rgba(0,0,0,.25)}
+.pkc.def.kb{box-shadow:inset 0 0 0 2px var(--accent),0 0 0 3px color-mix(in srgb,var(--text) 70%,transparent),0 0 40px color-mix(in srgb,var(--accent) 45%,transparent)}
+.pkbadge{position:absolute;top:-10px;left:50%;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:800;padding:3px 10px;border-radius:99px;white-space:nowrap}
+.pkc kbd{font:600 10.5px var(--font);color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:0 5px}
+.pkhint{margin-top:22px;color:var(--muted);font-size:12.5px;min-height:16px}
+.pkshow{margin-top:12px}
+.pknote{color:var(--muted);font-size:11.5px;margin-top:6px;opacity:.85}
+.tsbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0}
+.seg.sm{padding:2px;border-radius:10px}.seg.sm button{padding:4px 10px;font-size:12px;border-radius:8px}
+.tsbar select{padding:5px 8px;font-size:12px;border-radius:9px}
+.chipb.tagc{color:var(--accent)}.chipb.tagc.on{color:var(--on-accent)}
+.res .ra{grid-column:3;grid-row:1 / span 3;display:flex;gap:4px;align-items:center}
+.res .ra .x{grid-row:auto}
+.res .mini2{width:24px;height:24px;border-radius:8px;font-weight:800;color:var(--muted);opacity:.75}.res .mini2:hover{opacity:1;background:var(--surface2);color:var(--text)}
+.res .u{display:flex;gap:6px;align-items:center;min-width:0}
+.res .when{flex:0 0 auto;color:var(--text);opacity:.7;font-size:11.5px}
+.res .hst{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.res .kb2{flex:0 0 auto;font-size:10.5px;font-weight:700;padding:0 6px;border-radius:6px;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--line)}
+.res.k-closed .tt{opacity:.8}
+.tgs{display:inline-flex;gap:4px;flex:0 1 auto;min-width:0;overflow:hidden}
+.tgs i{font-style:normal;font-size:11px;font-weight:700;color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);padding:0 6px;border-radius:6px;white-space:nowrap;cursor:pointer}
+#ov-tagedit{place-items:center}
+body[data-ov="tagedit"] #ov-tagedit{display:grid}
+.tebox{width:min(520px,92vw);padding:22px;border-radius:calc(var(--r) + 10px)}
+.tebox h2{font-size:18px;margin-bottom:4px}
+.te-t{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:12px}
+.te-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;min-height:28px;align-items:center}
+.tchip{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 4px 0 10px;border-radius:99px;background:var(--accent);color:var(--on-accent);font-weight:700;font-size:12.5px}
+.tchip button{width:20px;height:20px;border-radius:50%;color:inherit;opacity:.8}.tchip button:hover{opacity:1;background:rgba(0,0,0,.15)}
+#te-in{width:100%;font-size:14px;padding:9px 12px}
+.te-sug{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.te-acts{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+#lib-bm.tagmode .card:last-child>.tools{display:none}
+.tghead{display:flex;gap:8px;align-items:center;margin-bottom:8px}.tghead .txt{flex:1}
+.tgcloud{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.tgday{display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:12px}.tgday .mini{margin-inline-start:auto;height:22px;padding:0 7px;border-radius:7px;background:var(--surface2);font-size:11px}
+.tglockrow{display:flex;gap:8px;align-items:center;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
+.tglockrow>div{flex:1}.tglockrow small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.tglock{text-align:center;padding:30px 10px}.tglock .edit{justify-content:center}
+.tgfd{margin-top:6px;border-top:1px solid var(--line);padding-top:8px}
+html.fa .tebox{direction:rtl}
 </style>
 </head>
 <body>
@@ -548,7 +601,7 @@ body[data-ov="picker"] #ov-picker{display:grid}
     <p class="st-note" id="st-note"></p>
   </div>
   <div id="tsearch" class="glass">
-    <div class="tsh"><input id="q" class="txt" placeholder='Search open tabs: words, or a "whole phrase"' spellcheck="false"><button class="st-x" id="ts-close" title="Close (Esc)">&#x2715;</button></div>
+    <div class="tsh"><input id="q" class="txt" placeholder='Search tabs: words, "a phrase", #tag, site:as.com' spellcheck="false"><button class="st-x" id="ts-close" title="Close (Esc)">&#x2715;</button></div>
     <div class="chips" id="sitechips"></div>
     <div class="srow">
       <button class="sw sm" id="q-text"></button><span>Also look inside pages <small>(open, awake tabs)</small></span>
@@ -599,7 +652,7 @@ body[data-ov="picker"] #ov-picker{display:grid}
   <div class="card glass"><h2>Everyone on this PC</h2><div id="proflist"></div>
     <div class="row"><div>New profile<small>Its own cookies, logins, bookmarks, history and settings</small></div>
       <span><input class="txt" style="width:200px" id="pf-new" placeholder="Name"><button class="pill sm" id="pf-create">Create and open</button></span></div>
-    <div class="row"><div>Show the profile picker when Lemon starts<small>The default profile (marked) opens when the picker is off, and always takes links from other apps</small></div><button class="sw" id="pf-picker"></button></div>
+    <div class="row"><div>Show the profile picker when Lemon starts<small>On by default when there is more than one profile. Links from other apps skip it and open in the default profile.</small></div><button class="sw" id="pf-picker"></button></div>
     <p class="note">Drag ⠿ or use ↑ ↓ to change the order; the picker and this list follow it.</p>
   </div>
   <div class="card glass"><h2 id="pf-cur">This profile</h2>
@@ -623,11 +676,24 @@ body[data-ov="picker"] #ov-picker{display:grid}
 </div>
 
 <!-- 0.4.7: who's using Lemon (at start) -->
-<div class="ov" id="ov-picker"><div class="pick">
-  <div class="pkmark">Lemon<span style="color:var(--accent)">.</span></div>
+<div class="ov" id="ov-picker"><div class="pkbg"></div><div class="pick">
+  <div class="pkmark">&#x1F34B; Lemon<span style="color:var(--accent)">.</span></div>
   <h1 class="pkh">Who's using Lemon?</h1>
-  <div id="pk-grid"></div>
+  <div id="pk-grid" role="listbox"></div>
+  <p class="pkhint" id="pk-hint"></p>
   <label class="chk pkshow"><input type="checkbox" id="pk-show" checked> Show this when Lemon starts</label>
+  <p class="pknote">On by default when there is more than one profile. Links from other apps skip it and open in the default profile.</p>
+</div></div>
+
+<!-- 0.4.8: tags of a tab -->
+<div class="ov" id="ov-tagedit"><div class="card glass tebox">
+  <h2>&#x1F3F7;&#xFE0F; <span>Tags for this tab</span></h2>
+  <div class="te-t" id="te-title"></div>
+  <div class="te-chips" id="te-chips"></div>
+  <input class="txt" id="te-in" placeholder="a tag, then Enter" spellcheck="false" autocomplete="off">
+  <div class="te-sug" id="te-sug"></div>
+  <p class="note">Type a tag and press Enter (Persian works). Pages this tab shows are kept under its tags in Bookmarks › Tagged.</p>
+  <div class="te-acts"><button class="pill ghost" id="te-cancel">Cancel</button><button class="pill" id="te-save">Save</button></div>
 </div></div>
 
 <!-- locked profile -->
@@ -761,7 +827,7 @@ body[data-ov="picker"] #ov-picker{display:grid}
   <div class="card glass" data-sec="profiles" id="profcard"><h2>Profiles</h2>
     <div class="row"><div>People on this PC<small>Add, rename, reorder, colour, letters, emoji or photo, password, duplicate, delete, desktop shortcut</small></div><button class="pill sm" id="sp-manage">Manage profiles</button></div>
     <div class="row"><div>Default profile<small>Opens when Lemon starts and takes links from other apps</small></div><select id="sp-def"></select></div>
-    <div class="row"><div>Show the profile picker when Lemon starts<small>Asks who is using Lemon before any tab opens. Links from other apps still go straight to the default profile</small></div><button class="sw" id="sp-picker"></button></div>
+    <div class="row"><div>Show the profile picker when Lemon starts<small>On by default when there is more than one profile. Links from other apps skip it and open in the default profile.</small></div><button class="sw" id="sp-picker"></button></div>
   </div>
 
   <div class="card glass" data-sec="shortcuts" id="keycard"><h2>Keyboard shortcuts</h2>
@@ -1504,7 +1570,8 @@ const MI={
   win:'<rect x="3.5" y="5" width="13" height="11" rx="2"/><path d="M20.5 9v8.5a2 2 0 0 1-2 2H8"/>',
   x:'<path d="M6 6l12 12M18 6L6 18"/>',others:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9l6 6M15 9l-6 6"/>',
   right:'<path d="M4 12h12"/><path d="M11 7l5 5-5 5"/><path d="M20 5v14"/>',left:'<path d="M20 12H8"/><path d="M13 7l-5 5 5 5"/><path d="M4 5v14"/>',
-  undo:'<path d="M9 14l-5-5 5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'};
+  undo:'<path d="M9 14l-5-5 5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  tag:'<path d="M3.5 12.6V5a1.5 1.5 0 0 1 1.5-1.5h7.6a1.5 1.5 0 0 1 1.06.44l6.9 6.9a1.5 1.5 0 0 1 0 2.12l-7.6 7.6a1.5 1.5 0 0 1-2.12 0l-6.9-6.9a1.5 1.5 0 0 1-.44-1.06z"/><circle cx="8.5" cy="8.5" r="1.4"/>'};
 const svgI=k=>`<svg viewBox="0 0 24 24">${MI[k]}</svg>`;
 let menuSeq=0;
 function cssVars(){
@@ -1531,6 +1598,7 @@ function tabMenu(id,x,y){
     {sep:1},
     {act:"copy",label:T("Copy link"),icon:svgI("link"),off:!web},
     {act:"bookmark",label:T("Add to bookmarks"),icon:svgI("star"),off:!web},
+    {act:"tag",label:T("Tags…")+(t.tags&&t.tags.length?" ("+(t.tags.length>2?String(t.tags.length):t.tags.map(g=>"#"+g).join(" "))+")":""),icon:svgI("tag"),off:!web},
     {act:"window",label:T("Move to new window"),icon:svgI("win"),off:!web},
     {sep:1},
     {act:"close",label:T("Close"),icon:svgI("x"),key:keyOf("close_tab"),danger:1},
@@ -2174,6 +2242,301 @@ $("av-emoji").addEventListener("click",e=>{const b=e.target.closest("[data-emo]"
 $("av-init").addEventListener("change",e=>{const v=e.target.value.trim();let out=v;
   try{const seg=[...new Intl.Segmenter(undefined,{granularity:"grapheme"}).segment(v)].map(x=>x.segment);out=/\p{Extended_Pictographic}/u.test(v)?seg[0]||"":seg.slice(0,2).join("")}catch(_){out=[...v].slice(0,2).join("")}
   e.target.value=out},true);
+/* ================= 0.4.8 ================= */
+/* relative time, Persian digits */
+const faNum=n=>LANG_FA?Number(n).toLocaleString("fa-IR"):String(n);
+function relT(ms,now){
+  now=now||Date.now();if(!ms)return T("now");
+  const s=Math.max(0,(now-ms)/1000);
+  if(s<45)return LANG_FA?"همین حالا":"just now";
+  const m=Math.round(s/60);if(m<60)return LANG_FA?`${faNum(m)} دقیقه پیش`:`${m} min ago`;
+  const d0=new Date(now);d0.setHours(0,0,0,0);const mid=d0.getTime();
+  const h=Math.round(m/60);if(ms>=mid)return LANG_FA?`${faNum(h)} ساعت پیش`:`${h} h ago`;
+  if(ms>=mid-864e5)return LANG_FA?"دیروز":"yesterday";
+  const days=Math.ceil((mid-ms)/864e5);if(days<7)return LANG_FA?`${faNum(days)} روز پیش`:`${days} days ago`;
+  return new Date(ms).toLocaleDateString(LANG_FA?"fa-IR":undefined,{day:"numeric",month:"short"});
+}
+const normTag=t=>{t=String(t||"").trim().replace(/^[#＃]+/,"").trim().split(/\s+/).join("_").replace(/[,،#＃"<>]/g,"").replace(/[\u064a\u0649]/g,"\u06cc").replace(/\u0643/g,"\u06a9").toLowerCase().slice(0,40).replace(/^_+|_+$/g,"");return t};
+
+/* ---- tab search: open + recently closed + other windows, time, sort, tags ---- */
+let TS={scope:"open",win:"this",time:"any",sort:"recent",tagSel:new Set(),others:[],othersAt:0};
+function tsParse(){
+  const q=norm($("q").value);const words=[],tags=[],sites=[];
+  q.replace(/"([^"]+)"|(\S+)/g,(m,a,b)=>{const w=(a||b).trim();if(!w)return;
+    if(!a&&/^[#＃]/.test(w)){const t=normTag(w);if(t)tags.push(t)}
+    else if(!a&&/^site:/.test(w)){const s=w.slice(5).replace(/^www\./,"");if(s)sites.push(s)}
+    else words.push(w)});
+  return {words,tags,sites};
+}
+terms=function(){return tsParse().words};
+function tsItems(){
+  if(!S)return[];const now=Date.now(),out=[];
+  if(TS.scope!=="closed"){
+    for(const t of S.tabs)out.push({k:"o"+t.id,kind:"open",id:t.id,title:t.title,url:t.url,icon:t.icon,seen:t.active?now:(t.seen||0),active:t.active,tags:t.tags||[],state:t.state,t});
+    if(TS.win==="all")for(const w of TS.others)for(const t of w.tabs||[])out.push({k:"w"+w.pid+":"+t.id,kind:"other",id:t.id,pid:w.pid,title:t.title,url:t.url,icon:"",seen:t.seen||0,tags:t.tags||[],state:"live"});
+  }
+  if(TS.scope!=="open")for(const c of S.closed||[])out.push({k:"c"+c.i+":"+c.at,kind:"closed",ci:c.i,title:c.title,url:c.url,icon:c.icon,seen:c.at||0,tags:c.tags||[],state:"discarded"});
+  return out;
+}
+function tsSince(){const now=Date.now();if(TS.time==="hour")return now-36e5;if(TS.time==="day"){const d=new Date();d.setHours(0,0,0,0);return d.getTime()}if(TS.time==="week")return now-7*864e5;return 0}
+inSites=function(t){return !siteSel.size||siteSel.has(siteOf(t.url)||"(other)")};
+matches=function(){
+  const {words,tags,sites}=tsParse();const since=tsSince();
+  let L=tsItems().filter(it=>{
+    if(!inSites(it))return false;
+    if(since&&it.seen&&it.seen<since)return false;
+    if(since&&!it.seen&&!it.active)return false;
+    if(TS.tagSel.size&&![...TS.tagSel].every(t=>it.tags.includes(t)))return false;
+    if(tags.length&&!tags.every(t=>it.tags.some(x=>x===t||x.startsWith(t))))return false;
+    if(sites.length&&!sites.some(s=>hostOf(it.url).includes(s)))return false;
+    if(!words.length)return true;
+    const hay=norm(it.title+" "+it.url+" "+it.tags.map(x=>"#"+x).join(" "));
+    return words.every(w=>hay.includes(w))||(textOn&&it.kind==="open"&&textHits.has(it.id));
+  });
+  const order=new Map((S?S.tabs:[]).map((t,i)=>[t.id,i]));
+  const by={recent:(a,b)=>(b.seen||0)-(a.seen||0),order:(a,b)=>(a.kind===b.kind?((order.get(a.id)??1e9)-(order.get(b.id)??1e9)):(a.kind==="open"?-1:b.kind==="open"?1:0))||(b.seen-a.seen),
+    title:(a,b)=>String(a.title||a.url).localeCompare(String(b.title||b.url),LANG_FA?"fa":undefined),site:(a,b)=>siteOf(a.url).localeCompare(siteOf(b.url))||(b.seen-a.seen)};
+  L.sort(by[TS.sort]||by.recent);
+  return L;
+};
+renderChips=function(){
+  const cnt=new Map(),icon=new Map(),tc=new Map();const all=tsItems();
+  for(const t of all){const k=siteOf(t.url)||"(other)";cnt.set(k,(cnt.get(k)||0)+1);if(t.icon&&!icon.has(k))icon.set(k,t.icon);for(const g of t.tags)tc.set(g,(tc.get(g)||0)+1)}
+  const list=[...cnt].sort((a,b)=>b[1]-a[1]).slice(0,40);
+  const tags=[...tc].sort((a,b)=>b[1]-a[1]).slice(0,30);
+  $("sitechips").innerHTML=`<button class="chipb ${siteSel.size?"":"on"}" data-site=""><span>${T("All sites")}</span><b>${faNum(all.length)}</b></button>`+
+    list.map(([k,n])=>`<button class="chipb ${siteSel.has(k)?"on":""}" data-site="${esc(k)}" title="${esc(T("Click to add or remove this site. Double-click: only this site"))}">${icon.get(k)?`<img src="${esc(icon.get(k))}" onerror="this.remove()">`:""}<span>${esc(k)}</span><b>${faNum(n)}</b></button>`).join("")+
+    tags.map(([k,n])=>`<button class="chipb tagc ${TS.tagSel.has(k)?"on":""}" data-tagf="${esc(k)}"><span>#${esc(k)}</span><b>${faNum(n)}</b></button>`).join("");
+};
+function tsTags(it){return it.tags.length?`<span class="tgs">${it.tags.map(t=>`<i data-tagq="${esc(t)}"><bdi>#${esc(t)}</bdi></i>`).join("")}</span>`:""}
+renderSearch=function(){
+  if(!S)return;renderChips();tsBar();
+  const m=matches();flat=m;sel=Math.min(sel,Math.max(0,m.length-1));
+  const row=(it,i)=>{const host=hostOf(it.url);
+    const when=it.kind==="closed"?`${T("closed")} ${relT(it.seen)}`:it.active?T("open now"):relT(it.seen);
+    const badge=it.kind==="closed"?`<span class="kb2">${T("Closed")}</span>`:it.kind==="other"?`<span class="kb2">${T("Other window")}</span>`:"";
+    const acts=it.kind==="open"?`<button class="mini2" data-tagtab="${it.id}" title="${esc(T("Tags…"))}">#</button><button class="x" data-close="${it.id}" title="${esc(T("Close tab"))}">&#x2715;</button>`
+      :it.kind==="closed"?`<button class="mini2" data-reopen="${it.ci}" title="${esc(T("Reopen"))}">&#x21BA;</button>`:`<button class="mini2" data-goother="${it.pid}:${it.id}" title="${esc(T("Go to that window"))}">&#x2197;</button>`;
+    return `<div class="res ${i===sel?"sel":""} k-${it.kind}" data-i="${i}" ${it.kind==="open"?`data-id="${it.id}"`:""}>
+      ${it.icon?`<img class="fav" src="${esc(it.icon)}" onerror="this.remove()">`:`<span class="dot ${it.state||""}"></span>`}
+      <span class="tt">${hl(it.title||it.url)}</span><span class="ra">${acts}</span>
+      <span class="u"><span class="when">${esc(when)}</span>${badge}${tsTags(it)}<span class="hst">${hl(host||it.url)}</span></span>
+      ${textOn&&it.kind==="open"&&textHits.get(it.id)?`<span class="snip">… ${hl(textHits.get(it.id))} …</span>`:""}</div>`};
+  let h="";
+  if(TS.sort==="site"){const groups=new Map();m.forEach((t,i)=>{const k=siteOf(t.url)||"(other)";if(!groups.has(k))groups.set(k,[]);groups.get(k).push([t,i])});
+    for(const [k,rows] of groups){h+=`<div class="grp">${esc(k)} · ${faNum(rows.length)}</div>`+rows.map(([t,i])=>row(t,i)).join("")}}
+  else h=m.map(row).join("");
+  const asleep=textOn&&terms().length?S.tabs.filter(t=>inSites(t)&&t.state!=="live").length:0;
+  $("results").innerHTML=h||`<p class="note" style="padding:12px">${esc(T(TS.scope==="closed"?"No recently closed tab matches.":"Nothing matches. Press Enter to search the web."))}</p>`;
+  const nOpen=m.filter(x=>x.kind==="open").length;
+  $("q-count").textContent=(LANG_FA?`${faNum(m.length)} مورد`:`${m.length} item${m.length===1?"":"s"}`)+(asleep?(LANG_FA?` · ${faNum(asleep)} زبانهٔ خواب، متنشان جست‌وجو نشد`:` · ${asleep} asleep, their text not searched`):"");
+  const ca=$("q-closeall");ca.style.display=nOpen?"":"none";
+  const armed=closeArm&&Date.now()-closeArm<3000;
+  ca.textContent=LANG_FA?(armed?`برای بستن ${faNum(nOpen)} زبانه دوباره بزنید`:`بستن این ${faNum(nOpen)} زبانه`):(armed?`Click again to close ${nOpen}`:`Close these ${nOpen}`);
+  ca.classList.toggle("warn",!!armed);
+  const r=$("results").querySelector(".res.sel");if(r)r.scrollIntoView({block:"nearest"});
+};
+function tsBar(){
+  const b=$("ts-bar");if(!b)return;
+  b.querySelectorAll("[data-tsscope]").forEach(x=>x.classList.toggle("on",x.dataset.tsscope===TS.scope));
+  b.querySelectorAll("[data-tswin]").forEach(x=>x.classList.toggle("on",x.dataset.tswin===TS.win));
+  $("ts-time").value=TS.time;$("ts-sort").value=TS.sort;
+}
+function tsAct(it){
+  if(!it)return false;
+  if(it.kind==="open")send({cmd:"selectTab",id:it.id});
+  else if(it.kind==="closed")send({cmd:"reopenClosed",i:it.ci});
+  else send({cmd:"tsFocusOther",pid:it.pid,id:it.id});
+  return true;
+}
+$("q").onkeydown=e=>{
+  const m=flat;
+  if(e.key==="ArrowDown"){sel=Math.min(sel+1,m.length-1);renderSearch();e.preventDefault()}
+  else if(e.key==="ArrowUp"){sel=Math.max(sel-1,0);renderSearch();e.preventDefault()}
+  else if(e.key==="Enter"){if(!tsAct(m[sel]))send({cmd:"navigateNew",url:$("q").value});toggleTS(false)}
+  else if(e.key==="Escape")toggleTS(false);
+};
+$("q-closeall").onclick=()=>{
+  if(!closeArm||Date.now()-closeArm>3000){closeArm=Date.now();renderSearch();setTimeout(()=>{if(tsOpen)renderSearch()},3100);return}
+  closeArm=0;send({cmd:"closeTabs",ids:flat.filter(x=>x.kind==="open").map(t=>t.id)});
+};
+(function(){
+  const bar=document.createElement("div");bar.id="ts-bar";bar.className="tsbar";
+  bar.innerHTML=`<div class="seg sm"><button data-tsscope="open">${T("Open")}</button><button data-tsscope="closed">${T("Recently closed")}</button><button data-tsscope="both">${T("Both")}</button></div>
+    <div class="seg sm"><button data-tswin="this">${T("This window")}</button><button data-tswin="all">${T("All windows")}</button></div>
+    <select id="ts-time" title="${esc(T("Time"))}"><option value="any">${T("Any time")}</option><option value="hour">${T("Last hour")}</option><option value="day">${T("Today")}</option><option value="week">${T("Last 7 days")}</option></select>
+    <select id="ts-sort" title="${esc(T("Sort"))}"><option value="recent">${T("Recent first")}</option><option value="order">${T("Tab order")}</option><option value="title">${T("Title A–Z")}</option><option value="site">${T("By site")}</option></select>`;
+  $("sitechips").before(bar);
+  bar.addEventListener("click",e=>{const s=e.target.closest("[data-tsscope]"),w=e.target.closest("[data-tswin]");
+    if(s){TS.scope=s.dataset.tsscope;sel=0;renderSearch();$("q").focus()}
+    if(w){TS.win=w.dataset.tswin;sel=0;if(TS.win==="all")send({cmd:"tsOthers"});renderSearch();$("q").focus()}});
+  $("ts-time").onchange=e=>{TS.time=e.target.value;sel=0;renderSearch();$("q").focus()};
+  $("ts-sort").onchange=e=>{TS.sort=e.target.value;sel=0;renderSearch();$("q").focus()};
+})();
+window.__tsOthers=list=>{TS.others=list||[];TS.othersAt=Date.now();if(tsOpen)renderSearch()};
+$("sitechips").addEventListener("click",e=>{const c=e.target.closest("[data-tagf]");if(!c)return;e.stopImmediatePropagation();const k=c.dataset.tagf;
+  if(TS.tagSel.has(k))TS.tagSel.delete(k);else TS.tagSel.add(k);sel=0;renderSearch();$("q").focus()},true);
+$("results").addEventListener("click",e=>{let b;
+  if(b=e.target.closest("[data-tagtab]")){e.stopImmediatePropagation();tagEdit(+b.dataset.tagtab);return}
+  if(b=e.target.closest("[data-reopen]")){e.stopImmediatePropagation();send({cmd:"reopenClosed",i:+b.dataset.reopen});toggleTS(false);return}
+  if(b=e.target.closest("[data-goother]")){e.stopImmediatePropagation();const [pid,id]=b.dataset.goother.split(":");send({cmd:"tsFocusOther",pid:+pid,id:+id});toggleTS(false);return}
+  if(b=e.target.closest("[data-tagq]")){e.stopImmediatePropagation();$("q").value="#"+b.dataset.tagq;sel=0;askText();$("q").focus();return}
+  const r=e.target.closest(".res");if(r&&!r.dataset.id&&!e.target.closest(".x")){e.stopImmediatePropagation();tsAct(flat[+r.dataset.i]);toggleTS(false)}
+},true);
+const _toggleTS48=toggleTS;
+toggleTS=function(open){
+  const was=tsOpen;
+  if(open===true||(open===undefined&&!tsOpen)){TS.tagSel.clear();if(TS.win==="all")send({cmd:"tsOthers"})}
+  _toggleTS48(open);
+  if(!was&&tsOpen)tsBar();
+};
+
+/* ---- tag editor (tab menu "Tags…", tab search #) ---- */
+let TE={id:0,tags:[],names:[]};
+window.__tagNames=n=>{TE.names=n||[];teSuggest()};
+function tagEdit(id){
+  const t=S&&S.tabs.find(x=>x.id===id);if(!t)return;
+  TE={id,tags:[...(t.tags||[])],names:TE.names||[]};
+  $("te-title").textContent=t.title||t.url;$("te-in").value="";teRender();
+  setOverlay("tagedit");send({cmd:"tagNames"});setTimeout(()=>$("te-in").focus(),0);
+}
+window.__tagEdit=tagEdit;
+function teRender(){
+  $("te-chips").innerHTML=TE.tags.length?TE.tags.map((t,i)=>`<span class="tchip">#${esc(t)}<button data-term="${i}" title="${esc(T("Remove"))}">&#x2715;</button></span>`).join(""):`<span class="note">${esc(T("No tags yet"))}</span>`;
+  teSuggest();
+}
+function teSuggest(){
+  const box=$("te-sug");if(!box)return;const q=normTag($("te-in").value);
+  const list=(TE.names||[]).filter(n=>!TE.tags.includes(n)&&(!q||n.includes(q))).slice(0,16);
+  box.innerHTML=list.map(n=>`<button class="chipb" data-tesug="${esc(n)}"><span>#${esc(n)}</span></button>`).join("");
+}
+function teAdd(text){let added=false;for(const p of String(text).split(/[,،#＃\n]/)){const t=normTag(p);if(t&&!TE.tags.includes(t)&&TE.tags.length<12){TE.tags.push(t);added=true}}$("te-in").value="";teRender();return added}
+function teSave(){if($("te-in").value.trim())teAdd($("te-in").value);send({cmd:"tabTags",id:TE.id,tags:TE.tags});setOverlay(null);
+  toast(TE.tags.length?(LANG_FA?`برچسب‌ها ذخیره شد: ${TE.tags.map(t=>"#"+t).join(" ")}`:`Tags saved: ${TE.tags.map(t=>"#"+t).join(" ")}`):T("Tags removed"))}
+$("te-in").addEventListener("keydown",e=>{
+  if(e.key==="Enter"){e.preventDefault();if($("te-in").value.trim())teAdd($("te-in").value);else teSave()}
+  else if(e.key===","||e.key==="،"){e.preventDefault();teAdd($("te-in").value)}
+  else if(e.key==="Backspace"&&!$("te-in").value&&TE.tags.length){TE.tags.pop();teRender()}
+  else if(e.key==="Escape"){e.preventDefault();setOverlay(null)}});
+$("te-in").addEventListener("input",teSuggest);
+$("te-chips").addEventListener("click",e=>{const b=e.target.closest("[data-term]");if(b){TE.tags.splice(+b.dataset.term,1);teRender();$("te-in").focus()}});
+$("te-sug").addEventListener("click",e=>{const b=e.target.closest("[data-tesug]");if(b){teAdd(b.dataset.tesug);$("te-in").focus()}});
+$("te-save").onclick=teSave;$("te-cancel").onclick=()=>setOverlay(null);
+$("ov-tagedit").addEventListener("mousedown",e=>{if(e.target.id==="ov-tagedit")setOverlay(null)});
+
+/* ---- Library › Bookmarks › Tagged (برچسب‌ها) ---- */
+const TAGGED=-10;let TG={open:true,has_pw:false,items:[],tags:[],total:0},tgQ="",tgTimer=0,tgPwForm=false;
+window.__tagged=d=>{TG=d||TG;if(document.body.dataset.ov==="library"&&libTab==="bookmarks"&&bmFolder===TAGGED)renderTagged()};
+const _renderLibrary48=renderLibrary;
+renderLibrary=function(){
+  const tagMode=libTab==="bookmarks"&&bmFolder===TAGGED;
+  if(tagMode){bmFolder=1;_renderLibrary48();bmFolder=TAGGED}else _renderLibrary48();
+  const tree=$("bmtree");if(!tree||libTab!=="bookmarks"||!BM.open)return;
+  tree.querySelectorAll(".fd.sel").forEach(x=>{if(tagMode)x.classList.remove("sel")});
+  tree.insertAdjacentHTML("beforeend",`<div class="fd tgfd ${tagMode?"sel":""}" data-fd="${TAGGED}" style="padding-left:10px">&#x1F3F7;&#xFE0F; ${esc(T("Tagged"))}${TG.has_pw?" &#x1f512;":""}</div>`);
+  $("lib-bm").classList.toggle("tagmode",tagMode);
+  if(tagMode)renderTagged();
+};
+function renderTagged(){
+  const box=$("bmlist");$("bm-form").innerHTML="";
+  if(!TG.open){box.innerHTML=`<div class="tglock"><h3>&#x1f512; ${esc(T("Tagged pages are locked"))}</h3><p class="note">${esc(T("Type the password of this section"))}</p>
+    <div class="edit"><input type="password" class="txt" id="tg-pw" placeholder="${esc(T("Password"))}"><button class="pill sm" id="tg-unlock">${esc(T("Unlock"))}</button></div></div>`;setTimeout(()=>{const p=$("tg-pw");if(p)p.focus()},0);return}
+  const qs=tsParseQ(tgQ);
+  const tags=TG.tags.filter(([t])=>!qs.tags.length||qs.tags.some(q=>t===q||t.startsWith(q)));
+  const now=Date.now();
+  let h=`<div class="tghead"><input class="txt" id="tg-q" placeholder="${esc(T("Search tagged pages: #tag or words"))}" value="${esc(tgQ)}" spellcheck="false">
+    <button class="pill sm ghost" id="tg-exp">${esc(T("Export"))}</button><button class="pill sm ghost" id="tg-imp">${esc(T("Import"))}</button></div>
+    <div class="tgcloud">${TG.tags.map(([t,n])=>`<button class="chipb tagc ${qs.tags.includes(t)?"on":""}" data-tgtag="${esc(t)}"><span>#${esc(t)}</span><b>${faNum(n)}</b></button>`).join("")}</div>`;
+  if(!TG.items.length)h+=`<p class="note">${esc(T(TG.total?"No tagged page matches.":"No tagged pages yet. Right-click a tab › Tags…, or press # in tab search."))}</p>`;
+  for(const [t] of tags){
+    const rows=TG.items.filter(e=>e.tags.includes(t));if(!rows.length)continue;
+    h+=`<div class="day tgday"><bdi>#${esc(t)}</bdi> · ${faNum(rows.length)}<button class="mini" data-tgdrop="${esc(t)}" title="${esc(T("Remove this tag from every page"))}">&#x2715;</button></div>`;
+    h+=rows.slice(0,300).map(e=>`<div class="bmrow" data-tgu="${esc(e.url)}" data-tgt="${esc(t)}">${iconFor(e.url)?`<img class="ic" src="${esc(iconFor(e.url))}" onerror="this.remove()">`:`<span class="ic">${letter(e.title||e.host)}</span>`}
+      <span class="tt" data-open="${esc(e.url)}">${esc(e.title||e.url)}</span>
+      <span class="acts"><span class="when">${esc(relT(e.seen,now))}</span><button class="mini" data-tghow="tab">${esc(T("New tab"))}</button><button class="mini" data-tgrm title="${esc(T("Remove from this tag"))}">&#x2715;</button></span>
+      <span class="u">${esc(e.host)} · ${esc(e.tags.map(x=>"#"+x).join(" "))}${e.visits>1?` · ${LANG_FA?faNum(e.visits)+" بار":e.visits+" visits"}`:""}</span></div>`).join("");
+  }
+  h+=`<div class="tglockrow"><div><b>${esc(T("Password for tagged pages"))}</b><small>${esc(T(TG.has_pw?"Locked again after 5 minutes without use, when the Library closes and when Lemon closes. Only a salted hash is stored.":"Optional. Asks for it before showing these pages; only a salted hash is stored."))}</small></div>
+    ${TG.has_pw?`<button class="pill sm ghost" id="tg-locknow">${esc(T("Lock now"))}</button>`:""}<button class="pill sm ghost" id="tg-pwbtn">${esc(T(TG.has_pw?"Change or remove":"Set password"))}</button></div>`;
+  if(tgPwForm)h+=`<div class="edit">${TG.has_pw?`<input type="password" class="txt" id="tg-old" placeholder="${esc(T("Current password"))}">`:""}<input type="password" class="txt" id="tg-new" placeholder="${esc(T(TG.has_pw?"New password (empty = remove)":"New password"))}"><input type="password" class="txt" id="tg-new2" placeholder="${esc(T("Repeat new"))}"><button class="pill sm" id="tg-pwsave">${esc(T("Save"))}</button></div>`;
+  const had=document.activeElement&&document.activeElement.id==="tg-q";const pos=had?document.activeElement.selectionStart:0;
+  box.innerHTML=h;
+  if(had){const q=$("tg-q");q.focus();try{q.setSelectionRange(pos,pos)}catch(_){}}
+}
+function tsParseQ(q){const tags=[],words=[];String(q).split(/\s+/).forEach(w=>{if(!w)return;if(/^[#＃]/.test(w)){const t=normTag(w);if(t)tags.push(t)}else words.push(w)});return {tags,words}}
+$("bmtree").addEventListener("click",e=>{const c=e.target.closest(`[data-fd="${TAGGED}"]`);if(!c)return;e.stopImmediatePropagation();bmFolder=TAGGED;$("bm-q").value="";bmEdit=0;tgPwForm=false;send({cmd:"tagged",q:tgQ});renderLibrary()},true);
+$("bmlist").addEventListener("input",e=>{if(e.target.id!=="tg-q")return;tgQ=e.target.value;clearTimeout(tgTimer);tgTimer=setTimeout(()=>send({cmd:"tagged",q:tgQ}),160)});
+$("bmlist").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="tg-pw")$("tg-unlock").click()});
+$("bmlist").addEventListener("click",e=>{if(bmFolder!==TAGGED)return;const g=k=>e.target.closest(k);let c;
+  e.stopImmediatePropagation();
+  if(g("#tg-unlock")){send({cmd:"tagUnlock",pw:$("tg-pw").value,q:tgQ});return}
+  if(c=g("[data-tgtag]")){const t="#"+c.dataset.tgtag;tgQ=tgQ.includes(t)?tgQ.replace(t,"").trim():(tgQ+" "+t).trim();send({cmd:"tagged",q:tgQ});return}
+  if(c=g("[data-tgdrop]")){if(!c._arm){c._arm=1;c.textContent=T("Click again");setTimeout(()=>{if(c.isConnected){c._arm=0;c.innerHTML="&#x2715;"}},3000);return}send({cmd:"taggedDropTag",tag:c.dataset.tgdrop});return}
+  if(g("#tg-exp")){send({cmd:"taggedExport"});return}
+  if(g("#tg-imp")){send({cmd:"taggedImport"});return}
+  if(g("#tg-locknow")){send({cmd:"tagLockNow"});return}
+  if(g("#tg-pwbtn")){tgPwForm=!tgPwForm;renderTagged();return}
+  if(g("#tg-pwsave")){const n=$("tg-new").value,n2=$("tg-new2").value;if(n!==n2){toast(T("The new passwords differ"));return}send({cmd:"tagPassword",old:$("tg-old")?$("tg-old").value:"",new:n});tgPwForm=false;return}
+  const row=g("[data-tgu]");if(!row)return;const url=row.dataset.tgu;
+  if(g("[data-tghow]")){send({cmd:"bmOpen",url,how:"tab"});return}
+  if(g("[data-tgrm]")){send({cmd:"taggedRemove",url,tag:row.dataset.tgt,q:tgQ});return}
+  if(c=g("[data-open]")){send({cmd:"bmOpen",url:c.dataset.open,how:e.ctrlKey?"tab":"here"});if(!e.ctrlKey)setOverlay(null)}
+},true);
+// leaving the Library (or the Tagged branch) locks a password-protected section
+{const _so48=setOverlay;setOverlay=function(name,sub){const cur=document.body.dataset.ov;if(cur==="library"&&name!=="library"&&TG.has_pw&&TG.open)send({cmd:"tagLockNow"});_so48(name,sub)}}
+document.querySelectorAll("#libtabs button").forEach(b=>b.addEventListener("click",()=>{if(TG.has_pw&&TG.open)send({cmd:"tagLockNow"})}));
+
+/* ---- profile picker (Vivaldi-style) ---- */
+let PK={sel:-1};
+renderPicker=function(){if(!PFMETA.picking&&document.body.dataset.ov!=="picker")return;
+  const def=PF.findIndex(p=>p.default);if(PK.sel<0||PK.sel>=PF.length)PK.sel=def<0?0:def;
+  $("pk-grid").innerHTML=PF.map((p,i)=>`<button class="pkc ${p.default?"def":""} ${i===PK.sel?"kb":""}" data-pick="${esc(p.id)}" data-pki="${i}" style="--pc:${esc(p.color||"#C7F24E")}">
+    ${p.default?`<span class="pkbadge">${esc(T("Default"))}</span>`:""}
+    <span class="av" style="${avStyle(p)}">${p.image?"":esc(avText(p))}</span><b>${esc(p.name)}</b>
+    <small>${p.has_pw?"&#x1f512; ":""}${i<9?`<kbd>${faNum(i+1)}</kbd>`:""}</small></button>`).join("");
+  const d=PF[def<0?0:def];
+  $("pk-hint").textContent=d?(LANG_FA?`Enter: باز کردن «${d.name}» · ← → برای انتخاب · ۱ تا ۹`:`Enter opens “${d.name}” · ← → to choose · 1–9`):"";
+  $("pk-show").checked=!!PFMETA.picker;
+  setTimeout(()=>{const b=$("pk-grid").querySelector(".pkc.kb");if(b&&document.body.dataset.ov==="picker")b.focus({preventScroll:true})},0);
+};
+function pkMove(d){if(!PF.length)return;PK.sel=(PK.sel+d+PF.length)%PF.length;$("pk-grid").querySelectorAll(".pkc").forEach((b,i)=>{b.classList.toggle("kb",i===PK.sel);if(i===PK.sel)b.focus({preventScroll:true})})}
+addEventListener("keydown",e=>{if(document.body.dataset.ov!=="picker")return;
+  if(["ArrowRight","ArrowDown","ArrowLeft","ArrowUp","Home","End","Enter"," "].includes(e.key)||/^[1-9۱-۹]$/.test(e.key))e.stopImmediatePropagation();
+  const rtl=document.documentElement.classList.contains("fa");
+  if(e.key==="ArrowRight"||e.key==="ArrowDown"){pkMove(e.key==="ArrowRight"&&rtl?-1:1);e.preventDefault()}
+  else if(e.key==="ArrowLeft"||e.key==="ArrowUp"){pkMove(e.key==="ArrowLeft"&&rtl?1:-1);e.preventDefault()}
+  else if(e.key==="Home"){PK.sel=0;pkMove(0);e.preventDefault()}
+  else if(e.key==="End"){PK.sel=PF.length-1;pkMove(0);e.preventDefault()}
+  else if(e.key==="Enter"||e.key===" "){const p=PF[PK.sel]||PF.find(x=>x.default);if(p)send({cmd:"profilePick",id:p.id});e.preventDefault()}
+  else if(/^[1-9۱-۹]$/.test(e.key)){const n="۱۲۳۴۵۶۷۸۹".indexOf(e.key)>=0?"۱۲۳۴۵۶۷۸۹".indexOf(e.key):(+e.key-1);const p=PF[n];if(p)send({cmd:"profilePick",id:p.id});e.preventDefault()}
+},true);
+
+Object.assign(FA,{
+ "now":"اکنون","open now":"باز و جلوی چشم","closed":"بسته شد","Closed":"بسته‌شده","Other window":"پنجرهٔ دیگر",
+ "Search tabs: words, \"a phrase\", #tag, site:as.com":"جست‌وجوی زبانه‌ها: واژه، «عبارت»، ‎#برچسب، site:as.com",
+ "Open":"باز","Recently closed":"اخیراً بسته‌شده","Both":"هر دو","This window":"همین پنجره","All windows":"همهٔ پنجره‌ها",
+ "Time":"زمان","Sort":"ترتیب","Any time":"هر زمان","Last hour":"ساعت اخیر","Today":"امروز","Last 7 days":"۷ روز اخیر",
+ "Recent first":"تازه‌ترین اول","Tab order":"ترتیب زبانه‌ها","Title A–Z":"عنوان (الفبا)","By site":"بر اساس سایت",
+ "All sites":"همهٔ سایت‌ها","Click to add or remove this site. Double-click: only this site":"برای افزودن یا برداشتن این سایت کلیک کنید. دوبار کلیک: فقط همین سایت",
+ "No recently closed tab matches.":"زبانهٔ بسته‌شده‌ای پیدا نشد.","Nothing matches. Press Enter to search the web.":"چیزی پیدا نشد. برای جست‌وجو در وب Enter بزنید.",
+ "Go to that window":"رفتن به آن پنجره","Reopen":"باز کردن دوباره","Close tab":"بستن زبانه",
+ "Tags…":"برچسب‌ها…","Tags for this tab":"برچسب‌های این زبانه","No tags yet":"هنوز برچسبی ندارد","Remove":"حذف","Tags removed":"برچسب‌ها برداشته شد",
+ "Type a tag and press Enter (Persian works). Pages this tab shows are kept under its tags in Bookmarks › Tagged.":"برچسب را بنویسید و Enter بزنید (فارسی هم می‌شود). صفحه‌هایی که این زبانه نشان می‌دهد زیر برچسب‌هایش در نشانک‌ها › برچسب‌ها نگه داشته می‌شوند.",
+ "a tag, then Enter":"یک برچسب، سپس Enter","Cancel":"لغو","Save":"ذخیره",
+ "Tagged":"برچسب‌ها","Tagged pages are locked":"صفحه‌های برچسب‌دار قفل‌اند","Type the password of this section":"گذرواژهٔ این بخش را بنویسید","Password":"گذرواژه","Unlock":"باز کردن قفل",
+ "Search tagged pages: #tag or words":"جست‌وجو: ‎#برچسب یا واژه","Export":"خروجی","Import":"ورود",
+ "No tagged page matches.":"صفحهٔ برچسب‌داری پیدا نشد.","No tagged pages yet. Right-click a tab › Tags…, or press # in tab search.":"هنوز صفحهٔ برچسب‌داری نیست. روی زبانه راست‌کلیک › برچسب‌ها…، یا # در جست‌وجوی زبانه‌ها.",
+ "Remove this tag from every page":"برداشتن این برچسب از همهٔ صفحه‌ها","Remove from this tag":"برداشتن از این برچسب","New tab":"زبانهٔ جدید","Click again":"دوباره بزنید",
+ "Password for tagged pages":"گذرواژه برای صفحه‌های برچسب‌دار",
+ "Locked again after 5 minutes without use, when the Library closes and when Lemon closes. Only a salted hash is stored.":"پس از ۵ دقیقه بی‌استفادگی، با بستن کتابخانه و با بستن لیمو دوباره قفل می‌شود. فقط هش نمک‌دار ذخیره می‌شود.",
+ "Optional. Asks for it before showing these pages; only a salted hash is stored.":"اختیاری. پیش از نمایش این صفحه‌ها پرسیده می‌شود؛ فقط هش نمک‌دار ذخیره می‌شود.",
+ "Lock now":"قفل کن","Change or remove":"تغییر یا حذف","Set password":"گذاشتن گذرواژه","Current password":"گذرواژهٔ فعلی",
+ "New password (empty = remove)":"گذرواژهٔ جدید (خالی = حذف)","New password":"گذرواژهٔ جدید","Repeat new":"تکرار گذرواژهٔ جدید","The new passwords differ":"گذرواژه‌های جدید یکی نیستند",
+ "Who's using Lemon?":"چه کسی از لیمو استفاده می‌کند؟","Show this when Lemon starts":"این صفحه هنگام شروع لیمو نشان داده شود",
+ "On by default when there is more than one profile. Links from other apps skip it and open in the default profile.":"وقتی بیش از یک نمایه دارید به‌طور پیش‌فرض روشن است. پیوندهای برنامه‌های دیگر از آن رد می‌شوند و در نمایهٔ پیش‌فرض باز می‌شوند.",
+ "Pick a profile":"یک نمایه انتخاب کنید"
+});
+
 if(S)render(S);
 </script>
 </body>

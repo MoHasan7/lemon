@@ -482,6 +482,26 @@ pub fn save_dialog(window: &tao::window::Window, folder: &str, name: &str) -> Op
     }
 }
 
+/// 0.4.8: the Windows "Open" dialog for one file of a type. None when cancelled.
+pub fn open_file_dialog(window: &tao::window::Window, folder: &str, kind: &str, pattern: &str) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FileOpenDialog, IFileOpenDialog};
+    unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let o = d.GetOptions().ok()?;
+        let _ = d.SetOptions(o | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+        let (k, p) = (HSTRING::from(kind), HSTRING::from(pattern));
+        let spec = [COMDLG_FILTERSPEC { pszName: windows_core::PCWSTR(k.as_ptr()), pszSpec: windows_core::PCWSTR(p.as_ptr()) }];
+        let _ = d.SetFileTypes(&spec);
+        if let Some(it) = shell_item(folder) {
+            let _ = d.SetFolder(&it);
+        }
+        d.Show(Some(hwnd_of(window))).ok()?;
+        item_path(&d.GetResult().ok()?)
+    }
+}
+
 /// Open a file with its program (as a double-click in Explorer would).
 pub fn open_path(path: &str) -> bool {
     use windows::Win32::UI::Shell::ShellExecuteW;
@@ -492,13 +512,62 @@ pub fn open_path(path: &str) -> bool {
     }
 }
 
-pub fn show_in_folder(path: &str) {
-    let p = std::path::Path::new(path);
-    let _ = if p.exists() {
-        std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn()
-    } else {
-        std::process::Command::new("explorer").arg(p.parent().unwrap_or(p)).spawn()
+/// 0.4.8: "Show in folder". 0.4.3–0.4.7 ran `explorer /select,<path>` through
+/// std::process::Command, which wraps an argument containing a space in
+/// quotes as a whole (`"/select,E:\My files\a b.zip"`); Explorer does not
+/// understand that form and opens its default folder (Documents / This PC
+/// on C:) instead. Now the shell's own SHOpenFolderAndSelectItems selects the
+/// file (any path: spaces, commas, Persian names, other drives); Explorer
+/// with a correctly quoted raw argument is the fallback. A missing file
+/// opens the nearest folder that still exists. Returns false when nothing
+/// could be opened.
+pub fn show_in_folder(path: &str) -> bool {
+    use crate::browse::{ShowTarget, show_target};
+    let target = show_target(path, |p| std::path::Path::new(p).exists(), |p| std::path::Path::new(p).is_dir());
+    let (sel, folder) = match target {
+        ShowTarget::Select(f) => (true, f),
+        ShowTarget::Folder(d) => (false, d),
+        ShowTarget::Missing => return false,
     };
+    std::thread::spawn(move || {
+        let ok = if sel { shell_select(&folder) } else { open_path(&folder) };
+        if !ok {
+            use std::os::windows::process::CommandExt;
+            let mut c = std::process::Command::new("explorer.exe");
+            if sel {
+                c.raw_arg(crate::browse::explorer_select_arg(&folder));
+            } else {
+                c.raw_arg(format!("\"{folder}\""));
+            }
+            let _ = c.spawn();
+        }
+    });
+    true
+}
+
+fn shell_select(file: &str) -> bool {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let pidl = ILCreateFromPathW(&HSTRING::from(file));
+        let ok = if pidl.is_null() {
+            false
+        } else {
+            let r = SHOpenFolderAndSelectItems(pidl, None, 0).is_ok();
+            ILFree(Some(pidl));
+            r
+        };
+        if init {
+            CoUninitialize();
+        }
+        ok
+    }
+}
+
+/// 0.4.8: open a folder in Explorer (the shell's "open" verb, no argument quoting).
+pub fn open_folder(dir: &str) -> bool {
+    show_in_folder(dir)
 }
 
 /// Windows display language is Persian

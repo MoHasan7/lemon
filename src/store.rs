@@ -184,7 +184,8 @@ impl Bookmarks {
     }
 
     /// Netscape bookmark file, which every browser can import.
-    pub fn export_html(&self) -> Option<PathBuf> {
+    /// `tagged`: 0.4.8 the Tagged branch (tags::export_html), may be empty
+    pub fn export_html(&self, tagged: &str) -> Option<PathBuf> {
         fn esc(s: &str) -> String {
             s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
         }
@@ -205,6 +206,7 @@ impl Bookmarks {
         write(self, BAR, &mut out, 2);
         out.push_str("    </DL><p>\n");
         write(self, OTHER, &mut out, 1);
+        out.push_str(tagged);
         out.push_str("</DL><p>\n");
         let dir = crate::storage::reports_dir();
         let path = dir.join("lemon-bookmarks.html");
@@ -597,9 +599,22 @@ pub struct ProfilePrefs {
     /// profile id; empty = the first in the list (what older versions used)
     pub default: String,
     /// show "Who's using Lemon?" when Lemon starts without a profile given
+    /// (the user's choice once `picker_set`)
     pub picker: bool,
+    /// 0.4.8: the user switched the picker on or off. Until then it is on
+    /// whenever there is more than one profile (0.4.7 wrote `picker: false`
+    /// without being asked, so that value alone means nothing).
+    #[serde(default)]
+    pub picker_set: bool,
     /// the first profile ("default" id) was deleted: do not bring it back
     pub main_removed: bool,
+}
+
+impl ProfilePrefs {
+    /// 0.4.8: is the picker shown at a plain start with `profiles` profiles?
+    pub fn picker_on(&self, profiles: usize) -> bool {
+        profiles > 1 && (if self.picker_set { self.picker } else { true })
+    }
 }
 
 pub fn profile_prefs() -> ProfilePrefs {
@@ -709,7 +724,7 @@ pub fn write_instance(i: &Instance) {
     write_json(instance_path(), i)
 }
 
-fn windows_dir() -> PathBuf {
+pub fn windows_dir() -> PathBuf {
     let d = data_dir().join("windows");
     let _ = std::fs::create_dir_all(&d);
     d
@@ -721,6 +736,9 @@ pub fn register_window() {
 
 pub fn unregister_window() {
     let _ = std::fs::remove_file(windows_dir().join(std::process::id().to_string()));
+    // 0.4.8: its tab list for the other windows' tab search
+    let _ = std::fs::remove_file(windows_dir().join(format!("{}.json", std::process::id())));
+    let _ = std::fs::remove_file(windows_dir().join(format!("{}.focus", std::process::id())));
 }
 
 /// other windows of this profile that are still open

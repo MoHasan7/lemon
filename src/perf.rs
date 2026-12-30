@@ -145,7 +145,7 @@ impl App {
                     if std::fs::write(&path, text.as_bytes()).is_ok() {
                         log(&format!("[perf] report saved: {}", path.display()));
                         #[cfg(windows)]
-                        let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+                        let _ = crate::winx::show_in_folder(&path.display().to_string());
                         self.perf_ui(serde_json::json!({"state": "saved", "path": crate::forensics::scrub(&path.display().to_string())}));
                         self.toast("Performance report saved; its folder is open");
                     } else {

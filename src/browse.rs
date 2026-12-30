@@ -160,6 +160,69 @@ pub fn unique_path(dir: &str, name: &str, taken: &[String]) -> String {
     p.to_string_lossy().to_string()
 }
 
+/// 0.4.8: what "Show in folder" opens for a download's path.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ShowTarget {
+    /// the file (or folder) exists: open its folder with it selected
+    Select(String),
+    /// it is gone: open the nearest folder above it that still exists
+    Folder(String),
+    Missing,
+}
+
+/// A path as Windows expects it: no surrounding quotes or spaces, no
+/// `\\?\` prefix, backslashes only (Explorer misreads forward slashes).
+pub fn clean_path(p: &str) -> String {
+    let s = p.trim().trim_matches('"').trim();
+    let s = if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        s.strip_prefix(r"\\?\").unwrap_or(s).to_string()
+    };
+    let mut s = s.replace('/', "\\");
+    // "E:\dir\" -> "E:\dir" (but keep "E:\")
+    while s.len() > 3 && s.ends_with('\\') {
+        s.pop();
+    }
+    s
+}
+
+fn parent_of(p: &str) -> Option<String> {
+    let i = p.rfind('\\')?;
+    if i == 0 {
+        return None;
+    }
+    // "E:\a.zip" -> "E:\"
+    let par = if i == 2 && p.as_bytes().get(1) == Some(&b':') { &p[..3] } else { &p[..i] };
+    if par == p || par.is_empty() || par == r"\\" { None } else { Some(par.to_string()) }
+}
+
+/// Decide what to open; `exists` / `is_dir` are the file system (tests pass fakes).
+pub fn show_target(path: &str, exists: impl Fn(&str) -> bool, is_dir: impl Fn(&str) -> bool) -> ShowTarget {
+    let p = clean_path(path);
+    if p.is_empty() {
+        return ShowTarget::Missing;
+    }
+    if exists(&p) {
+        return ShowTarget::Select(p);
+    }
+    let mut cur = parent_of(&p);
+    while let Some(d) = cur {
+        if is_dir(&d) {
+            return ShowTarget::Folder(d);
+        }
+        cur = parent_of(&d);
+    }
+    ShowTarget::Missing
+}
+
+/// Explorer's own syntax for the fallback: the switch outside the quotes,
+/// the path inside (`/select,"E:\My files\a b.zip"`). Passed with raw_arg,
+/// never through Command::arg, which would quote the whole thing.
+pub fn explorer_select_arg(path: &str) -> String {
+    format!("/select,\"{}\"", clean_path(path))
+}
+
 fn file_name(path: &str) -> String {
     Path::new(path).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "download".into())
 }
@@ -184,6 +247,23 @@ impl App {
             return s.download_last_dir.clone();
         }
         self.dl_default_dir()
+    }
+
+    /// 0.4.8: "Open downloads folder": where the newest finished download
+    /// that still exists was saved, else the folder new downloads go to.
+    pub(crate) fn dl_folder_to_open(&self) -> String {
+        for d in self.downloads.iter().rev() {
+            if d.state != "done" {
+                continue;
+            }
+            let p = clean_path(&d.path);
+            if Path::new(&p).is_file() {
+                if let Some(par) = Path::new(&p).parent() {
+                    return par.to_string_lossy().to_string();
+                }
+            }
+        }
+        self.dl_folder()
     }
 
     pub(crate) fn dl_default_dir(&self) -> String {
@@ -403,14 +483,40 @@ impl App {
                 }
             }
             "open" => {
+                // 0.4.8: the real saved path; a missing file opens the
+                // folder it was in, with a message
                 #[cfg(windows)]
-                if !Path::new(&d.path).exists() || !winx::open_path(&d.path) {
-                    self.toast("The file was moved or deleted");
+                {
+                    let p = clean_path(&d.path);
+                    if !Path::new(&p).is_file() || !winx::open_path(&p) {
+                        let fa = self.ui_fa();
+                        let shown = winx::show_in_folder(&p);
+                        self.toast(match (fa, shown) {
+                            (true, true) => "فایل جابه‌جا یا حذف شده؛ پوشه‌اش باز شد",
+                            (true, false) => "فایل جابه‌جا یا حذف شده",
+                            (false, true) => "The file was moved or deleted; opened its folder",
+                            (false, false) => "The file was moved or deleted",
+                        });
+                    }
                 }
             }
             "show" => {
                 #[cfg(windows)]
-                winx::show_in_folder(&d.path);
+                {
+                    let p = clean_path(&d.path);
+                    let gone = !Path::new(&p).exists();
+                    let shown = winx::show_in_folder(&p);
+                    crate::log(&format!("[download] show in folder: {}", if !shown { "no folder left" } else if gone { "file gone, opened its folder" } else { "selected the file" }));
+                    if gone || !shown {
+                        let fa = self.ui_fa();
+                        self.toast(match (fa, shown) {
+                            (true, true) => "فایل دیگر آنجا نیست؛ پوشه‌اش باز شد",
+                            (true, false) => "پوشهٔ این فایل دیگر وجود ندارد",
+                            (false, true) => "The file is no longer there; opened its folder",
+                            (false, false) => "This file's folder no longer exists",
+                        });
+                    }
+                }
             }
             "retry" => {
                 if d.url.starts_with("http") {
@@ -596,7 +702,18 @@ impl App {
                 self.push_downloads();
             }
             "dlOpenFolder" => {
-                let _ = std::process::Command::new("explorer").arg(self.dl_default_dir()).spawn();
+                // 0.4.8: the folder the newest finished download is really in
+                // (a Save As folder, the last folder, a roomier drive), else
+                // the folder new downloads go to. 0.4.7 always opened the
+                // default folder, which for a profile with no folder set is
+                // Windows' Downloads on C:, and passed it through Command::arg.
+                let dir = self.dl_folder_to_open();
+                #[cfg(windows)]
+                if !winx::open_folder(&dir) {
+                    self.toast(if self.ui_fa() { "پوشهٔ دانلود پیدا نشد" } else { "The download folder was not found" });
+                }
+                #[cfg(not(windows))]
+                let _ = dir;
             }
             #[cfg(windows)]
             "dlEngine" => winx::open_engine_downloads(&self.ui),
@@ -819,6 +936,32 @@ mod tests {
         assert!(p.ends_with("a (1).zip"), "{p}");
         let p2 = unique_path(&ds, "a.zip", &[p.clone()]);
         assert!(p2.ends_with("a (2).zip"), "{p2}");
+    }
+    #[test]
+    fn show_in_folder_target() {
+        // 0.4.8: the folder bug: real final paths of every kind, missing files
+        let files = ["E:\\My Downloads\\copy of app (1).zip", "D:\\دانلود\\خروجی, نهایی.zip", "\\\\nas\\share\\a.zip"];
+        let dirs = ["E:\\My Downloads", "E:\\", "D:\\دانلود", "\\\\nas\\share", "F:\\keep"];
+        let ex = |p: &str| files.contains(&p) || dirs.contains(&p);
+        let isd = |p: &str| dirs.contains(&p);
+        // spaces, a renamed duplicate, Persian + comma, UNC: selected as they are
+        assert_eq!(show_target("E:\\My Downloads\\copy of app (1).zip", ex, isd), ShowTarget::Select(files[0].into()));
+        assert_eq!(show_target("D:\\دانلود\\خروجی, نهایی.zip", ex, isd), ShowTarget::Select(files[1].into()));
+        // forward slashes, quotes and the \\?\ prefix are cleaned first
+        assert_eq!(show_target("\"E:/My Downloads/copy of app (1).zip\"", ex, isd), ShowTarget::Select(files[0].into()));
+        assert_eq!(show_target("\\\\?\\E:\\My Downloads\\copy of app (1).zip", ex, isd), ShowTarget::Select(files[0].into()));
+        assert_eq!(show_target("\\\\?\\UNC\\nas\\share\\a.zip", ex, isd), ShowTarget::Select(files[2].into()));
+        // moved or deleted: the folder it was in, or the nearest one left
+        assert_eq!(show_target("E:\\My Downloads\\gone.zip", ex, isd), ShowTarget::Folder("E:\\My Downloads".into()));
+        assert_eq!(show_target("F:\\keep\\sub\\deeper\\x.zip", ex, isd), ShowTarget::Folder("F:\\keep".into()));
+        assert_eq!(show_target("E:\\Old folder\\x.zip", ex, isd), ShowTarget::Folder("E:\\".into()));
+        assert_eq!(show_target("Z:\\nothing\\x.zip", ex, isd), ShowTarget::Missing);
+        assert_eq!(show_target("", ex, isd), ShowTarget::Missing);
+        // never the whole "/select,<path>" in quotes (what Command::arg made
+        // of a path with a space, which Explorer answered with Documents)
+        assert_eq!(explorer_select_arg("E:/My Downloads/a b.zip"), "/select,\"E:\\My Downloads\\a b.zip\"");
+        assert_eq!(clean_path("E:\\dir\\"), "E:\\dir");
+        assert_eq!(clean_path("E:\\"), "E:\\");
     }
     #[test]
     fn args() {

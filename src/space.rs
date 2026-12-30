@@ -125,7 +125,8 @@ impl App {
         match cmd {
             "storageInfo" => self.storage_info(),
             "storageOpen" => {
-                let _ = std::process::Command::new("explorer").arg(storage::root()).spawn();
+                #[cfg(windows)]
+                let _ = crate::winx::open_folder(&storage::root().display().to_string());
             }
             "storageVm" => storage::open_virtual_memory(),
             "storageCleanup" => storage::open_disk_cleanup(),

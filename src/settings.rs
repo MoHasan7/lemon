@@ -310,12 +310,41 @@ pub struct SavedTab {
     /// site icon, so sleeping tabs still show it after a restart
     #[serde(default)]
     pub icon: String,
+    /// 0.4.8: when the tab was last in front (unix ms; 0 = unknown)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub seen: u64,
+    /// 0.4.8: the user's #tags on this tab
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
+/// 0.4.8: a recently closed tab (kept with the session, newest last).
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ClosedTab {
+    pub url: String,
+    pub title: String,
+    pub icon: String,
+    /// its place in the strip
+    pub idx: usize,
+    /// unix ms when it was closed
+    pub at: u64,
+    pub tags: Vec<String>,
+    /// when it was last in front before closing (unix ms)
+    pub seen: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Session {
     pub tabs: Vec<SavedTab>,
     pub active: usize,
+    /// 0.4.8: recently closed tabs survive a restart
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed: Vec<ClosedTab>,
 }
 
 static PROFILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();

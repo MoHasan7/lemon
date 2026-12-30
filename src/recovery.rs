@@ -62,6 +62,14 @@ impl App {
         if self.tabs[i].hooks.painted.replace(true) {
             return;
         }
+        // 0.4.8: the page has drawn, so the view's own canvas goes back to
+        // white, as in Chrome. The theme colour (0.4.2, against the white
+        // flash) stayed for the tab's whole life before, and a page that
+        // paints no background of its own (as.com around its content
+        // column) showed it as a dark frame.
+        if let Some(v) = &self.tabs[i].view {
+            let _ = v.set_background_color(crate::PAGE_CANVAS);
+        }
         if !FIRST_PAINT.swap(true, Ordering::Relaxed) {
             phase("startup", "first page has content (DOMContentLoaded)", since_start());
         }

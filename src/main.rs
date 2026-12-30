@@ -41,6 +41,8 @@ mod space;
 mod storage;
 mod store;
 mod stream;
+mod tags;
+mod wintabs;
 mod telemetry;
 mod update;
 #[cfg(windows)]
@@ -576,6 +578,10 @@ struct Tab {
     low: bool,
     /// TrySuspend refused (page busy, media...): next try not before this
     suspend_retry: Option<Instant>,
+    /// 0.4.8: unix ms the tab was last in front (opened, selected or left)
+    seen: u64,
+    /// 0.4.8: the user's #tags
+    tags: Vec<String>,
 }
 
 /// Shared with the tab's engine callbacks.
@@ -703,6 +709,14 @@ struct App {
     pick_hosts: Vec<String>,
     /// 0.4.7: "Who's using Lemon?" is shown; the session waits in `pending`
     picking: bool,
+    /// 0.4.8: this profile's tagged pages (read the first time they are needed)
+    tagged: Option<tags::TagStore>,
+    tags_dirty: bool,
+    /// 0.4.8: unix ms until which the password-locked Tagged section stays open
+    tags_open_until: u64,
+    /// 0.4.8: what this window last wrote for the other windows' tab search
+    wintabs_sig: u64,
+    wintabs_due: Cell<bool>,
     /// 0.4.7: when the Settings tab was asked for (for its [settings] line)
     settab_t0: Option<(Instant, bool)>,
     diag_open: bool,
@@ -722,7 +736,7 @@ struct App {
 
     // ---- 0.4.0
     /// recently closed tabs, newest last: (url, title, icon, index)
-    closed: Vec<(String, String, String, usize)>,
+    closed: Vec<settings::ClosedTab>,
     /// the tab menu: a small page drawn above the tabs' pages
     menu: Option<WebView>,
     menu_seq: u64,
@@ -931,8 +945,7 @@ fn main() {
     let given = arg("--profile").and_then(|id| profiles.iter().find(|p| p.id == id).cloned());
     // the picker only for a plain start: no profile, link, window or restart
     let picking = given.is_none()
-        && pprefs.picker
-        && profiles.len() > 1
+        && pprefs.picker_on(profiles.len())
         && browse::external_arg(&argv).is_none()
         && !argv.iter().any(|a| matches!(a.as_str(), "--new-window" | "--after-update" | "--after-crash" | "--lean" | "--move-data"));
     let profile = given
@@ -1255,7 +1268,12 @@ fn main() {
         diag: Rc::new(diag::Diag::new()),
         material,
         pick_hosts: vec![],
-        picking,
+        tagged: None,
+        tags_dirty: false,
+        tags_open_until: 0,
+        wintabs_sig: 0,
+        wintabs_due: Cell::new(false),
+        picking: picking && !secondary,
         settab_t0: None,
         diag_open: false,
         opening_popup: false,
@@ -1330,16 +1348,19 @@ fn main() {
 
     // ---- restore the session lazily: only the active tab gets a renderer.
     // A second window starts with just the page it was opened for.
-    let session = if secondary || app.settings.startup == "home" {
-        Session { tabs: vec![], active: 0 }
+    let session = if secondary {
+        Session::default()
+    } else if app.settings.startup == "home" {
+        Session { closed: session.closed, ..Default::default() }
     } else {
         session
     };
     let first = new_window_url.or_else(|| secondary.then(|| app.settings.home_url.clone()));
     let session = match first {
         Some(url) if secondary => Session {
-            tabs: vec![SavedTab { url, title: String::new(), pinned: false, icon: String::new() }],
+            tabs: vec![SavedTab { url, ..Default::default() }],
             active: 0,
+            closed: vec![],
         },
         _ => session,
     };
@@ -1408,6 +1429,7 @@ fn main() {
                         *control_flow = ControlFlow::Exit;
                     }
                 }
+                WindowEvent::Focused(true) => app.wintabs_focus_check(),
                 WindowEvent::Resized(size) => {
                     app.omni_hide();
                     if size.width == 0 || size.height == 0 {
@@ -1459,6 +1481,12 @@ fn apply_material(window: &Window, s: &Settings, win_build: u32) -> &'static str
         "mica"
     }
 }
+
+/// 0.4.8: a page view's canvas once its page has drawn: white, like
+/// Chrome's and Edge's default page background (what shows wherever a page
+/// sets no background of its own). Sites with a dark mode still get it
+/// through prefers-color-scheme, which follows Windows as in Chrome.
+pub const PAGE_CANVAS: (u8, u8, u8, u8) = (255, 255, 255, 255);
 
 /// The theme's solid colour (ui.html --solid): what a page view shows
 /// before its page draws, instead of WebView2's default white.
@@ -1579,6 +1607,12 @@ impl App {
             log("adblock: cache still loading after 2.5 s; opening pages anyway");
             self.end_engine_wait();
         }
+        if what.starts_with("tags_") {
+            self.tags_on_later(what);
+        }
+        if what == "wintabs" {
+            self.wintabs_write();
+        }
         if what == "show_now" {
             self.show_window("chrome ready");
         }
@@ -1594,6 +1628,9 @@ impl App {
             for t in &self.tabs {
                 if t.view.is_some() && !t.hooks.painted.get() {
                     t.hooks.painted.set(true);
+                    if let Some(v) = &t.view {
+                        let _ = v.set_background_color(PAGE_CANVAS);
+                    }
                     changed = true;
                 }
             }
@@ -1959,6 +1996,8 @@ impl App {
                 hooks,
                 low: false,
                 suspend_retry: None,
+                seen: now_ms(),
+                tags: vec![],
             },
         );
         if insert_at <= self.active && self.tabs.len() > 1 && !activate {
@@ -2039,10 +2078,12 @@ impl App {
         if idx != self.active {
             if let Some(prev) = self.tabs.get_mut(self.active) {
                 prev.hidden_since = now;
+                prev.seen = now_ms();
                 self.last_active = Some(prev.id);
             }
         }
         self.active = idx;
+        self.tabs[idx].seen = now_ms();
         if settab::is_internal(&self.tabs[idx].url) {
             self.split = None;
         }
@@ -2659,6 +2700,7 @@ impl App {
                     let url = self.tabs[i].url.clone();
                     self.history.set_title(&url, &title);
                     self.tabs[i].title = title;
+                    self.tags_on_page(i, true);
                     self.dirty = true;
                     self.push_state();
                 }
@@ -2685,6 +2727,8 @@ impl App {
                         // committed (ContentLoading): this is the visit
                         let title = t.title.clone();
                         self.history.record(&url, &title);
+                        // 0.4.8: a tagged tab keeps its pages under its tags
+                        self.tags_on_page(i, false);
                     }
                     if done && !self.first_load_logged {
                         self.first_load_logged = true;
@@ -2974,7 +3018,7 @@ impl App {
         if self.on_omni(cmd, &v) || self.on_perf_cmd(cmd, &v) {
             return;
         }
-        if self.on_ui_settab(cmd, &v) || self.on_ui_profiles(cmd, &v) {
+        if self.on_ui_settab(cmd, &v) || self.on_ui_profiles(cmd, &v) || self.on_ui_tags(cmd, &v) || self.on_ui_wintabs(cmd, &v) {
             return;
         }
         if self.on_ui_storage(cmd, &v) || self.on_ui_v43(cmd, &v) || self.on_ui_v4(cmd, &v) {
@@ -3080,9 +3124,7 @@ impl App {
                     Some(path) => {
                         self.toast(&format!("Saved {}", path.display()));
                         #[cfg(windows)]
-                        let _ = std::process::Command::new("explorer")
-                            .arg(format!("/select,{}", path.display()))
-                            .spawn();
+                        let _ = crate::winx::show_in_folder(&path.display().to_string());
                     }
                     None => self.toast("Could not write the report"),
                 }
@@ -3448,8 +3490,10 @@ impl App {
                 let m = apply_material(&self.window, &self.settings, self.win_build);
                 self.set_material(m);
                 let bg = theme_solid(&self.settings.theme);
+                // 0.4.8: only views still waiting for their first paint;
+                // a drawn page keeps the white canvas pages expect
                 for t in &self.tabs {
-                    if let Some(v) = &t.view {
+                    if let Some(v) = t.view.as_ref().filter(|_| !t.hooks.painted.get()) {
                         let _ = v.set_background_color(bg);
                     }
                 }
@@ -3462,6 +3506,7 @@ impl App {
 
     fn push_state(&self) {
         self.fs_sync();
+        self.wintabs_soon();
         let split_idx = self.split.and_then(|id| self.index_of(id));
         let tabs: Vec<_> = self
             .tabs
@@ -3482,6 +3527,8 @@ impl App {
                     "split": Some(i) == split_idx,
                     "audio": audio,
                     "icon": t.favicon,
+                    "seen": if i == self.active { 0 } else { t.seen },
+                    "tags": t.tags,
                     "muted": !self.muted_sites.is_empty() && self.muted_sites.contains(&blocker::site_key(&t.url)),
                     "state": match t.state() {
                         _ if settab::is_internal(&t.url) => "live",
@@ -3513,7 +3560,9 @@ impl App {
             "split": self.split.is_some(),
             "nav": self.nav_state(),
             "closed_n": self.closed.len(),
-            "closed": self.closed.iter().enumerate().rev().take(12).map(|(i, (u, t, ic, _))| serde_json::json!({"i": i, "url": u, "title": t, "icon": if ic.len() < 4096 { ic.as_str() } else { "" }})).collect::<Vec<_>>(),
+            "closed": self.closed.iter().enumerate().rev().take(25).map(|(i, c)| serde_json::json!({"i": i, "url": c.url, "title": c.title, "icon": if c.icon.len() < 4096 { c.icon.as_str() } else { "" }, "at": c.at, "tags": c.tags})).collect::<Vec<_>>(),
+            "now": now_ms(),
+            "pid": std::process::id(),
             "zoom": self.tabs.get(self.active).map(|t| self.zoom_for(&t.url)).unwrap_or(1.0),
             "fa": self.ui_fa(),
             "recovering": self.recovering,
@@ -3585,9 +3634,12 @@ impl App {
                     title: t.title.clone(),
                     pinned: t.pinned,
                     icon: if t.favicon.len() < 2048 { t.favicon.clone() } else { String::new() },
+                    seen: t.seen,
+                    tags: t.tags.clone(),
                 })
                 .collect(),
             active: self.active.min(self.tabs.len().saturating_sub(1)),
+            closed: self.closed.iter().rev().take(25).rev().map(|c| settings::ClosedTab { icon: if c.icon.len() < 2048 { c.icon.clone() } else { String::new() }, ..c.clone() }).collect(),
         }
         .save();
     }
@@ -3597,6 +3649,9 @@ impl App {
 // windows, profiles, bookmarks, history, pop-ups, tab search
 impl App {
     fn restore(&mut self, session: Session) {
+        if self.closed.is_empty() && !session.closed.is_empty() {
+            self.closed = session.closed.clone();
+        }
         if session.tabs.is_empty() {
             let home = self.settings.home_url.clone();
             self.open_tab(home, true);
@@ -3618,6 +3673,8 @@ impl App {
                 hooks: Rc::default(),
                 low: false,
                 suspend_retry: None,
+                seen: t.seen,
+                tags: t.tags.clone(),
             });
         }
         let idx = session.active.min(self.tabs.len() - 1);
@@ -3635,6 +3692,8 @@ impl App {
         let ms = |t: Instant| t.elapsed().as_millis() as u64;
         self.window.set_visible(false);
         phase("shutdown", "window hidden", ms(t0));
+        self.tags_flush();
+        self.tags_open_until = 0;
         if !self.locked {
             self.save_session();
         }
@@ -4003,7 +4062,7 @@ impl App {
         let _ = self.ui.evaluate_script(&format!(
             "window.__profiles&&window.__profiles({},{})",
             serde_json::Value::from(list),
-            serde_json::json!({ "picker": prefs.picker, "picking": self.picking })
+            serde_json::json!({ "picker": prefs.picker_on(2), "picker_set": prefs.picker_set, "picking": self.picking })
         ));
     }
 
@@ -4066,7 +4125,7 @@ impl App {
                 if self.check_pw(&str_of("pw")) {
                     self.locked = false;
                     self.private_open = !self.profile.lock_private;
-                    let session = self.pending.take().unwrap_or(Session { tabs: vec![], active: 0 });
+                    let session = self.pending.take().unwrap_or_default();
                     self.restore(session);
                     self.layout();
                     self.push_bookmarks();
@@ -4155,7 +4214,7 @@ impl App {
                     Some(path) => {
                         self.toast(&format!("Saved {}", path.display()));
                         #[cfg(windows)]
-                        let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+                        let _ = crate::winx::show_in_folder(&path.display().to_string());
                     }
                     None => self.toast("Could not save the report"),
                 }
@@ -4247,6 +4306,11 @@ impl App {
                     ..Default::default()
                 };
                 let id = p.id.clone();
+                // 0.4.8: a new profile starts with this profile's download
+                // choices (folder, ask, remember) and language, so its files
+                // do not fall back to Windows' Downloads on C:. Everything
+                // else is fresh, as before.
+                profiles::seed_new_profile(&id, &self.settings);
                 list.push(p);
                 store::save_profiles(&list);
                 self.push_profiles();
@@ -4350,11 +4414,12 @@ impl App {
                         Err(e) => self.toast(&e),
                     },
                     "bmExport" => {
-                        match self.bookmarks.export_html() {
+                        let tagged = self.tags_export_html();
+                        match self.bookmarks.export_html(&tagged) {
                             Some(path) => {
                                 self.toast(&format!("Saved {}", path.display()));
                                 #[cfg(windows)]
-                                let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+                                let _ = crate::winx::show_in_folder(&path.display().to_string());
                             }
                             None => self.toast("Could not save the file"),
                         }
@@ -4523,19 +4588,21 @@ impl App {
             return;
         }
         let icon = if t.favicon.len() < 4096 { t.favicon.clone() } else { String::new() };
-        self.closed.push((t.url.clone(), t.title.clone(), icon, idx));
+        let seen = if idx == self.active { now_ms() } else { t.seen };
+        self.closed.push(settings::ClosedTab { url: t.url.clone(), title: t.title.clone(), icon, idx, at: now_ms(), tags: t.tags.clone(), seen });
         if self.closed.len() > 25 {
             self.closed.remove(0);
         }
     }
 
     fn reopen_closed(&mut self) {
-        let Some((url, title, icon, idx)) = self.closed.pop() else {
+        let Some(settings::ClosedTab { url, title, icon, idx, tags, .. }) = self.closed.pop() else {
             self.toast("No closed tabs to reopen");
             return;
         };
         let id = self.open_at(url, idx, true);
         if let Some(i) = self.index_of(id) {
+            self.tabs[i].tags = tags;
             if self.tabs[i].title.is_empty() {
                 self.tabs[i].title = title;
             }
@@ -4669,6 +4736,11 @@ impl App {
                     }
                 }
             },
+            "tag" => {
+                // 0.4.8: the tag editor, drawn by the chrome page
+                let _ = self.ui.focus();
+                let _ = self.ui.evaluate_script(&format!("window.__tagEdit&&window.__tagEdit({id})"));
+            }
             "duplicate" => {
                 if settab::is_internal(&url) {
                     self.select(idx);
@@ -4852,7 +4924,7 @@ impl App {
                 let id = v["id"].as_u64().unwrap_or(0);
                 let act = v["act"].as_str().unwrap_or("").to_string();
                 self.tab_act(id, &act);
-                if act != "new_right" {
+                if act != "new_right" && act != "tag" {
                     if let Some(Some(view)) = self.tabs.get(self.active).map(|t| t.view.as_ref()) {
                         let _ = view.focus();
                     }

@@ -31,6 +31,29 @@ fn profile_dir(id: &str) -> std::path::PathBuf {
     }
 }
 
+/// 0.4.8: settings a brand-new profile takes over from the profile it was
+/// made in: where downloads go and the UI language.
+pub fn seed_settings(from: &settings::Settings) -> serde_json::Value {
+    serde_json::json!({
+        "download_dir": from.download_dir,
+        "download_ask": from.download_ask,
+        "download_remember": from.download_remember,
+        "download_last_dir": from.download_last_dir,
+        "lang": from.lang,
+    })
+}
+
+pub fn seed_new_profile(id: &str, from: &settings::Settings) {
+    let dir = profile_dir(id);
+    let _ = std::fs::create_dir_all(&dir);
+    let f = dir.join("settings.json");
+    if !f.exists() {
+        if let Ok(b) = serde_json::to_vec_pretty(&seed_settings(from)) {
+            let _ = std::fs::write(f, b);
+        }
+    }
+}
+
 /// Move `id` to position `to` (clamped). Returns the new order.
 pub fn reorder(list: &mut Vec<store::Profile>, id: &str, to: usize) -> bool {
     let Some(from) = list.iter().position(|p| p.id == id) else { return false };
@@ -127,7 +150,9 @@ impl App {
             "profilePicker" => {
                 let mut prefs = store::profile_prefs();
                 prefs.picker = v["on"].as_bool().unwrap_or(false);
+                prefs.picker_set = true;
                 store::save_profile_prefs(&prefs);
+                log(&format!("[profiles] picker at start turned {}", if prefs.picker { "on" } else { "off" }));
                 self.push_profiles();
             }
             "profileDuplicate" => {
@@ -250,7 +275,7 @@ impl App {
                     self.picking = false;
                     log("[profiles] picker: continued with this profile");
                     if !self.locked {
-                        let session = self.pending.take().unwrap_or(settings::Session { tabs: vec![], active: 0 });
+                        let session = self.pending.take().unwrap_or(settings::Session::default());
                         self.restore(session);
                         self.layout();
                     }
@@ -336,5 +361,12 @@ mod tests {
         prefs.default = "gone".into();
         assert_eq!(store::default_profile_id(&l, &prefs), "a");
         assert_eq!(safe_file_name("Lemon - A/B:C?"), "Lemon - A B C");
+        // 0.4.8: picker on by default with 2+ profiles until the user chooses
+        let mut pp = store::ProfilePrefs::default();
+        assert!(!pp.picker_on(1) && pp.picker_on(2));
+        pp.picker_set = true;
+        assert!(!pp.picker_on(3));
+        pp.picker = true;
+        assert!(pp.picker_on(3) && !pp.picker_on(1));
     }
 }
