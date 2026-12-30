@@ -851,6 +851,13 @@ html.fa .tebox{direction:rtl}
     <div class="row"><div>Live background tabs at most<small>Older ones are discarded first</small></div><input class="num" type="number" min="0" max="20" data-n="max_live_background"></div>
     <div class="row"><div>Keep pinned tabs awake<small>Never frozen or discarded (chat, music)</small></div><button class="sw" data-k="keep_pinned_alive"></button></div>
     <div class="row"><div>Lean when Windows memory is short<small>When free commit (RAM + page file) drops below 2 GB, hidden tabs are discarded after 90 s and only one stays alive; below 1 GB every background tab is put to sleep at once so the visible page keeps its memory</small></div><button class="sw" data-k="lean_auto"></button></div>
+    <div class="row"><div>Memory guard<small>Each page process gets a memory limit that shrinks when Windows runs short, so a runaway page ends in its own tab instead of closing Lemon. Hidden tabs are put to sleep at once when memory is short, and a banner reminds you to save your work</small></div><button class="sw" data-k="mem_guard"></button></div>
+    <div class="row"><div>Put hidden tabs to sleep below<small>Free Windows memory (RAM + page file) below which every hidden tab's page is ended at once (10 s after you leave it). Click a tab to load it again</small></div><span><input class="num" type="number" min="512" max="16384" data-n="mem_discard_mb"> MB</span></div>
+    <div class="row"><div>Warn below<small>A banner asks you to save your work and the page in front is asked to trim its memory</small></div><span><input class="num" type="number" min="256" max="16384" data-n="mem_warn_mb"> MB</span></div>
+    <div class="row"><div>Memory limit per page<small>0 = auto (a quarter of Windows' memory limit, 2–4 GB). A page that needs more stops with an out-of-memory note; Lemon and the other tabs keep running</small></div><span><input class="num" type="number" min="0" max="32768" data-n="tab_cap_mb"> MB</span></div>
+    <div class="row"><div>Keep free for Lemon itself<small>Memory pages may never take, so the engine's main process and Lemon keep working</small></div><span><input class="num" type="number" min="256" max="4096" data-n="mem_reserve_mb"> MB</span></div>
+    <div class="row"><div>JavaScript memory per page<small>0 = auto (2048 MB on PCs with less than 16 GB RAM), 1 = engine default. Restart to apply</small></div><span><input class="num" type="number" min="0" max="8192" data-n="js_heap_mb"> MB</span></div>
+    <div class="row"><div>Emergency reserve<small>Memory Lemon holds back and hands to Windows the moment it runs out</small></div><span><input class="num" type="number" min="0" max="1024" data-n="emergency_mb"> MB</span></div>
     <p class="note">Tabs playing audio and the tabs in split view are never frozen or discarded.</p>
   </div>
 
@@ -2535,6 +2542,54 @@ Object.assign(FA,{
  "Who's using Lemon?":"چه کسی از لیمو استفاده می‌کند؟","Show this when Lemon starts":"این صفحه هنگام شروع لیمو نشان داده شود",
  "On by default when there is more than one profile. Links from other apps skip it and open in the default profile.":"وقتی بیش از یک نمایه دارید به‌طور پیش‌فرض روشن است. پیوندهای برنامه‌های دیگر از آن رد می‌شوند و در نمایهٔ پیش‌فرض باز می‌شوند.",
  "Pick a profile":"یک نمایه انتخاب کنید"
+});
+
+/* -- 0.4.9: memory banner, out-of-memory note -- */
+(()=>{const st=document.createElement("style");st.textContent=`
+#membar{position:fixed;left:50%;top:4px;transform:translate(-50%,-160%);z-index:49;display:flex;align-items:center;gap:10px;max-width:min(760px,92vw);padding:6px 8px 6px 14px;border-radius:14px;background:#5a1d14;color:#ffe9e0;border:1px solid #ff8a6a55;font-weight:600;font-size:12.5px;box-shadow:0 6px 24px #0006;transition:transform .35s cubic-bezier(.2,.9,.3,1.2)}
+#membar.on{transform:translate(-50%,0)}
+#membar span{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.35}
+#membar button{flex:none;border:0;background:#ffffff22;color:inherit;border-radius:9px;width:24px;height:24px;cursor:pointer;font-size:14px}
+html.fa #membar{direction:rtl}
+#holdnote{position:fixed;left:50%;top:calc(var(--cy,92px) + 56px);transform:translateX(-50%);z-index:5;display:none;max-width:min(520px,90vw);padding:22px 24px;border-radius:20px;text-align:center}
+#holdnote.on{display:block}
+body[data-ov] #holdnote{display:none}
+#holdnote .em{font-size:38px}
+#holdnote h3{margin:8px 0 6px;font-size:16px}
+#holdnote p{margin:0 0 14px;opacity:.75;font-size:13px;line-height:1.55}
+html.fa #holdnote{direction:rtl}`;document.head.appendChild(st);
+const bar=document.createElement("div");bar.id="membar";bar.innerHTML='<span></span><button title="Close">&times;</button>';document.body.appendChild(bar);
+bar.querySelector("button").onclick=()=>{bar.classList.remove("on");send({cmd:"memBanner",close:true})};
+const note=document.createElement("div");note.id="holdnote";note.className="glass";note.innerHTML='<div class="em">&#127819;</div><h3></h3><p></p><button class="pill"></button>';document.body.appendChild(note);
+let holdId=null;note.querySelector("button").onclick=()=>{if(holdId!=null)send({cmd:"holdReload",id:holdId})};
+window.__memwarn=(on,mb)=>{if(!on){bar.classList.remove("on");return}
+  bar.querySelector("span").textContent=LANG_FA?`حافظهٔ سیستم تقریباً پر است (${mb} MB آزاد). کارهای ذخیره‌نشده را ذخیره کنید؛ لیمو زبانه‌های پس‌زمینه را خواباند تا این صفحه بماند.`:`System memory is almost full (${mb} MB free). Save your work; Lemon put background tabs to sleep to keep this page going.`;
+  bar.classList.add("on")};
+const host=u=>{try{return new URL(u).hostname}catch(e){return ""}};
+window.__holdUpdate=s=>{const t=(s&&s.tabs||[]).find(x=>x.active);
+  if(!t||!t.hold){note.classList.remove("on");holdId=null;return}
+  holdId=t.id;const h=host(t.url);
+  note.querySelector("h3").textContent=LANG_FA?`بارگذاری نشد: دفعهٔ قبل حافظهٔ ویندوز روی ${h} تمام شد`:`Not loaded: last time Windows ran out of memory on ${h}`;
+  note.querySelector("p").textContent=LANG_FA?"لیمو این زبانه را خواب نگه داشت تا دوباره بسته نشود. کارهای برنامه‌های دیگر را ذخیره کنید، بعد دوباره بارگذاری کنید.":"Lemon left this tab asleep so it would not crash again. Save your work in other programs, then reload it.";
+  note.querySelector("button").textContent=LANG_FA?"بارگذاری دوباره":"Reload";
+  note.classList.add("on")};
+})();
+const _render49=render;render=function(s){_render49(s);try{window.__holdUpdate(s)}catch(e){}};window.__state=render;
+Object.assign(FA,{
+ "Memory guard":"محافظ حافظه",
+ "Each page process gets a memory limit that shrinks when Windows runs short, so a runaway page ends in its own tab instead of closing Lemon. Hidden tabs are put to sleep at once when memory is short, and a banner reminds you to save your work":"هر صفحه سقف حافظهٔ خودش را دارد که وقتی حافظهٔ ویندوز کم می‌شود کوچک‌تر می‌شود؛ صفحه‌ای که بی‌حد بزرگ شود فقط در زبانهٔ خودش متوقف می‌شود و لیمو بسته نمی‌شود. وقتی حافظه کم است زبانه‌های پنهان فوراً می‌خوابند و یک نوار یادآوری می‌کند کارتان را ذخیره کنید",
+ "Put hidden tabs to sleep below":"خواباندن زبانه‌های پنهان زیر",
+ "Free Windows memory (RAM + page file) below which every hidden tab's page is ended at once (10 s after you leave it). Click a tab to load it again":"وقتی حافظهٔ آزاد ویندوز (RAM + فایل صفحه‌بندی) از این کمتر شود، صفحهٔ همهٔ زبانه‌های پنهان فوراً بسته می‌شود (۱۰ ثانیه پس از ترک زبانه). با کلیک دوباره بار می‌شود",
+ "Warn below":"هشدار زیر",
+ "A banner asks you to save your work and the page in front is asked to trim its memory":"نواری می‌خواهد کارتان را ذخیره کنید و از صفحهٔ جلو خواسته می‌شود حافظه‌اش را کم کند",
+ "Memory limit per page":"سقف حافظهٔ هر صفحه",
+ "0 = auto (a quarter of Windows' memory limit, 2–4 GB). A page that needs more stops with an out-of-memory note; Lemon and the other tabs keep running":"۰ = خودکار (یک‌چهارم سقف حافظهٔ ویندوز، ۲ تا ۴ گیگابایت). صفحه‌ای که بیشتر بخواهد با پیام کمبود حافظه متوقف می‌شود؛ لیمو و زبانه‌های دیگر کار می‌کنند",
+ "Keep free for Lemon itself":"آزاد نگه‌داشتن برای خود لیمو",
+ "Memory pages may never take, so the engine's main process and Lemon keep working":"حافظه‌ای که صفحه‌ها هرگز نمی‌گیرند تا پردازش اصلی موتور و لیمو کار کنند",
+ "JavaScript memory per page":"حافظهٔ جاوااسکریپت هر صفحه",
+ "0 = auto (2048 MB on PCs with less than 16 GB RAM), 1 = engine default. Restart to apply":"۰ = خودکار (۲۰۴۸ مگابایت روی رایانه‌های کمتر از ۱۶ گیگابایت RAM)، ۱ = پیش‌فرض موتور. نیاز به راه‌اندازی دوباره",
+ "Emergency reserve":"ذخیرهٔ اضطراری",
+ "Memory Lemon holds back and hands to Windows the moment it runs out":"حافظه‌ای که لیمو کنار می‌گذارد و همان لحظهٔ تمام شدن حافظه به ویندوز پس می‌دهد"
 });
 
 if(S)render(S);

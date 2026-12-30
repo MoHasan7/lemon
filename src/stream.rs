@@ -128,7 +128,8 @@ pub struct Ev {
 }
 
 enum W {
-    Data(u64, Vec<u8>),
+    /// 0.4.9: the page's base64 text; decoded here, not on the window's thread
+    Data(u64, String),
     End(u64, u64),
     Abort,
 }
@@ -171,7 +172,14 @@ fn writer(path: PathBuf, rx: Receiver<W>, sid: String, proxy: EventLoopProxy<Use
     let mut n = 0u64;
     while let Ok(m) = rx.recv() {
         match m {
-            W::Data(seq, b) => {
+            W::Data(seq, text) => {
+                let Some(b) = b64_decode(&text) else {
+                    send("err", seq, n, "bad data".into());
+                    drop(w);
+                    let _ = std::fs::remove_file(&path);
+                    return;
+                };
+                drop(text);
                 if let Err(e) = w.write_all(&b) {
                     send("err", seq, n, format!("write: {e}"));
                     drop(w);
@@ -179,6 +187,16 @@ fn writer(path: PathBuf, rx: Receiver<W>, sid: String, proxy: EventLoopProxy<Use
                     return;
                 }
                 n += b.len() as u64;
+                // 0.4.9: while Windows' commit is short the page waits a
+                // little longer for each acknowledgement, so it builds the
+                // zip more slowly instead of in a burst
+                let free = crate::memguard::FREE.load(std::sync::atomic::Ordering::Relaxed);
+                let warn = crate::memguard::cfg().warn;
+                if free < warn / 2 {
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                } else if free < warn {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                }
                 send("ack", seq, n, String::new());
             }
             W::End(seq, total) => {
@@ -244,6 +262,22 @@ fn file_name(p: &str) -> String {
 }
 
 impl App {
+    /// 0.4.9: a tab streaming an export keeps its page whatever happens.
+    pub(crate) fn zs_tab_busy(&self, tab: u64) -> bool {
+        self.streams.iter().any(|s| s.tab == tab && s.state == St::Streaming)
+    }
+
+    /// 0.4.9: what starting the export did to Windows' commit (3 s later).
+    pub(crate) fn zs_probe(&mut self) {
+        let (free, _) = crate::lean::commit_now();
+        let before = self.zs_free_at_start;
+        if before == 0 || before == u64::MAX || free == u64::MAX {
+            return;
+        }
+        let d = before as i64 - free as i64;
+        crate::log(&format!("[stream] 3 s after the start: commit free {} ({}{} since the start)", mb(free), if d >= 0 { "-" } else { "+" }, mb(d.unsigned_abs())));
+    }
+
     fn zs_reply(&self, tab: u64, sid: &str, kind: &str, seq: u64, info: &str) {
         let Some(i) = self.index_of(tab) else { return };
         if let Some(v) = &self.tabs[i].view {
@@ -351,7 +385,10 @@ impl App {
                     ..Default::default()
                 });
                 self.streams.push(Stream { tab, sid: sid.clone(), host: host.clone(), part, tx: Some(tx), state: St::Streaming, bytes: 0, est, last: now, dl, pushed: 0 });
-                crate::forensics::event("stream", &format!("{host}: streaming a page-built zip (~{} of files) to the data folder", mb(est)));
+                let (free, _) = crate::lean::commit_now();
+                crate::forensics::event("stream", &format!("{host}: streaming a page-built zip (~{} of files) to the data folder; commit free {}", mb(est), mb(free)));
+                self.zs_free_at_start = free;
+                self.later("zs_probe", 3000);
                 self.zs_reply(tab, &sid, "ok", 0, "");
                 self.push_downloads();
                 self.later("zs_sweep", 30_000);
@@ -362,7 +399,7 @@ impl App {
                     return;
                 };
                 let seq = v["seq"].as_u64().unwrap_or(0);
-                let Some(bytes) = v["d"].as_str().and_then(b64_decode) else {
+                let Some(bytes) = v["d"].as_str().filter(|d| !d.is_empty()).map(|d| d.to_string()) else {
                     self.zs_fail(j, "bad data", true);
                     self.zs_reply(tab, &sid, "err", seq, "data");
                     return;

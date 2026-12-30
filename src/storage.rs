@@ -253,11 +253,20 @@ pub fn init(argv: &[String]) {
     }
     // a cache that outgrew its limit last time is deleted before the engine
     // starts (its files are free now); only when no other Lemon runs
+    // 0.4.9: moved aside (a rename on the same drive, instant) instead of
+    // deleted here, so a big cache on a busy disk does not delay the start;
+    // a background thread deletes it once Lemon runs
     if root.join("prune-cache.flag").exists() && other_lemons(wait_pid).is_empty() {
-        let freed = prune_caches(&root);
+        let was = std::fs::read_to_string(root.join("prune-cache.flag")).ok().and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(0);
+        let (deleted, n) = move_caches_aside(&root);
         let _ = std::fs::remove_file(root.join("prune-cache.flag"));
-        early(format!("cache over its limit: deleted {} MB of cache before the engine started", freed / 1_048_576));
+        early(format!(
+            "[storage] cache cap: the engine cache was {} MB at the last check (over the cap); {n} cache folders moved aside before the engine started ({} MB deleted in place), the rest deleted in the background",
+            was / 1_048_576,
+            deleted / 1_048_576
+        ));
     }
+    start_trash_cleanup(&root);
     // an old folder that could not be deleted after a move
     if let Ok(old) = std::fs::read_to_string(root.join("cleanup.txt")) {
         let old = PathBuf::from(old.trim());
@@ -745,21 +754,97 @@ pub fn prune_caches(root: &Path) -> u64 {
     freed
 }
 
-/// The cache has grown past 2x its limit (the engine's --disk-cache-size
-/// is per cache and approximate): delete it at the next start.
-pub fn check_cache_limit(limit_mb: u32) -> u64 {
+/// Move the engine's cache folders into `<data>\temp\cache-trash-*`
+/// (engine not running). Returns (bytes, folders).
+pub fn move_caches_aside(root: &Path) -> (u64, usize) {
+    let trash = root.join("temp");
+    let _ = std::fs::create_dir_all(&trash);
+    let stamp = crate::now_ms();
+    let (mut bytes, mut n) = (0u64, 0usize);
+    for (k, d) in cache_dirs_under(root).into_iter().enumerate() {
+        let to = trash.join(format!("cache-trash-{stamp}-{k}"));
+        // sizes are not walked here (that is the slow part); the log line
+        // gives the size of the last check instead
+        if std::fs::rename(&d, &to).is_ok() {
+            n += 1;
+        } else {
+            // locked or another drive: delete in place (rare)
+            let s = tree_size(&d, false);
+            if std::fs::remove_dir_all(&d).is_ok() {
+                bytes += s;
+                n += 1;
+            }
+        }
+    }
+    (bytes, n)
+}
+
+/// Delete moved-aside caches on a low-priority thread, 30 s after start.
+pub fn start_trash_cleanup(root: &Path) {
+    let trash = root.join("temp");
+    let has = std::fs::read_dir(&trash).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("cache-trash-"));
+    if !has {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("lemon-trash".into()).spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        #[cfg(windows)]
+        unsafe {
+            use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+        }
+        let mut freed = 0u64;
+        for e in std::fs::read_dir(&trash).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with("cache-trash-") {
+                let p = e.path();
+                let s = tree_size(&p, false);
+                let _ = std::fs::remove_dir_all(&p);
+                freed += s.saturating_sub(tree_size(&p, false));
+            }
+        }
+        crate::log(&format!("[storage] cache cap: {} MB of old cache deleted in the background", freed / 1_048_576));
+    });
+}
+
+/// (total, "Cache 210 MB, Code Cache 190 MB, ...") of the engine's caches.
+pub fn cache_breakdown(root: &Path) -> (u64, String) {
+    let mut by: Vec<(String, u64)> = vec![];
+    for d in cache_dirs_under(root) {
+        let name = d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let s = tree_size(&d, false);
+        match by.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+            Some(x) => x.1 += s,
+            None => by.push((name, s)),
+        }
+    }
+    by.sort_by(|a, b| b.1.cmp(&a.1));
+    let total = by.iter().map(|x| x.1).sum();
+    let text = by.iter().filter(|x| x.1 >= 1_048_576).map(|(n, s)| format!("{n} {} MB", s / 1_048_576)).collect::<Vec<_>>().join(", ");
+    (total, text)
+}
+
+/// 0.4.9: the cap is enforced: past the limit (was: past twice the limit,
+/// so his 440 MB cache with a 256 MB cap was never trimmed) the caches are
+/// moved aside at the next start. The engine's --disk-cache-size covers the
+/// HTTP cache only; the code cache (compiled scripts: big for AI Studio),
+/// GPU and shader caches grow on their own. Returns (total, breakdown).
+pub fn check_cache_limit(limit_mb: u32) -> (u64, String) {
     let r = root();
-    let size = cache_size(&r);
-    if limit_mb > 0 && size > 2 * limit_mb as u64 * 1_048_576 {
+    let (size, text) = cache_breakdown(&r);
+    if limit_mb > 0 && size > limit_mb as u64 * 1_048_576 {
         let _ = std::fs::write(r.join("prune-cache.flag"), size.to_string());
     }
-    size
+    (size, text)
 }
 
 /// Delete files and folders in `dir` older than `secs`.
 pub fn clean_old(dir: &Path, secs: u64) {
     let now = std::time::SystemTime::now();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        // 0.4.9: moved-aside caches are deleted by a background thread
+        if e.file_name().to_string_lossy().starts_with("cache-trash-") {
+            continue;
+        }
         let old = e
             .metadata()
             .and_then(|m| m.modified())

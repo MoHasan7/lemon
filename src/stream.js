@@ -20,8 +20,10 @@
     const h = location.hostname;
     if (!(ALL || SITES.some(s => h === s || h.endsWith('.' + s)))) return;
   } catch (e) { return; }
-  const CH = 1 << 20;     // bytes per message
-  const WIN = 3;          // messages Lemon has not written yet, at most
+  // 0.4.9: 512 KB pieces, at most 2 unwritten (was 1 MB / 3): less text
+  // in flight between the page, the engine and Lemon at any moment
+  const CH = 1 << 19;     // bytes per message
+  const WIN = 2;          // messages Lemon has not written yet, at most
   const MARK = 'application/x-lemon-stream';
   const PLACE = 'Lemon saved this export straight to disk: see Downloads (Ctrl+J) in Lemon.\r\n';
   const ipc0 = window.ipc;

@@ -204,6 +204,6 @@ impl App {
             return;
         }
         store::unregister_window();
-        std::process::exit(0);
+        { crate::log_flush(300); std::process::exit(0); }
     }
 }

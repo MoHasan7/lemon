@@ -332,9 +332,33 @@ pub static LAST_PONG: AtomicU64 = AtomicU64::new(0);
 pub static SNAPSHOT: Mutex<String> = Mutex::new(String::new());
 pub static CURRENT: Mutex<&'static str> = Mutex::new("");
 
+/// "1.9 GB" free commit, for log lines.
+pub fn commit_short() -> String {
+    let (f, _) = crate::lean::commit_now();
+    if f == u64::MAX {
+        return "?".into();
+    }
+    format!("{:.1} GB", f as f64 / 1_073_741_824.0)
+}
+
+pub static DETAIL: Mutex<String> = Mutex::new(String::new());
+
 pub fn set_current(what: &'static str) {
     if let Ok(mut c) = CURRENT.try_lock() {
         *c = what;
+    }
+    if let Ok(mut d) = DETAIL.try_lock() {
+        d.clear();
+    }
+}
+
+/// 0.4.9: what exactly the window's thread is doing within the current
+/// event (a chrome command name, "closing a page view", ...), for hang
+/// reports. Only fixed words and command names, never addresses.
+pub fn set_detail(what: &str) {
+    if let Ok(mut d) = DETAIL.try_lock() {
+        d.clear();
+        d.extend(what.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '_').take(48));
     }
 }
 
@@ -351,12 +375,26 @@ pub fn start_watchdog(proxy: tao::event_loop::EventLoopProxy<crate::UserEvent>) 
     let _ = std::thread::Builder::new().name("lemon-watchdog".into()).spawn(move || {
         let mut reported = false;
         let mut worst = 0u64;
+        let mut prev_loop = crate::since_start();
         loop {
             std::thread::sleep(std::time::Duration::from_secs(2));
             if proxy.send_event(crate::UserEvent::Ping).is_err() {
                 return;
             }
             let now = crate::since_start();
+            // 0.4.9: a 2 s sleep that took far longer means Windows was
+            // asleep (the clock keeps counting through sleep): not a hang
+            // (his log had "not answered for 18464 s" after a night)
+            let slept = now.saturating_sub(prev_loop) > 15_000;
+            prev_loop = now;
+            if slept {
+                LAST_PONG.store(now.max(1), Ordering::Relaxed);
+                if reported {
+                    reported = false;
+                    worst = 0;
+                }
+                continue;
+            }
             let last = LAST_PONG.load(Ordering::Relaxed);
             if last == 0 {
                 continue;
@@ -366,7 +404,9 @@ pub fn start_watchdog(proxy: tao::event_loop::EventLoopProxy<crate::UserEvent>) 
                 worst = worst.max(gap);
                 if !reported {
                     reported = true;
-                    let cur = CURRENT.lock().map(|c| *c).unwrap_or("");
+                    let cur0 = CURRENT.lock().map(|c| *c).unwrap_or("");
+                    let det = DETAIL.try_lock().map(|d| d.clone()).unwrap_or_default();
+                    let cur = if det.is_empty() { cur0.to_string() } else { format!("{cur0}: {det}") };
                     let snap = SNAPSHOT.lock().map(|s| s.clone()).unwrap_or_default();
                     event(
                         "hang",

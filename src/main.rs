@@ -29,7 +29,9 @@ mod crx;
 mod diag;
 mod forensics;
 mod keys;
+mod guardui;
 mod lean;
+mod memguard;
 mod omni;
 mod perf;
 mod proxy;
@@ -476,6 +478,11 @@ HTMLFormElement.prototype.submit = mask(function () { try { if (newWin(this) && 
 enum UserEvent {
     /// 0.4.5: commit level changed: (level, available, limit) bytes
     Commit(u8, u64, u64),
+    /// 0.4.9: the memory guard acted or warns (memguard.rs)
+    Guard(memguard::Ev),
+    /// 0.4.9: engine processes for the guard: (pid, kind 0 browser 1 page
+    /// 2 gpu 3 other, main-frame urls, a frame url for the log)
+    GuardProcs(Vec<(u32, u8, Vec<String>, String)>),
     Ui(String),
     Content(u64, String),
     Title(u64, String),
@@ -604,6 +611,15 @@ pub struct TabHooks {
     pub crashes: Cell<(u32, u64)>,
     /// 0.4.2: RENDER_PROCESS_UNRESPONSIVE events in a row
     pub unresponsive: Cell<u32>,
+    /// 0.4.9: the memory guard ended this hidden tab's page: the view is
+    /// kept (closing it while the engine is starved blocked the window's
+    /// thread) and loads again when the tab is picked
+    pub dead: Cell<bool>,
+    /// 0.4.9: the last session ended out of memory on this tab's site: it
+    /// is not loaded until the user asks (no crash loop at start)
+    pub hold: Cell<bool>,
+    /// 0.4.9: ms since start when this tab's view was built (startup log)
+    pub built: Cell<u64>,
 }
 
 pub fn now_ms() -> u64 {
@@ -615,6 +631,9 @@ pub fn now_ms() -> u64 {
 
 impl Tab {
     fn state(&self) -> TabState {
+        if self.hooks.dead.get() || self.hooks.hold.get() {
+            return TabState::Discarded;
+        }
         match (&self.view, self.frozen) {
             (None, _) => TabState::Discarded,
             (Some(_), true) => TabState::Frozen,
@@ -789,6 +808,20 @@ struct App {
     downloads: Vec<browse::Dl>,
     /// 0.4.6: page-built exports being streamed to disk
     streams: Vec<stream::Stream>,
+    /// 0.4.9: commit free when the last export started (for the 3 s probe)
+    zs_free_at_start: u64,
+    /// 0.4.9: the memory banner is up
+    mem_banner: bool,
+    /// 0.4.9: the visible page was last asked to trim
+    last_trim: Option<Instant>,
+    /// 0.4.9: when the window's thread last asked for a process map
+    last_guard_query: Instant,
+    /// 0.4.9: commit has been fine since (dead views are closed then)
+    calm_since: Option<Instant>,
+    /// 0.4.9: blocked-request count in the last tick's state push
+    tick_blocked: u64,
+    /// 0.4.9: the running clear is Lemon's own cache-cap clear (no toast)
+    cache_auto_clear: bool,
     /// zoom Lemon itself just set on a tab (its echo is not a user choice)
     zoom_expect: std::collections::HashMap<u64, f64>,
     /// the site whose zoom a tab's view has now
@@ -848,15 +881,119 @@ pub fn phases() -> Vec<(String, u64)> {
 }
 
 /// Append a line to lemon.log in the profile's data folder (kept small).
+/// 0.4.9: lines go to a writer thread. Opening and appending to the log
+/// on the window's thread while the disk was 97% busy and Windows was
+/// paging (his low-memory moments) added to the 8-24 s hangs; now the
+/// caller only formats the line. Lemon flushes before it ends, and the
+/// crash filter writes synchronously (log_sync).
 pub fn log(line: &str) {
-    use std::io::Write;
-    let path = settings::data_dir().join("lemon.log");
-    if std::fs::metadata(&path).map(|m| m.len() > 512 * 1024).unwrap_or(false) {
-        let _ = std::fs::remove_file(&path);
+    let text = format!("[{}] {}", telemetry::now(), forensics::scrub(line));
+    if !logq::start() {
+        logq::write(&[text]);
+        return;
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        // 0.4.2: hosts only, no full addresses, user folders or tokens
-        let _ = writeln!(f, "[{}] {}", telemetry::now(), forensics::scrub(line));
+    logq::push(text);
+}
+
+/// Write a line now, with everything still queued (crash filter, exits).
+pub fn log_sync(line: &str) {
+    let text = format!("[{}] {}", telemetry::now(), forensics::scrub(line));
+    let mut lines = logq::take(50);
+    lines.push(text);
+    logq::write(&lines);
+}
+
+/// Wait (at most `ms`) until queued log lines are on disk.
+pub fn log_flush(ms: u64) {
+    logq::flush(ms);
+}
+
+mod logq {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex};
+    static Q: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static CV: Condvar = Condvar::new();
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    static OK: AtomicBool = AtomicBool::new(false);
+    static BUSY: AtomicUsize = AtomicUsize::new(0);
+
+    /// The writer thread runs (started on first use).
+    pub fn start() -> bool {
+        if !STARTED.swap(true, Ordering::AcqRel) {
+            let ok = std::thread::Builder::new()
+                .name("lemon-log".into())
+                .spawn(|| loop {
+                    let batch = {
+                        let Ok(mut q) = Q.lock() else { return };
+                        while q.is_empty() {
+                            q = match CV.wait(q) {
+                                Ok(g) => g,
+                                Err(_) => return,
+                            };
+                        }
+                        BUSY.store(1, Ordering::Release);
+                        std::mem::take(&mut *q)
+                    };
+                    write(&batch);
+                    BUSY.store(0, Ordering::Release);
+                })
+                .is_ok();
+            OK.store(ok, Ordering::Release);
+        }
+        OK.load(Ordering::Acquire)
+    }
+
+    pub fn push(line: String) {
+        if let Ok(mut q) = Q.lock() {
+            if q.len() < 4000 {
+                q.push(line);
+            }
+        }
+        CV.notify_one();
+    }
+
+    /// Queued lines, waiting at most `ms` for the queue's lock.
+    pub fn take(ms: u64) -> Vec<String> {
+        let t = std::time::Instant::now();
+        loop {
+            if let Ok(mut q) = Q.try_lock() {
+                return std::mem::take(&mut *q);
+            }
+            if t.elapsed().as_millis() as u64 >= ms {
+                return vec![];
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    pub fn flush(ms: u64) {
+        let t = std::time::Instant::now();
+        while t.elapsed().as_millis() < ms as u128 {
+            let empty = Q.try_lock().map(|q| q.is_empty()).unwrap_or(false);
+            if empty && BUSY.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    pub fn write(lines: &[String]) {
+        use std::io::Write;
+        if lines.is_empty() {
+            return;
+        }
+        let path = crate::settings::data_dir().join("lemon.log");
+        if std::fs::metadata(&path).map(|m| m.len() > 512 * 1024).unwrap_or(false) {
+            let _ = std::fs::remove_file(&path);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let mut buf = String::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
+            for l in lines {
+                buf.push_str(l);
+                buf.push('\n');
+            }
+            let _ = f.write_all(buf.as_bytes());
+        }
     }
 }
 
@@ -876,21 +1013,121 @@ fn fatal(msg: &str) {
 
 /// Logs native crashes (access violations and the like) with their code,
 /// so a silent close leaves a trace in lemon.log.
+///
+/// 0.4.9: his 0.4.7 log had "NATIVE CRASH code=0xE0000008 at
+/// 0x7FF8E9965369" three times, always with Windows' commit nearly gone.
+/// This filter only sees exceptions of lemon.exe's own process, so the
+/// failure was inside lemon.exe. 0xE0000008 is Chromium's out-of-memory
+/// exception code (base::win::kOomExceptionCode, raised by
+/// base::TerminateBecauseOutOfMemory through RaiseException), and the same
+/// address every time, in the 0x7FF8... range where Windows maps its system
+/// DLLs, is the return address inside KERNELBASE!RaiseException (the
+/// well-known "RaiseException+0x69"), not the code that failed. Lemon's own
+/// Rust allocations abort differently (0xC0000409), so the raiser is the
+/// WebView2 runtime code that runs inside the host process
+/// (EmbeddedBrowserWebView.dll from the runtime folder, a Chromium build
+/// with its own allocator), failing a commit while the page's processes
+/// had drained Windows' commit. Now the filter names the modules on the
+/// failing thread's stack (file names and offsets only), gives the
+/// emergency reserve back, notes the suspect host, and for 0xE0000008 starts
+/// a new Lemon (lean engine, that tab asleep) before this one ends, instead
+/// of leaving the user with a vanished window.
 #[cfg(windows)]
 mod win_crash {
     use windows::Win32::System::Diagnostics::Debug::{
-        EXCEPTION_POINTERS, SetUnhandledExceptionFilter,
+        EXCEPTION_POINTERS, RtlCaptureStackBackTrace, SetUnhandledExceptionFilter,
     };
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static IN_FILTER: AtomicBool = AtomicBool::new(false);
+
+    /// "file.dll+0x1234" for an address (no folders: they hold user names).
+    pub fn module_of(addr: usize) -> String {
+        use windows::Win32::Foundation::HMODULE;
+        use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleExW};
+        // FROM_ADDRESS | UNCHANGED_REFCOUNT
+        const FLAGS: u32 = 0x4 | 0x2;
+        unsafe {
+            let mut m = HMODULE::default();
+            if addr == 0 || GetModuleHandleExW(FLAGS, windows_core::PCWSTR(addr as *const u16), &mut m).is_err() {
+                return format!("?+0x{addr:X}");
+            }
+            let mut buf = [0u16; 300];
+            let n = GetModuleFileNameW(Some(m), &mut buf) as usize;
+            let full = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
+            let name = full.rsplit(['\\', '/']).next().unwrap_or("?").to_string();
+            format!("{name}+0x{:X}", addr.wrapping_sub(m.0 as usize))
+        }
+    }
+
     unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
         unsafe {
+            if IN_FILTER.swap(true, Ordering::AcqRel) {
+                return 0;
+            }
             let (code, addr) = info
                 .as_ref()
                 .and_then(|i| i.ExceptionRecord.as_ref())
                 .map(|r| (r.ExceptionCode.0 as u32, r.ExceptionAddress as usize))
                 .unwrap_or((0, 0));
-            crate::log(&format!("NATIVE CRASH code=0x{code:08X} at 0x{addr:X}"));
+            let oom = code == 0xE000_0008;
+            // first give the emergency reserve back: the lines below need
+            // a little memory, and so does the new Lemon
+            let freed = crate::memguard::release_ballast();
+            let mut frames = [std::ptr::null_mut(); 40];
+            let n = RtlCaptureStackBackTrace(0, &mut frames, None) as usize;
+            let mut stack: Vec<String> = vec![];
+            let mut culprit = String::new();
+            for f in frames.iter().take(n) {
+                let m = module_of(*f as usize);
+                let name = m.split('+').next().unwrap_or("").to_ascii_lowercase();
+                // skip this filter and Windows' exception dispatch
+                if name == "lemon.exe" && stack.is_empty() && culprit.is_empty() {
+                    continue;
+                }
+                if culprit.is_empty() && !matches!(name.as_str(), "kernelbase.dll" | "ntdll.dll" | "kernel32.dll" | "lemon.exe") {
+                    culprit = m.split('+').next().unwrap_or("").to_string();
+                }
+                if stack.len() < 14 && stack.last() != Some(&m) {
+                    stack.push(m);
+                }
+            }
+            let (free, _) = crate::lean::commit_now();
+            crate::log_sync(&format!(
+                "NATIVE CRASH code=0x{code:08X} at 0x{addr:X} = {}; commit free {} MB; stack: {}",
+                module_of(addr),
+                if free == u64::MAX { 0 } else { free / 1_048_576 },
+                stack.join(" < ")
+            ));
+            if !oom {
+                return 0; // EXCEPTION_CONTINUE_SEARCH: Windows reports it
+            }
+            let host = crate::memguard::suspect_host();
+            crate::log_sync(&format!(
+                "[memory] lemon.exe ran out of memory inside {} (WebView2 code running in Lemon's own process; Chromium out-of-memory exception); emergency reserve given back: {} MB; busiest page: {}",
+                if culprit.is_empty() { "an engine component" } else { culprit.as_str() },
+                freed / 1_048_576,
+                if host.is_empty() { "?" } else { host.as_str() }
+            ));
+            crate::memguard::write_marker("lemon", &host);
+            // a new Lemon, unless this one is itself a restart that failed
+            // within a minute
+            let again = std::env::args().any(|a| a == "--after-crash") && crate::since_start() < 60_000;
+            if !again {
+                if let Ok(exe) = std::env::current_exe() {
+                    let ok = std::process::Command::new(exe)
+                        .arg("--lean")
+                        .arg("--after-crash")
+                        .arg(std::process::id().to_string())
+                        .arg("--profile")
+                        .arg(crate::settings::profile_id())
+                        .spawn()
+                        .is_ok();
+                    crate::log_sync(if ok { "[memory] started a new Lemon (lean engine, that tab asleep)" } else { "[memory] could not start a new Lemon" });
+                }
+            }
+            1 // EXCEPTION_EXECUTE_HANDLER: end now (no Windows error dialog)
         }
-        0 // EXCEPTION_CONTINUE_SEARCH
     }
     pub fn install() {
         unsafe {
@@ -1320,6 +1557,13 @@ fn main() {
         perf_preview: None,
         downloads: browse::load_downloads(),
         streams: Vec::new(),
+        zs_free_at_start: 0,
+        mem_banner: false,
+        last_trim: None,
+        last_guard_query: Instant::now() - Duration::from_secs(60),
+        calm_since: None,
+        tick_blocked: 0,
+        cache_auto_clear: false,
         zoom_expect: Default::default(),
         zoom_site: Default::default(),
         recovering,
@@ -1339,7 +1583,12 @@ fn main() {
     win::attach_process_failed(&app.ui, 0, app.proxy.clone());
     forensics::LAST_PONG.store(since_start().max(1), Ordering::Relaxed);
     forensics::start_watchdog(app.proxy.clone());
-    lean::start_watch(app.proxy.clone());
+    // 0.4.9: the memory guard (replaces the 0.4.5 watcher): per-process
+    // limits, fast commit polling, hidden pages ended off this thread
+    memguard::configure(&app.settings);
+    #[cfg(windows)]
+    memguard::set_browser_pid(win::browser_pid(&app.ui));
+    memguard::start(app.proxy.clone());
     app.adblock_on.set_custom_all(&app.settings.custom_hide, &app.settings.custom_block, &app.settings.auto_block);
     *app.diag.engine.borrow_mut() = "loading the cached engine".into();
     app.engine_args = used.1.clone();
@@ -1408,24 +1657,49 @@ fn main() {
     // past twice its limit is deleted at the next start
     if !secondary {
         let limit = app.settings.cache_mb;
+        let p = app.proxy.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(20));
-            let size = storage::check_cache_limit(limit);
-            log(&format!("[storage] engine cache {} MB (limit {} MB)", size / 1_048_576, limit));
+            let (size, parts) = storage::check_cache_limit(limit);
+            let over = limit > 0 && size > limit as u64 * 1_048_576;
+            log(&format!(
+                "[storage] engine cache {} MB (limit {} MB){}{}",
+                size / 1_048_576,
+                limit,
+                if parts.is_empty() { String::new() } else { format!(": {parts}") },
+                if over { " -> over the cap: moved aside at the next start" } else { "" }
+            ));
+            // 0.4.9: far over the cap: the HTTP cache is also cleared now
+            // through the engine (asynchronous, only when memory is fine)
+            if limit > 0 && size > limit as u64 * 1_048_576 * 3 / 2 {
+                let _ = p.send_event(UserEvent::Later("cache_over"));
+            }
         });
     }
 
+    // 0.4.9: the tick has its own deadline. Before, every event set the
+    // wait to "now + 5 s", and the hang watchdog's ping (every 2 s since
+    // 0.4.2) and the commit watcher kept pushing it back, so tick() almost
+    // never ran: no tab sleeping or discarding (the lean 90 s discard
+    // included), no periodic session save, no chrome liveness check.
+    let mut next_tick = Instant::now() + TICK;
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::WaitUntil(Instant::now() + TICK);
-        match event {
-            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
-                if app.tick() {
-                    *control_flow = ControlFlow::Exit;
-                }
+        let now = Instant::now();
+        if now >= next_tick {
+            next_tick = now + TICK;
+            if app.tick() {
+                log_flush(300);
+                *control_flow = ControlFlow::Exit;
+                return;
             }
+        }
+        *control_flow = ControlFlow::WaitUntil(next_tick);
+        match event {
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {}
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::CloseRequested => {
                     if app.on_close() {
+                        log_flush(300);
                         *control_flow = ControlFlow::Exit;
                     }
                 }
@@ -1659,6 +1933,18 @@ impl App {
         }
         if what == "perf" {
             self.perf_step();
+        }
+        if what == "cache_over" {
+            self.cache_over();
+        }
+        if what == "zs_probe" {
+            self.zs_probe();
+        }
+        if what == "trim_back" {
+            self.trim_back();
+        }
+        if what == "guard_query" {
+            self.guard_query_now();
         }
         if what == "zs_sweep" {
             self.zs_sweep();
@@ -2025,6 +2311,27 @@ impl App {
             self.tabs[idx].loading = false;
             return;
         }
+        // 0.4.9: the last session ran out of memory on this site: wait for
+        // the user's click (the chrome shows a note with Reload)
+        if self.tabs[idx].hooks.hold.get() {
+            self.tabs[idx].loading = false;
+            return;
+        }
+        // 0.4.9: the guard ended this page while it was hidden: the same
+        // view loads it again (the engine starts a new renderer for it)
+        if self.tabs[idx].hooks.dead.get() {
+            let t = &mut self.tabs[idx];
+            t.hooks.dead.set(false);
+            memguard::forget_killed(t.id);
+            if let Some(v) = &t.view {
+                let url = t.url.clone();
+                let _ = v.load_url(&url);
+                t.loading = true;
+                t.frozen = false;
+                t.low = false;
+                log(&format!("[memory] tab #{} loads again (its page had been ended for memory)", t.id));
+            }
+        }
         // the ad-block engine is still being read (first second of a start)
         if self.engine_wait && self.tabs[idx].view.is_none() {
             self.tabs[idx].loading = true;
@@ -2036,6 +2343,7 @@ impl App {
                 (t.id, t.url.clone(), t.page_url.clone(), t.hooks.clone())
             };
             let view = self.build_view(id, &url, pu, hk);
+            self.tabs[idx].hooks.built.set(since_start());
             self.zoom_site.remove(&id);
             self.zoom_expect.remove(&id);
             let t = &mut self.tabs[idx];
@@ -2084,6 +2392,9 @@ impl App {
         }
         self.active = idx;
         self.tabs[idx].seen = now_ms();
+        // 0.4.9: the guard must not end the page that is coming on screen
+        memguard::tab_shown(self.tabs[idx].id);
+        memguard::set_active_host(&forensics::host(&self.tabs[idx].url));
         if settab::is_internal(&self.tabs[idx].url) {
             self.split = None;
         }
@@ -2222,6 +2533,19 @@ impl App {
         self.apply_external_settings();
         forensics::set_snapshot(self.snapshot());
         self.check_chrome_alive();
+        // 0.4.9: views of pages the guard ended are closed once memory is fine
+        forensics::set_detail("closing ended page views");
+        let mut changed = self.guard_calm_tick();
+        forensics::set_detail("");
+        let gcfg = memguard::cfg();
+        let gfree = memguard::FREE.load(Ordering::Relaxed);
+        // while memory is short no view is closed on this thread: the guard
+        // ends hidden pages' processes instead (see free_memory)
+        let pressure = self.settings.mem_guard && cfg!(windows) && (self.commit_level >= 1 || gfree < gcfg.discard);
+        let mut kill: Vec<u64> = vec![];
+        if self.settings.mem_guard && self.last_guard_query.elapsed() >= Duration::from_secs(if pressure { 10 } else { 30 }) {
+            self.guard_query_now();
+        }
         // 0.4.4: free disk and commit every 3 minutes (off this thread)
         if now.duration_since(self.last_space_check) >= Duration::from_secs(180) {
             self.check_space(false);
@@ -2265,6 +2589,9 @@ impl App {
             if i == self.active || Some(i) == split_idx {
                 continue;
             }
+            if t.hooks.dead.get() || t.hooks.hold.get() {
+                continue;
+            }
             if downloading.contains(&t.id) || visible_sites.contains(&blocker::site_key(&t.url)) {
                 t.hidden_since = now;
                 #[cfg(windows)]
@@ -2306,10 +2633,16 @@ impl App {
                 continue;
             }
             if hidden >= discard_after {
+                if pressure {
+                    kill.push(t.id);
+                    continue;
+                }
                 log(&format!("discard: tab {i}"));
+                forensics::set_detail("closing a page view");
                 t.view = None;
                 t.frozen = false;
                 t.low = false;
+                changed = true;
                 continue;
             }
             // first the Low memory target (the renderer still runs and can
@@ -2322,6 +2655,7 @@ impl App {
                 t.low = true;
             }
             if !t.frozen && hidden >= sleep_after && t.suspend_retry.is_none_or(|r| now >= r) {
+                changed = true;
                 log(&format!("sleep: tab {i}"));
                 #[cfg(windows)]
                 win::freeze(v, t.hooks.clone());
@@ -2339,6 +2673,7 @@ impl App {
                 *i != self.active
                     && Some(*i) != split_idx
                     && t.view.is_some()
+                    && !t.hooks.dead.get()
                     && !(t.pinned && s.keep_pinned_alive)
             })
             .map(|(i, t)| (i, t.hidden_since))
@@ -2351,10 +2686,24 @@ impl App {
                 if self.tabs[i].view.as_ref().is_some_and(win::playing_audio) {
                     continue;
                 }
+                if pressure {
+                    kill.push(self.tabs[i].id);
+                    continue;
+                }
+                forensics::set_detail("closing a page view");
                 self.tabs[i].view = None;
                 self.tabs[i].frozen = false;
+                changed = true;
             }
         }
+        if !kill.is_empty() {
+            let known = memguard::known_tabs();
+            kill.retain(|id| known.contains(id) && !self.zs_tab_busy(*id));
+            if !kill.is_empty() {
+                memguard::request_kill(kill);
+            }
+        }
+        forensics::set_detail("");
 
         // sample every 30 s normally, every 5 s while the usage card is open,
         // and once ~2 s after a tab closes to measure what it gave back
@@ -2376,6 +2725,7 @@ impl App {
             #[cfg(windows)]
             {
                 win::query_processes(&self.env, self.proxy.clone());
+                self.last_guard_query = Instant::now();
                 // 0.4.1: the DevTools Performance domain (instrumentation in
                 // every page) only where per-process frames are unavailable
                 // 0.4.3: and only while the usage card or the monitor is open
@@ -2401,8 +2751,15 @@ impl App {
         if self.dirty {
             self.save_session();
             self.dirty = false;
+            changed = true;
         }
-        self.push_state();
+        // 0.4.9: now that the tick really runs every 5 s, the full state goes
+        // to the chrome only when something it shows changed
+        let blocked = self.blocked.get();
+        if changed || blocked != self.tick_blocked || self.stats_open || self.monitor_open {
+            self.tick_blocked = blocked;
+            self.push_state();
+        }
         false
     }
 
@@ -2662,6 +3019,8 @@ impl App {
         forensics::set_current(recovery::ev_name(&ev));
         match ev {
             UserEvent::Commit(level, free, limit) => self.on_commit(level, free, limit),
+            UserEvent::Guard(e) => self.on_guard(e),
+            UserEvent::GuardProcs(p) => self.on_guard_procs(p),
             UserEvent::Ping => {
                 forensics::LAST_PONG.store(since_start().max(1), Ordering::Relaxed);
             }
@@ -2685,7 +3044,10 @@ impl App {
                 let _ = self.ui.evaluate_script(&format!("window.__perms&&window.__perms({v})"));
             }
             UserEvent::Cleared(ok) => {
-                if !self.cache_cleared() {
+                if self.cache_auto_clear {
+                    self.cache_auto_clear = false;
+                    log(&format!("[storage] cache cap: HTTP cache cleared through the engine ({})", if ok { "ok" } else { "failed" }));
+                } else if !self.cache_cleared() {
                     self.toast(if ok { "Browsing data cleared" } else { "Some data could not be cleared" })
                 }
             }
@@ -3003,6 +3365,8 @@ impl App {
         }
         let id = v["id"].as_u64();
         let cmd = v["cmd"].as_str().unwrap_or("");
+        // 0.4.9: the hang report names the chrome command being handled
+        forensics::set_detail(cmd);
         if !matches!(cmd, "ready" | "settings" | "extPopup" | "monitor" | "stats" | "chromeH") {
             self.close_popup();
         }
@@ -3404,6 +3768,8 @@ impl App {
         let prev = self.settings.clone();
         self.patch_settings_inner(patch);
         self.after_settings_v43(&prev);
+        // 0.4.9: guard lines, limits and reserve apply at once
+        memguard::configure(&self.settings);
     }
 
     fn patch_settings_inner(&mut self, patch: &serde_json::Value) {
@@ -3528,6 +3894,7 @@ impl App {
                     "audio": audio,
                     "icon": t.favicon,
                     "seen": if i == self.active { 0 } else { t.seen },
+                    "hold": t.hooks.hold.get(),
                     "tags": t.tags,
                     "muted": !self.muted_sites.is_empty() && self.muted_sites.contains(&blocker::site_key(&t.url)),
                     "state": match t.state() {
@@ -3617,6 +3984,8 @@ impl App {
         let _ = self
             .ui
             .evaluate_script(&format!("window.__state&&window.__state({state})"));
+        // 0.4.9: the guard's view of which tabs are on screen / protected
+        self.guard_sync();
     }
 
     fn save_session(&self) {
@@ -3679,7 +4048,15 @@ impl App {
         }
         let idx = session.active.min(self.tabs.len() - 1);
         self.active = usize::MAX;
+        // 0.4.9: a session that ended out of memory on the active tab's
+        // site restores that tab asleep (before select would build it)
+        self.active = idx;
+        self.apply_oom_marker();
+        self.active = usize::MAX;
         self.select(idx);
+        if settab::is_internal(&self.tabs[idx].url) {
+            log("[startup] the restored active tab is Settings: no page is loaded until another tab is picked");
+        }
     }
 
     /// The window's X. Returns true when the process can end now.
@@ -4901,6 +5278,9 @@ impl App {
 
     fn on_ui_v4(&mut self, cmd: &str, v: &serde_json::Value) -> bool {
         match cmd {
+            // 0.4.9: the out-of-memory note's Reload, the memory banner's ×
+            "holdReload" => self.hold_reload(v["id"].as_u64()),
+            "memBanner" => self.mem_banner = false,
             "action" => {
                 if let Some(a) = v["name"].as_str() {
                     let a = a.to_string();
@@ -5024,7 +5404,18 @@ impl App {
             return;
         };
         self.push_update("installing", serde_json::json!({}));
-        match update::apply(&file, &self.profile.id) {
+        // 0.4.9: unpacking and swapping files runs on a worker (his log: the
+        // window's thread stuck 19 s doing it on a busy disk)
+        let p = self.proxy.clone();
+        let profile = self.profile.id.clone();
+        std::thread::spawn(move || {
+            let r = update::apply(&file, &profile);
+            let _ = p.send_event(UserEvent::Update(update::Msg::Applied(r)));
+        });
+    }
+
+    fn update_applied(&mut self, r: Result<(), String>) {
+        match r {
             Ok(()) => {
                 self.save_session();
                 self.history.save();
@@ -5032,6 +5423,7 @@ impl App {
                     store::unregister_window();
                 }
                 update::log("closing for the update");
+                log_flush(300);
                 std::process::exit(0);
             }
             Err(e) => {
@@ -5043,6 +5435,7 @@ impl App {
 
     fn on_update(&mut self, m: update::Msg) {
         match m {
+            update::Msg::Applied(r) => self.update_applied(r),
             update::Msg::Checked(Ok(rel), manual) => {
                 update::log(&format!("latest release is v{} (this is v{})", rel.version, update::CURRENT));
                 if update::newer(&rel.version, update::CURRENT) {
@@ -5338,12 +5731,19 @@ mod win {
     }
 
     /// Every engine process with the main-frame pages it hosts.
+    /// 0.4.9: also sends the memory guard's map (kind, frames) as
+    /// GuardProcs; with `guard_only` the usage sample (Procs) is skipped.
     pub fn query_processes(env: &ICoreWebView2Environment, proxy: EventLoopProxy<UserEvent>) {
+        query_processes_for(env, proxy, false)
+    }
+
+    pub fn query_processes_for(env: &ICoreWebView2Environment, proxy: EventLoopProxy<UserEvent>, guard_only: bool) {
         let frames_ok = frame_infos_safe();
         unsafe {
             let Ok(env13) = env.cast::<ICoreWebView2Environment13>() else { return };
             let handler = GetProcessExtendedInfosCompletedHandler::create(Box::new(move |_hr, list| {
                 let mut out = Vec::new();
+                let mut gout: Vec<(u32, u8, Vec<String>, String)> = Vec::new();
                 if let Some(list) = list {
                     let mut n = 0u32;
                     list.Count(&mut n)?;
@@ -5355,6 +5755,16 @@ mod win {
                         let mut kind = COREWEBVIEW2_PROCESS_KIND::default();
                         let _ = p.Kind(&mut kind);
                         let renderer = kind == COREWEBVIEW2_PROCESS_KIND_RENDERER;
+                        let k: u8 = if kind == COREWEBVIEW2_PROCESS_KIND_BROWSER {
+                            0
+                        } else if renderer {
+                            1
+                        } else if kind == COREWEBVIEW2_PROCESS_KIND_GPU {
+                            2
+                        } else {
+                            3
+                        };
+                        let mut first_sub = String::new();
                         let mut urls = Vec::new();
                         let frames = if frames_ok && renderer {
                             info.AssociatedFrameInfos().and_then(|c| c.GetIterator()).ok()
@@ -5379,6 +5789,8 @@ mod win {
                                         .unwrap_or(true);
                                     if main {
                                         urls.push(pwstr(|p| f.Source(p)));
+                                    } else if first_sub.is_empty() {
+                                        first_sub = pwstr(|p| f.Source(p));
                                     }
                                 }
                                 if it.MoveNext(&mut has).is_err() {
@@ -5386,10 +5798,15 @@ mod win {
                                 }
                             }
                         }
+                        let label = urls.first().cloned().unwrap_or(first_sub);
+                        gout.push((pid as u32, k, urls.clone(), label));
                         out.push((pid as u32, renderer, urls));
                     }
                 }
-                let _ = proxy.send_event(UserEvent::Procs(out));
+                let _ = proxy.send_event(UserEvent::GuardProcs(gout));
+                if !guard_only {
+                    let _ = proxy.send_event(UserEvent::Procs(out));
+                }
                 Ok(())
             }));
             let _ = env13.GetProcessExtendedInfos(&handler);

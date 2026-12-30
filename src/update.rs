@@ -61,6 +61,8 @@ pub enum Msg {
     Checked(Result<Release, String>, bool),
     Progress(u64, u64),
     Downloaded(Result<PathBuf, String>),
+    /// 0.4.9: the update was unpacked and the new Lemon started (worker thread)
+    Applied(Result<(), String>),
 }
 
 /// When the last automatic check ran and the version the user skipped.

@@ -33,6 +33,9 @@ pub fn ev_name(ev: &UserEvent) -> &'static str {
         UserEvent::Update(_) => "updater",
         UserEvent::Dropped(_) => "files dropped",
         UserEvent::Ping => "ping",
+        UserEvent::Commit(..) => "commit level",
+        UserEvent::Guard(_) => "memory guard",
+        UserEvent::GuardProcs(_) => "process map",
         _ => "other event",
     }
 }
@@ -72,6 +75,17 @@ impl App {
         }
         if !FIRST_PAINT.swap(true, Ordering::Relaxed) {
             phase("startup", "first page has content (DOMContentLoaded)", since_start());
+            // 0.4.9: how much of that was the page itself: his 15-59 s
+            // "first page" times on 0.4.7/0.4.8 mostly started with a
+            // Settings tab in front (no page at start), so the clock ran
+            // until another tab was picked
+            let built = self.tabs[i].hooks.built.get();
+            log(&format!(
+                "[startup] that page's view was built at {built} ms ({}): the page itself took {} ms; commit free {}",
+                if i == self.active { "tab in front" } else { "tab in split view" },
+                since_start().saturating_sub(built),
+                crate::forensics::commit_short()
+            ));
         }
         if self.recovering {
             self.end_recovering();
@@ -120,6 +134,24 @@ impl App {
     }
 
     pub(crate) fn on_proc_failed(&mut self, id: u64, kind: i32, reason: i32, exit: i32, desc: &str, frames: &str) {
+        // 0.4.9: a hidden tab whose page the memory guard ended: the view is
+        // kept (no close while memory is short) and loads again when picked
+        if kind == 1 && id != 0 {
+            if let Some(i) = self.index_of(id) {
+                let split_idx = self.split.and_then(|s| self.index_of(s));
+                let visible = i == self.active || Some(i) == split_idx;
+                if !visible && (crate::memguard::was_killed(id) || self.tabs[i].hooks.dead.get() || exit as u32 == 0x4C4D_4E00) {
+                    let t = &mut self.tabs[i];
+                    t.hooks.dead.set(true);
+                    t.frozen = false;
+                    t.low = false;
+                    t.loading = false;
+                    log(&format!("[memory] tab #{id}: its page process ended by the memory guard (asleep until picked)"));
+                    self.push_state();
+                    return;
+                }
+            }
+        }
         let code = match exit as u32 {
             0xE000_0008 => " = Chromium out-of-memory exception",
             0xC000_0005 => " = access violation",
@@ -162,6 +194,17 @@ impl App {
                 // (Chrome's browser process does the same trade at a commit
                 // failure by terminating a background renderer)
                 let freed = if reason == 5 { self.free_memory("a page ran out of memory", false) } else { 0 };
+                if !visible && self.commit_level >= 1 {
+                    // 0.4.9: memory is short: keep the dead view (closing it
+                    // now can block this thread); it loads again when picked
+                    let t = &mut self.tabs[i];
+                    t.hooks.dead.set(true);
+                    t.frozen = false;
+                    t.low = false;
+                    t.loading = false;
+                    self.push_state();
+                    return;
+                }
                 if !visible {
                     // a hidden tab simply loses its page; it loads again when picked
                     let t = &mut self.tabs[i];
@@ -285,11 +328,16 @@ impl App {
         if self.secondary {
             log("[engine] engine ended; this second window closes (the main window restarts Lemon)");
             store::unregister_window();
-            std::process::exit(0);
+            { crate::log_flush(300); std::process::exit(0); }
         }
         self.save_session();
         if self.data_loaded {
             self.history.save();
+        }
+        // 0.4.9: the next start keeps the busiest page's tab asleep
+        if oom {
+            let host = crate::memguard::suspect_host();
+            crate::memguard::write_marker("engine", &host);
         }
         // 0.4.4: with the disk or commit critically low a blind restart would
         // most likely crash again (his 0.4.3 log: browser process
@@ -303,13 +351,13 @@ impl App {
             );
             if crate::storage::ask(&text, crate::storage::Kind::YesNo) != crate::storage::Answer::Yes {
                 crate::storage::open_virtual_memory();
-                std::process::exit(0);
+                { crate::log_flush(300); std::process::exit(0); }
             }
         }
         let again = std::env::args().any(|a| a == "--after-crash") && since_start() < 30_000;
         if again {
             fatal("The browser engine stopped again right after starting.\n\nOpen Lemon again; if it keeps happening, turn on Settings › Disable GPU and send lemon.log.");
-            std::process::exit(1);
+            { crate::log_flush(300); std::process::exit(1); }
         }
         forensics::event("engine", if oom { "restarting Lemon after the engine ran out of memory (lean engine switches)" } else { "restarting Lemon after the engine ended" });
         if let Ok(exe) = std::env::current_exe() {
@@ -326,12 +374,22 @@ impl App {
                 .arg(&self.profile.id)
                 .spawn();
         }
-        std::process::exit(0);
+        { crate::log_flush(300); std::process::exit(0); }
     }
 
     /// Every tick (5 s): is the chrome page alive? A white chrome after an
     /// engine problem shows up here; after 30 s of silence it is reloaded.
     pub(crate) fn check_chrome_alive(&mut self) {
+        // 0.4.9: a long gap since the last check means Windows slept (or
+        // this thread was stuck): start counting again instead of
+        // reporting "not answered for 3421 s" and reloading the chrome
+        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let now = since_start();
+        let prev = LAST.swap(now, Ordering::Relaxed);
+        if prev != 0 && now.saturating_sub(prev) > 30_000 {
+            self.ui_pong = Instant::now();
+            self.ui_ping = Instant::now() - Duration::from_secs(10);
+        }
         if !self.shown || self.window.is_minimized() || !self.window.is_visible() {
             self.ui_pong = Instant::now();
             return;

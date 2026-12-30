@@ -290,7 +290,7 @@ impl App {
                 log("[profiles] picker: opened another profile; this window closes");
                 // nothing was opened here: close without touching its session
                 if self.on_close() {
-                    std::process::exit(0);
+                    { crate::log_flush(300); std::process::exit(0); }
                 }
             }
             _ => return false,

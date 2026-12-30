@@ -399,6 +399,9 @@ pub fn clear_data(view: &WebView, what: &[String], from: f64, to: f64, proxy: Ev
         k |= match w.as_str() {
             "cookies" => COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0,
             "cache" => COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE.0,
+            // 0.4.9: Lemon's own cache-cap clear: the HTTP cache only (site
+            // caches of service workers stay)
+            "httpcache" => COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0,
             "passwords" => COREWEBVIEW2_BROWSING_DATA_KINDS_PASSWORD_AUTOSAVE.0,
             "autofill" => COREWEBVIEW2_BROWSING_DATA_KINDS_GENERAL_AUTOFILL.0,
             "downloads" => COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY.0,

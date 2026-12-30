@@ -203,6 +203,47 @@ pub struct Settings {
     /// full-window panel of earlier versions)
     #[serde(default = "settings_open_default")]
     pub settings_open: String,
+
+    // ---- 0.4.9: memory guard (memguard.rs)
+    /// per-tab memory limits and the fast commit watcher
+    #[serde(default = "yes")]
+    pub mem_guard: bool,
+    /// below this much free commit (RAM + page file) every hidden tab's
+    /// page is ended at once (after a 10 s grace for a tab just left)
+    #[serde(default = "mem_discard_default")]
+    pub mem_discard_mb: u32,
+    /// below this: banner and the visible page is asked to trim
+    #[serde(default = "mem_warn_default")]
+    pub mem_warn_mb: u32,
+    /// most memory (commit) one page process may hold; 0 = auto (a quarter
+    /// of the commit limit, 2-4 GB). Also shrinks at run time so a page can
+    /// never take the last `mem_reserve_mb` of Windows' commit
+    pub tab_cap_mb: u32,
+    /// commit kept free for the engine's browser process and lemon.exe
+    #[serde(default = "mem_reserve_default")]
+    pub mem_reserve_mb: u32,
+    /// V8 heap limit per page in MB (--js-flags=--max-old-space-size);
+    /// 0 = auto (2048 on PCs with less than 16 GB RAM), 1 = engine default
+    pub js_heap_mb: u32,
+    /// commit lemon.exe holds in reserve and gives back when memory runs out
+    #[serde(default = "emergency_default")]
+    pub emergency_mb: u32,
+}
+
+fn mem_discard_default() -> u32 {
+    3072
+}
+
+fn mem_warn_default() -> u32 {
+    1536
+}
+
+fn mem_reserve_default() -> u32 {
+    640
+}
+
+fn emergency_default() -> u32 {
+    128
 }
 
 fn settings_open_default() -> String {
@@ -298,6 +339,13 @@ impl Default for Settings {
             stream_sites: stream_sites_default(),
             stream_min_mb: stream_min_default(),
             settings_open: settings_open_default(),
+            mem_guard: true,
+            mem_discard_mb: mem_discard_default(),
+            mem_warn_mb: mem_warn_default(),
+            tab_cap_mb: 0,
+            mem_reserve_mb: mem_reserve_default(),
+            js_heap_mb: 0,
+            emergency_mb: emergency_default(),
         }
     }
 }
@@ -503,15 +551,25 @@ impl Settings {
         // (V8 grows its heap more reluctantly and collects more often while
         // a page builds a large zip in memory). The page's buffers are the
         // page's; Lemon does not tune V8 any more unless Lite JavaScript is on.
-        let mut js: Vec<&str> = vec![];
+        let mut js: Vec<String> = vec![];
         if self.lite_js {
-            js.push("--lite-mode");
+            js.push("--lite-mode".into());
+        }
+        // 0.4.9: a V8 heap limit per page, so a page whose JavaScript keeps
+        // growing ends with an out-of-memory error in its own renderer (the
+        // tab shows the out-of-memory page) instead of draining Windows'
+        // commit until the engine's browser process or lemon.exe fails. Auto:
+        // 2048 MB on PCs with less than 16 GB RAM (V8 would allow up to 4 GB).
+        if let Some(mb) = self.js_heap_limit() {
+            js.push(format!("--max-old-space-size={mb}"));
         }
         match js.len() {
             0 => {}
             1 => args.push(format!("--js-flags={}", js[0])),
             _ => args.push(format!("--js-flags=\"{}\"", js.join(" "))),
         }
+        // 0.4.9: renderers are not killed by Windows' memory pressure on
+        // their own; Lemon's guard does it (memguard.rs)
         // 0.4.4: a modest disk cache (Chromium switch kDiskCacheSize, bytes;
         // applies to the HTTP cache of the engine's profile). Lemon also
         // deletes the cache at start when it grew past twice this (storage.rs)
@@ -551,6 +609,21 @@ impl Settings {
         // process, so that process could not be trimmed or suspended while
         // any tab using that site was visible.
         args.join(" ")
+    }
+}
+
+impl Settings {
+    /// The V8 heap limit passed to pages, in MB (None = engine default).
+    pub fn js_heap_limit(&self) -> Option<u32> {
+        match self.js_heap_mb {
+            1 => None,
+            0 => {
+                let ram = crate::memguard::total_ram();
+                // a "16 GB" PC reports ~15.8 GB, so the line is drawn at 15 GB
+                (ram > 0 && ram < 15 * 1024 * 1_048_576).then_some(2048)
+            }
+            n => Some(n.clamp(256, 8192)),
+        }
     }
 }
 

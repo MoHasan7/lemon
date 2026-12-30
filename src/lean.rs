@@ -19,9 +19,6 @@
 //! tabs (each discarded tab ends its renderer and gives its commit back)
 //! and frees its helper views, before the engine has to fail an allocation.
 
-use crate::UserEvent;
-use std::time::Duration;
-use tao::event_loop::EventLoopProxy;
 
 const MB: u64 = 1_048_576;
 
@@ -63,32 +60,6 @@ pub fn tight_at_start() -> bool {
     level_for(f, l) >= 1
 }
 
-/// A thread that reads commit every second and tells the UI thread when
-/// the level changes, or when commit keeps falling at level 2+ (every
-/// further 256 MB), so tabs are freed while a page is still growing.
-pub fn start_watch(proxy: EventLoopProxy<UserEvent>) {
-    let _ = std::thread::Builder::new().name("lemon-commit".into()).spawn(move || {
-        let mut last_level = 0u8;
-        let mut last_sent_free = u64::MAX;
-        loop {
-            let (free, limit) = commit_now();
-            if limit == 0 {
-                return; // not measurable (not Windows)
-            }
-            let level = level_for(free, limit);
-            let falling = level >= 2 && last_sent_free != u64::MAX && free + 256 * MB < last_sent_free;
-            if level != last_level || falling {
-                last_level = level;
-                last_sent_free = free;
-                if proxy.send_event(UserEvent::Commit(level, free, limit)).is_err() {
-                    return;
-                }
-            }
-            std::thread::sleep(Duration::from_millis(1000));
-        }
-    });
-}
-
 fn mb(b: u64) -> String {
     if b == u64::MAX {
         return "?".into();
@@ -97,17 +68,20 @@ fn mb(b: u64) -> String {
 }
 
 impl crate::App {
-    /// The commit watcher's report (lean.rs thread, every second).
+    /// The commit level changed (memguard.rs thread).
     pub(crate) fn on_commit(&mut self, level: u8, free: u64, limit: u64) {
         let prev = self.commit_level;
         self.commit_level = level;
         crate::log(&format!("[memory] commit {} free of {} -> level {level} (was {prev})", mb(free), mb(limit)));
+        if level >= 1 {
+            // a fresh process map for the guard (async; the answer comes later)
+            self.guard_query_soon();
+        }
         if !self.settings.lean_auto || level < 2 {
             return;
         }
-        // level 2+: give commit back now, before the engine has to fail an
-        // allocation (what Chrome's browser process does at the failure,
-        // by terminating a background renderer)
+        // level 2+: give commit back now (the guard already ends hidden
+        // pages by itself below its line; this covers a guard turned off)
         let n = self.free_memory(if level >= 3 { "commit critical" } else { "commit low" }, level >= 3);
         if n > 0 && !self.commit_warned {
             self.commit_warned = true;
@@ -120,25 +94,48 @@ impl crate::App {
         }
     }
 
-    /// Discard every hidden tab that can go (not visible, not in split
+    /// Put every hidden tab that can go to sleep (not visible, not in split
     /// view, not playing audio, not downloading; pinned ones only when
-    /// `all`), and free the helper views that are not open. Returns how
-    /// many tabs gave their page back.
+    /// `all`). Returns how many tabs gave their page back.
+    ///
+    /// 0.4.9: while memory is short this never closes a view on the
+    /// window's thread (his log: the window's thread stuck 24 s exactly
+    /// while a background tab's view was being closed with the engine
+    /// starved). The guard thread ends those pages' processes instead and
+    /// the views are closed later, when memory is fine.
     pub(crate) fn free_memory(&mut self, why: &str, all: bool) -> usize {
         let split_idx = self.split.and_then(|id| self.index_of(id));
         let downloading = self.tabs_downloading();
         let keep_pinned = self.settings.keep_pinned_alive && !all;
+        let guard = self.settings.mem_guard && cfg!(windows);
+        let known = crate::memguard::known_tabs();
+        let mut to_kill = vec![];
         let mut n = 0;
         for i in 0..self.tabs.len() {
             if i == self.active || Some(i) == split_idx {
                 continue;
             }
             let t = &self.tabs[i];
-            if t.view.is_none() || downloading.contains(&t.id) || (t.pinned && keep_pinned) {
+            if t.view.is_none() || t.hooks.dead.get() || downloading.contains(&t.id) || (t.pinned && keep_pinned) || self.zs_tab_busy(t.id) {
                 continue;
             }
             #[cfg(windows)]
             if t.view.as_ref().is_some_and(crate::win::playing_audio) {
+                continue;
+            }
+            if guard && known.contains(&t.id) {
+                to_kill.push(t.id);
+                n += 1;
+                continue;
+            }
+            if guard && self.commit_level >= 1 {
+                // process unknown yet: lower its memory target (async) and
+                // leave the view; the next process map lets the guard act
+                #[cfg(windows)]
+                if let Some(v) = &self.tabs[i].view {
+                    let _ = crate::win::set_low(v, true);
+                }
+                self.tabs[i].low = true;
                 continue;
             }
             let t = &mut self.tabs[i];
@@ -148,15 +145,20 @@ impl crate::App {
             t.loading = false;
             n += 1;
         }
-        let mut helpers = vec![];
-        if !self.omni_open && self.omni.take().is_some() {
-            helpers.push("suggestions");
+        if !to_kill.is_empty() {
+            crate::memguard::request_kill(to_kill);
         }
-        if !self.menu_open && self.menu.take().is_some() {
-            helpers.push("tab menu");
+        let mut helpers = vec![];
+        if self.commit_level == 0 {
+            if !self.omni_open && self.omni.take().is_some() {
+                helpers.push("suggestions");
+            }
+            if !self.menu_open && self.menu.take().is_some() {
+                helpers.push("tab menu");
+            }
         }
         if n > 0 || !helpers.is_empty() {
-            crate::log(&format!("[memory] freed ({why}): {n} background tabs discarded, helper views closed: [{}]", helpers.join(", ")));
+            crate::log(&format!("[memory] freed ({why}): {n} background tabs {}, helper views closed: [{}]", if guard { "asked to sleep" } else { "discarded" }, helpers.join(", ")));
             self.push_state();
         }
         n
