@@ -40,6 +40,7 @@ mod proxy;
 mod recovery;
 mod settab;
 mod settings;
+mod simpsign;
 mod profiles;
 mod space;
 mod storage;
@@ -1256,7 +1257,19 @@ fn main() {
         .or_else(|| profiles.iter().find(|p| p.id == default_id).cloned())
         .unwrap_or_else(|| profiles[0].clone());
     settings::set_profile(&profile.id);
+    // 0.4.12: "Sign in for SimpMusic" (--simpmusic-signin / lemon://simpmusic-signin)
+    // is its own small process: own window, own temporary engine profile, own
+    // proxy bridge. Nothing below (session, single-instance hand-off) runs.
+    if let Some(pairing) = simpsign::invocation(&argv) {
+        use_bundled_runtime();
+        simpsign::run(pairing, Settings::load());
+        log_flush(1500);
+        return;
+    }
     log(&format!("start v{} profile {}", env!("CARGO_PKG_VERSION"), profile.id));
+    // 0.4.12: lemon:// for this user, so SimpMusic can find lemon.exe (background, reg.exe)
+    #[cfg(windows)]
+    let _ = std::thread::Builder::new().name("lemon-protocol".into()).spawn(simpsign::register_protocol);
     storage::flush_early();
     phase("startup", "profiles read", since_start());
     // 0.4.4: free disk on the system drive (page file) and the data drive,
@@ -5418,6 +5431,7 @@ impl App {
             "mute_tab" => self.tab_act(active, "mute"),
             "close_other_tabs" => self.tab_act(active, "others"),
             "new_window" => self.spawn_window(None),
+            "simpmusic_signin" => simpsign::spawn_from_menu(),
             "focus_address" => ui(self, "window.__focusUrl()"),
             "reload" => self.reload_active(),
             "back" => self.nav_active(true),

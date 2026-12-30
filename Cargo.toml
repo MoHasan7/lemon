@@ -1,6 +1,6 @@
 [package]
 name = "lemon"
-version = "0.4.11"
+version = "0.4.12"
 edition = "2024"
 
 [dependencies]
@@ -19,6 +19,11 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # 0.4.11: CRX3 signature check (RSA PKCS#1 v1.5 + ECDSA P-256, SHA-256)
 rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
+# 0.4.12: "Sign in for SimpMusic" handoff (SMLH1: HKDF-SHA256, AES-256-GCM, HMAC-SHA256)
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+hkdf = "0.12"
+hmac = "0.12"
+getrandom = "0.2"
 
 [build-dependencies]
 winresource = "0.1"

@@ -44,6 +44,10 @@ Source: "..\target\release\lemon.exe"; DestDir: "{app}"; Flags: ignoreversion
 Root: HKCU; Subkey: "Software\Classes\LemonHTML"; ValueType: string; ValueName: ""; ValueData: "Lemon HTML Document"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\LemonHTML\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\lemon.exe,0"
 Root: HKCU; Subkey: "Software\Classes\LemonHTML\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\lemon.exe"" ""%1"""
+; 0.4.12: lemon:// (SimpMusic's "Sign in with Lemon" finds lemon.exe here; only lemon://simpmusic-signin is acted on)
+Root: HKCU; Subkey: "Software\Classes\lemon"; ValueType: string; ValueName: ""; ValueData: "URL:Lemon"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\lemon"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\lemon\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\lemon.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\LemonURL"; ValueType: string; ValueName: ""; ValueData: "Lemon URL"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\LemonURL"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\LemonURL\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\lemon.exe,0"

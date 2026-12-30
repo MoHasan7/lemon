@@ -56,6 +56,8 @@ pub const ACTIONS: &[(&str, &str, &str)] = &[
     ("clear_data", "Clear browsing data", "Ctrl+Shift+Delete"),
     // 0.4.11
     ("float_panel", "Floating panel on or off", "Alt+Shift+P"),
+    // 0.4.12
+    ("simpmusic_signin", "Sign in for SimpMusic", ""),
 ];
 
 /// Bindings the page engine already handles by itself; pages do not forward

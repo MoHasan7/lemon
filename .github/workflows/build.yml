@@ -55,6 +55,9 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
           "release=$($rel.ToString().ToLower())" >> $env:GITHUB_OUTPUT
 
+      - name: Test the SimpMusic sign-in handoff (SMLH1) against the shared vectors
+        run: cargo test simpsign
+
       - name: Build
         run: cargo build --release
 
