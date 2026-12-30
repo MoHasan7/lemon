@@ -63,6 +63,80 @@ pub fn save_registry(list: &[ExtInfo]) {
     }
 }
 
+/// 0.4.11: side_panel.default_path from manifest.json ("" = none)
+pub fn side_panel(folder: &Path) -> String {
+    let t = std::fs::read_to_string(folder.join("manifest.json")).unwrap_or_default();
+    serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}'))
+        .ok()
+        .and_then(|m| m["side_panel"]["default_path"].as_str().map(String::from))
+        .unwrap_or_default()
+}
+
+/// side_panel() remembered per folder (push_state asks often)
+pub fn side_panel_cached(folder: &str) -> String {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static MEMO: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+    if let Ok(g) = MEMO.lock() {
+        if let Some(k) = g.as_ref().and_then(|m| m.get(folder)) {
+            return k.clone();
+        }
+    }
+    let v = side_panel(Path::new(folder));
+    if let Ok(mut g) = MEMO.lock() {
+        g.get_or_insert_with(HashMap::new).insert(folder.to_string(), v.clone());
+    }
+    v
+}
+
+/// 0.4.11: the manifest's suggested key for opening the popup
+/// (commands._execute_action, or _execute_browser_action in MV2) in
+/// Lemon's form ("Ctrl+Shift+Y"); remembered per folder.
+pub fn action_key(folder: &str) -> String {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static MEMO: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+    if let Ok(g) = MEMO.lock() {
+        if let Some(k) = g.as_ref().and_then(|m| m.get(folder)) {
+            return k.clone();
+        }
+    }
+    let t = std::fs::read_to_string(Path::new(folder).join("manifest.json")).unwrap_or_default();
+    let m: serde_json::Value = serde_json::from_str(t.trim_start_matches('\u{feff}')).unwrap_or_default();
+    let c = &m["commands"];
+    let sk = [&c["_execute_action"], &c["_execute_browser_action"]]
+        .iter()
+        .find_map(|x| x["suggested_key"]["windows"].as_str().or(x["suggested_key"]["default"].as_str()).map(String::from))
+        .unwrap_or_default();
+    let k = key_from_manifest(&sk);
+    if let Ok(mut g) = MEMO.lock() {
+        g.get_or_insert_with(HashMap::new).insert(folder.to_string(), k.clone());
+    }
+    k
+}
+
+/// "Ctrl+Shift+Y" / "Alt+Shift+K" / "Ctrl+Comma" -> Lemon's names; "" when
+/// it uses keys Lemon does not have (Command, MacCtrl, Search)
+pub fn key_from_manifest(s: &str) -> String {
+    let mut mods = (false, false, false);
+    let mut key = String::new();
+    for p in s.split('+').map(str::trim) {
+        match p {
+            "Ctrl" => mods.0 = true,
+            "Alt" => mods.1 = true,
+            "Shift" => mods.2 = true,
+            "Command" | "MacCtrl" | "Search" => return String::new(),
+            k if k.len() == 1 && k.chars().all(|c| c.is_ascii_alphanumeric()) => key = k.to_ascii_uppercase(),
+            "Comma" | "Period" | "Home" | "End" | "PageUp" | "PageDown" | "Space" | "Insert" | "Delete" | "Up" | "Down" | "Left" | "Right" => key = p.to_string(),
+            _ => return String::new(),
+        }
+    }
+    if key.is_empty() || !(mods.0 || mods.1) {
+        return String::new();
+    }
+    format!("{}{}{}{key}", if mods.0 { "Ctrl+" } else { "" }, if mods.1 { "Alt+" } else { "" }, if mods.2 { "Shift+" } else { "" })
+}
+
 /// What the CRX header says.
 #[derive(Debug, Default, Clone)]
 pub struct CrxHead {
@@ -203,6 +277,98 @@ pub fn parse(bytes: &[u8]) -> Result<CrxHead, String> {
     }
 }
 
+/// 0.4.11: CRX3 signature check, as Chromium's crx_verifier.cc does it.
+/// Every proof in the header (sha256_with_rsa = PKCS#1 v1.5 / SHA-256,
+/// sha256_with_ecdsa = ECDSA P-256 / SHA-256, DER signature) must verify over
+/// "CRX3 SignedData\0" + le32(len(signed_header_data)) + signed_header_data +
+/// the zip; one of the keys must hash to the signed crx_id (the developer's
+/// key), and with `require_store` one must be the Web Store's publisher key
+/// ("ecdsa_2017_public", SHA-256 below from crx_verifier.cc).
+pub const STORE_KEY_SHA256: [u8; 32] = [
+    0x61, 0xf7, 0xf2, 0xa6, 0xbf, 0xcf, 0x74, 0xcd, 0x0b, 0xc1, 0xfe, 0x24, 0x97, 0xcc, 0x9b, 0x04, 0x25, 0x4c, 0x65, 0x8f, 0x79, 0xf2,
+    0x14, 0x53, 0x92, 0x86, 0x7e, 0xa8, 0x36, 0x63, 0x67, 0xcf,
+];
+
+#[derive(Debug, Clone, Default)]
+pub struct Verified {
+    pub rsa: usize,
+    pub ecdsa: usize,
+    pub store_signed: bool,
+}
+
+pub fn verify3(bytes: &[u8], require_store: bool) -> Result<Verified, String> {
+    use rsa::pkcs8::DecodePublicKey;
+    use sha2::{Digest, Sha256};
+    if bytes.len() < 12 || &bytes[..4] != b"Cr24" || bytes[4..8] != [3, 0, 0, 0] {
+        return Err("not a CRX3 file".into());
+    }
+    let hl = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+    let start = 12usize.checked_add(hl).filter(|s| *s <= bytes.len()).ok_or("Broken .crx file")?;
+    let header = &bytes[12..start];
+    // Chromium refuses headers that contain zip end-of-directory markers
+    if header.windows(4).any(|w| w == b"PK\x05\x06" || w == b"PK\x06\x07" || w == b"PK\x06\x06") {
+        return Err("The .crx header is not valid".into());
+    }
+    let mut proofs: Vec<(bool, &[u8], &[u8])> = vec![]; // (is_rsa, key, sig)
+    let mut signed: &[u8] = &[];
+    for (f, _, v) in pb_fields(header)? {
+        match f {
+            2 | 3 => {
+                let (mut k, mut s): (&[u8], &[u8]) = (&[], &[]);
+                for (f2, _, x) in pb_fields(v)? {
+                    match f2 {
+                        1 => k = x,
+                        2 => s = x,
+                        _ => {}
+                    }
+                }
+                proofs.push((f == 2, k, s));
+            }
+            10000 => signed = v,
+            _ => {}
+        }
+    }
+    let mut crx_id = String::new();
+    for (f2, _, id) in pb_fields(signed)? {
+        if f2 == 1 {
+            crx_id = id_from_raw(id);
+        }
+    }
+    if crx_id.is_empty() || proofs.is_empty() {
+        return Err("The .crx file is not signed".into());
+    }
+    if !proofs.iter().any(|(_, k, _)| id_from_key(k) == crx_id) {
+        return Err("The .crx file has no signature from the extension's own key".into());
+    }
+    let store_signed = proofs.iter().any(|(_, k, _)| Sha256::digest(k).as_slice() == STORE_KEY_SHA256);
+    if require_store && !store_signed {
+        return Err("The .crx file is not signed by the Chrome Web Store".into());
+    }
+    // the message is hashed once and checked against every key
+    let mut h = Sha256::new();
+    h.update(b"CRX3 SignedData\x00");
+    h.update((signed.len() as u32).to_le_bytes());
+    h.update(signed);
+    h.update(&bytes[start..]);
+    let digest = h.finalize();
+    let mut out = Verified { store_signed, ..Default::default() };
+    for (is_rsa, key, sig) in &proofs {
+        if *is_rsa {
+            let pk = rsa::RsaPublicKey::from_public_key_der(key).map_err(|_| "The .crx file has a key that cannot be read".to_string())?;
+            pk.verify(rsa::Pkcs1v15Sign::new::<Sha256>(), &digest, sig)
+                .map_err(|_| "A signature of the .crx file is wrong (the file was changed or damaged)".to_string())?;
+            out.rsa += 1;
+        } else {
+            use p256::ecdsa::signature::hazmat::PrehashVerifier;
+            let vk = p256::ecdsa::VerifyingKey::from_public_key_der(key).map_err(|_| "The .crx file has a key that cannot be read".to_string())?;
+            let s = p256::ecdsa::Signature::from_der(sig).map_err(|_| "A signature of the .crx file cannot be read".to_string())?;
+            vk.verify_prehash(&digest, &s).map_err(|_| "A signature of the .crx file is wrong (the file was changed or damaged)".to_string())?;
+            out.ecdsa += 1;
+        }
+    }
+    Ok(out)
+}
+
 fn safe_name(s: &str) -> String {
     let n: String = s
         .chars()
@@ -252,6 +418,8 @@ pub struct Unpacked {
     pub version: String,
     /// 3 = CRX3, 2 = old CRX2, 0 = plain zip
     pub crx: u32,
+    /// 0.4.11: what the signature check found ("" = not a CRX3)
+    pub signed: String,
 }
 
 /// Unpack .crx bytes into `<extensions>\<id>-<version>` (a new folder for
@@ -259,6 +427,14 @@ pub struct Unpacked {
 /// under it). `want_id`: the id the store promised (checked).
 pub fn unpack_bytes(bytes: &[u8], name_hint: &str, want_id: Option<&str>) -> Result<Unpacked, String> {
     let head = parse(bytes)?;
+    // 0.4.11: CRX3 signatures are checked; a store download must also carry
+    // the store's own signature
+    let signed = if head.version == 3 {
+        let v = verify3(bytes, want_id.is_some())?;
+        format!("{} RSA + {} ECDSA signatures ok{}", v.rsa, v.ecdsa, if v.store_signed { ", signed by the Chrome Web Store" } else { "" })
+    } else {
+        String::new()
+    };
     if let Some(w) = want_id {
         if !head.id.is_empty() && head.id != w {
             return Err(format!("The downloaded package is for another extension ({} instead of {w})", head.id));
@@ -321,7 +497,7 @@ pub fn unpack_bytes(bytes: &[u8], name_hint: &str, want_id: Option<&str>) -> Res
     }
     let _ = std::fs::remove_dir_all(&dest);
     std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
-    Ok(Unpacked { folder: dest, id: head.id, version, crx: head.version })
+    Ok(Unpacked { folder: dest, id: head.id, version, crx: head.version, signed })
 }
 
 /// A name starting with "_" anywhere except _locales (WebView2 refuses it).

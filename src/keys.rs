@@ -54,6 +54,8 @@ pub const ACTIONS: &[(&str, &str, &str)] = &[
     ("devtools", "Developer tools", "F12, Ctrl+Shift+I"),
     ("view_source", "View page source", "Ctrl+U"),
     ("clear_data", "Clear browsing data", "Ctrl+Shift+Delete"),
+    // 0.4.11
+    ("float_panel", "Floating panel on or off", "Alt+Shift+P"),
 ];
 
 /// Bindings the page engine already handles by itself; pages do not forward
@@ -65,26 +67,63 @@ pub const NATIVE_IN_PAGES: &[&str] = &[
     "Ctrl+NumAdd", "Ctrl+Minus", "Ctrl+NumSubtract", "Ctrl+0", "Ctrl+Num0", "F12", "Ctrl+Shift+I",
 ];
 
+/// 0.4.11: extension shortcuts (Chrome's chrome://extensions/shortcuts):
+/// ("ext:<id>", label, default = the manifest's suggested key for
+/// _execute_action unless Lemon already uses it). They open the popup.
+static EXT: std::sync::RwLock<Vec<(String, String, String)>> = std::sync::RwLock::new(Vec::new());
+
+/// Returns true when the list changed.
+pub fn set_ext_actions(list: Vec<(String, String, String)>) -> bool {
+    let builtin: Vec<String> = ACTIONS.iter().flat_map(|(_, _, d)| split(d).map(|x| x.to_ascii_lowercase()).collect::<Vec<_>>()).collect();
+    let list = list
+        .into_iter()
+        .map(|(id, l, d)| {
+            let d = if split(&d).any(|x| builtin.contains(&x.to_ascii_lowercase())) { String::new() } else { d };
+            (id, l, d)
+        })
+        .collect();
+    match EXT.write() {
+        Ok(mut g) if *g != list => {
+            *g = list;
+            true
+        }
+        _ => false,
+    }
+}
+
+fn ext_actions() -> Vec<(String, String, String)> {
+    EXT.read().map(|g| g.clone()).unwrap_or_default()
+}
+
 /// The binding text of every action: the user's own where set ("" = none),
 /// the default otherwise.
 pub fn effective(user: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    ACTIONS
+    let mut m: BTreeMap<String, String> = ACTIONS
         .iter()
         .map(|(id, _, def)| (id.to_string(), user.get(*id).cloned().unwrap_or_else(|| def.to_string())))
-        .collect()
+        .collect();
+    for (id, _, def) in ext_actions() {
+        let b = user.get(&id).cloned().unwrap_or(def);
+        m.insert(id, b);
+    }
+    m
 }
 
 pub fn split(binding: &str) -> impl Iterator<Item = &str> {
     binding.split(',').map(str::trim).filter(|b| !b.is_empty())
 }
 
-/// combo or chord -> action id
+/// combo or chord -> action id (Lemon's own actions win over an
+/// extension's shortcut)
 pub fn lookup(user: &BTreeMap<String, String>, combo: &str) -> Option<String> {
     let combo = combo.trim();
-    effective(user)
+    let mut hits: Vec<String> = effective(user)
         .into_iter()
-        .find(|(_, b)| split(b).any(|x| x.eq_ignore_ascii_case(combo)))
+        .filter(|(_, b)| split(b).any(|x| x.eq_ignore_ascii_case(combo)))
         .map(|(id, _)| id)
+        .collect();
+    hits.sort_by_key(|id| id.starts_with("ext:"));
+    hits.into_iter().next()
 }
 
 /// The list pages watch for (JSON array of combos and chords).
@@ -100,20 +139,26 @@ pub fn page_json(user: &BTreeMap<String, String>) -> String {
 /// Everything the Settings page needs.
 pub fn ui_json(user: &BTreeMap<String, String>) -> serde_json::Value {
     let eff = effective(user);
-    serde_json::Value::Array(
-        ACTIONS
-            .iter()
-            .map(|(id, label, def)| {
-                serde_json::json!({
-                    "id": id,
-                    "label": label,
-                    "def": def,
-                    "keys": eff.get(*id).cloned().unwrap_or_default(),
-                    "custom": user.contains_key(*id),
-                })
+    let mut v: Vec<serde_json::Value> = ACTIONS
+        .iter()
+        .map(|(id, label, def)| {
+            serde_json::json!({
+                "id": id,
+                "label": label,
+                "def": def,
+                "keys": eff.get(*id).cloned().unwrap_or_default(),
+                "custom": user.contains_key(*id),
             })
-            .collect(),
-    )
+        })
+        .collect();
+    for (id, label, def) in ext_actions() {
+        v.push(serde_json::json!({
+            "id": id, "label": label, "def": def, "ext": true,
+            "keys": eff.get(&id).cloned().unwrap_or_default(),
+            "custom": user.contains_key(&id),
+        }));
+    }
+    serde_json::Value::Array(v)
 }
 
 /// Same normalisation in pages and in the chrome: physical key names.
@@ -147,5 +192,11 @@ mod tests {
         assert_eq!(lookup(&u, "Ctrl+T"), None);
         assert_eq!(lookup(&u, "Ctrl+K T").as_deref(), Some("new_tab"));
         assert!(!page_json(&u).contains("\"F5\""));
+        // extension shortcuts: suggested key kept unless Lemon uses it
+        set_ext_actions(vec![("ext:a".into(), "A: open".into(), "Ctrl+Shift+Y".into()), ("ext:b".into(), "B".into(), "Ctrl+T".into())]);
+        let u = BTreeMap::new();
+        assert_eq!(lookup(&u, "Ctrl+Shift+Y").as_deref(), Some("ext:a"));
+        assert_eq!(lookup(&u, "Ctrl+T").as_deref(), Some("new_tab"));
+        set_ext_actions(vec![]);
     }
 }

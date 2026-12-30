@@ -820,7 +820,7 @@ html.fa .tebox{direction:rtl}
   <div class="card glass" data-sec="tabs"><h2>Tabs and windows</h2>
     <div class="row"><div>Switch to tabs opened from links<small>Off: middle click, Ctrl+click and "Open link in new tab" open in the background, like Chrome. Shift+Ctrl+click always opens in front</small></div><button class="sw" data-k="switch_to_new_tabs"></button></div>
     <div class="row"><div>Show the bookmarks bar<small>Ctrl+Shift+B</small></div><button class="sw" data-k="show_bookmarks_bar"></button></div>
-    <div class="row"><div>Open Settings in<small>A tab keeps your pages one click away, like Chrome and Edge (no extra engine process: Lemon draws it). Full window covers the pages until you press Done</small></div><div class="seg" id="setopen"><button data-so="tab">A tab</button><button data-so="window">Full window</button></div></div>
+    <div class="row"><div>Open Settings in<small>A tab keeps your pages one click away, like Chrome and Edge (no extra engine process: Lemon draws it). Floating: a panel over the pages you can move and resize while you work. Full window covers the pages until you press Done</small></div><div class="seg" id="setopen"><button data-so="tab">A tab</button><button data-so="float">Floating</button><button data-so="window">Full window</button></div></div>
     <p class="note">Right-click a link for new tab, new tab in front, new window. Right-click a tab for its menu: reload, duplicate, pin, mute, close others and more. Drag a tab to move it.</p>
   </div>
 
@@ -973,13 +973,14 @@ function applyLook(st){
   document.body.classList.toggle("compact",!!st.compact);
   document.body.classList.toggle("vertical",st.tab_layout==="vertical");
 }
+let FLT_NAME=null; // 0.4.11: the panel being opened floats (pages stay)
 function setOverlay(name,sub){
   if(name==="search"){toggleTS(true);return}
   if(!name&&S&&S.locked)name="lock";
   if(document.body.dataset.ov==="diag"&&name!=="diag"){clearInterval(diagTimer);send({cmd:"diagClose"})}
   if(name==="diag"){clearInterval(diagTimer);send({cmd:"diagLive"});diagTimer=setInterval(()=>send({cmd:"diagLive"}),1500)}
   if(name)document.body.dataset.ov=name;else delete document.body.dataset.ov;
-  send({cmd:"overlay",on:!!name&&!(name==="settings"&&document.body.classList.contains("settab")),name:name||""});
+  send({cmd:"overlay",on:!!name&&!(name==="settings"&&document.body.classList.contains("settab"))&&FLT_NAME!==name,name:name||"",float:!!name&&FLT_NAME===name});
   if(name==="library")openLibrary(sub||libTab);
   if(name==="profiles"){send({cmd:"profiles"});fillProfile()}
   if(name==="lock")setTimeout(()=>$("lk-pw").focus(),0);
@@ -2629,12 +2630,16 @@ function renderXA(){const d=XA,el=$("xa");if(!d){el.innerHTML="";return}
   const warns=(d.warnings||[]).length?`<h3>${tx("In Lemon","در لیمو")}</h3><ul class="warn">${d.warnings.map(p=>`<li>${esc(L(p))}</li>`).join("")}</ul>`:"";
   let h="";
   if(d.stage==="ask")h=head(tx(`Add \u201c${nm}\u201d to Lemon?`,`\u00ab${nm}\u00bb به لیمو اضافه شود؟`),src)+perms+warns+`<div class="acts"><button class="pill ghost" data-xa="no">${tx("Cancel","لغو")}</button><button class="pill" data-xa="yes">${tx("Add extension","افزودن افزونه")}</button></div>`;
-  else if(d.stage==="busy"){const p=d.total?Math.min(100,d.got*100/d.total):0,done=d.total&&d.got>=d.total;
-    h=head(tx(`Adding \u201c${nm||"extension"}\u201d\u2026`,`در حال افزودن \u00ab${nm||"افزونه"}\u00bb\u2026`),src)+`<div class="bar"><i style="width:${(done?100:p).toFixed(1)}%"></i></div><div class="msg"><span class="spin">\u25dc</span> ${done?tx("Unpacking and loading into the engine","در حال باز کردن و بار کردن در موتور"):!d.got?tx("Downloading from Google","در حال دانلود از Google"):`${tx("Downloading","در حال دانلود")} ${fmtSize(d.got)}${d.total?` / ${fmtSize(d.total)}`:""}`}</div><div class="acts"><button class="pill ghost" data-xa="hide">${tx("Hide","پنهان کن")}</button></div>`}
+  else if(d.stage==="busy")h=head(tx(`Adding \u201c${nm||"extension"}\u201d\u2026`,`در حال افزودن \u00ab${nm||"افزونه"}\u00bb\u2026`),src)+`<div class="bar"><i></i></div><div class="msg xprog"><span class="xring"></span><span class="xt"></span></div><div class="acts"><button class="pill ghost" data-xa="hide">${tx("Hide","پنهان کن")}</button></div>`;
   else if(d.stage==="done")h=head(tx(`\u201c${nm}\u201d is in Lemon`,`\u00ab${nm}\u00bb به لیمو اضافه شد`),src)+`<div class="msg ok">${d.popup?tx("Its button is on the toolbar, left of the puzzle button. Click it to open the extension.","دکمه‌اش در نوار ابزار، کنار دکمهٔ پازل است. برای باز کردن افزونه روی آن بزنید."):tx("It runs on the pages it was made for. Manage it with the puzzle button.","روی صفحه‌هایی که برایش ساخته شده کار می‌کند. با دکمهٔ پازل مدیریتش کنید.")}</div>`+warns+`<div class="acts">${d.popup?`<button class="pill ghost" data-xa="open">${tx("Open it","باز کردن")}</button>`:""}<button class="pill" data-xa="ok">${tx("Done","تمام")}</button></div>`;
   else h=head(tx(`\u201c${nm||"The extension"}\u201d could not be added`,`\u00ab${nm||"افزونه"}\u00bb اضافه نشد`),src)+`<div class="msg err">${esc(L(d.msg))}</div>`+warns+`<div class="acts"><button class="pill" data-xa="ok">${tx("OK","باشه")}</button></div>`;
   if(el._h!==h){el.innerHTML=h;el._h=h}
+  if(d.stage==="busy")xaProg(el,d);
 }
+function xaProg(el,d){const p=d.total?Math.min(100,d.got*100/d.total):0,done=d.total&&d.got>=d.total;
+  const b=el.querySelector(".bar");if(b){b.classList.toggle("ind",!d.total&&!done);b.firstChild.style.width=(done?100:p).toFixed(1)+"%"}
+  const t=done?tx("Checking the signature, unpacking and loading into the engine","بررسی امضا، باز کردن و بار کردن در موتور"):!d.got?tx("Downloading from Google","در حال دانلود از Google"):joinParts([d.total&&Math.floor(p)+"%",`${fmtSize(d.got)}${d.total?` / ${fmtSize(d.total)}`:""}`,d.speed>0&&fmtSpeed(d.speed),d.eta>0&&fmtEta(d.eta)]);
+  const x=el.querySelector(".xt");if(x&&x.textContent!==t)x.textContent=t}
 window.__extAsk=d=>{XA=d;if(d){renderXA();if(document.body.dataset.ov!=="extask")setOverlay("extask")}else if(document.body.dataset.ov==="extask")setOverlay(null)};
 $("xa").addEventListener("click",e=>{const b=e.target.closest("[data-xa]");if(!b||!XA)return;const a=b.dataset.xa,id=XA.id;
   if(a==="yes"){send({cmd:"extAsk",ok:true});return}
@@ -2644,12 +2649,14 @@ $("xa").addEventListener("click",e=>{const b=e.target.closest("[data-xa]");if(!b
 new MutationObserver(()=>{if(XA&&document.body.dataset.ov!=="extask"){send({cmd:"extAsk",ok:false});XA=null}}).observe(document.body,{attributes:true,attributeFilter:["data-ov"]});
 // toolbar buttons of extensions with a popup (Chrome's pinned icons)
 let barKey="";
-function renderBar(list){const l=(list||[]).filter(e=>e.enabled&&e.popup).slice(0,6);const k=JSON.stringify(l.map(e=>[e.id,e.icon.length,e.name]));if(k===barKey)return;barKey=k;
+function renderBar(list){const un=(S&&S.settings&&S.settings.ext_unpinned)||[];const l=(list||[]).filter(e=>e.enabled&&e.popup&&!un.includes(e.id)).slice(0,6);const k=JSON.stringify(l.map(e=>[e.id,e.icon.length,e.name]));if(k===barKey)return;barKey=k;
   bar.innerHTML=l.map(e=>`<button class="ib" data-extpop="${esc(e.id)}" title="${esc(e.name)}">${e.icon?`<img src="${esc(e.icon)}" alt="">`:`<span class="lt">${esc((e.name||"?").slice(0,1).toUpperCase())}</span>`}</button>`).join("")}
 bar.addEventListener("click",e=>{const b=e.target.closest("[data-extpop]");if(!b)return;e.stopPropagation();send({cmd:"extPopup",id:b.dataset.extpop,x:b.getBoundingClientRect().right+8})});
 renderExt=function(list){
   $("extlist").innerHTML=list.length?list.map(e=>`<div class="ext">${e.icon?`<img class="xi" src="${esc(e.icon)}" alt="">`:""}<div class="n">${esc(e.name)}<small>${esc(e.version?("v"+e.version+" \u00b7 "):"")}${esc(e.id)}${e.store?" \u00b7 Chrome Web Store":""}</small>${(e.warnings||[]).map(w=>`<span class="xw">\u26A0\uFE0E ${esc(L(w))}</span>`).join("")}</div>
     ${e.popup?`<button class="pill ghost" data-pop="${esc(e.id)}">${tx("Open","باز کردن")}</button>`:""}
+    ${e.popup?`<button class="pill ghost" data-xpin="${esc(e.id)}">${((S&&S.settings.ext_unpinned)||[]).includes(e.id)?tx("Pin to toolbar","سنجاق به نوار ابزار"):tx("Unpin","برداشتن از نوار ابزار")}</button>`:""}
+    ${e.popup&&e.enabled?`<button class="pill ghost" data-xkey="${esc(e.id)}">${tx("Shortcut","میان‌بر")}</button>`:""}
     ${e.options?`<button class="pill ghost" data-opt="${esc(e.id)}">${tx("Options","گزینه‌ها")}</button>`:""}
     ${e.store?`<button class="pill ghost" data-xstore="${esc(e.id)}">${tx("Store page","صفحهٔ فروشگاه")}</button>`:""}
     <button class="sw ${e.enabled?"on":""}" data-ext-en="${esc(e.id)}"></button>
@@ -2658,6 +2665,7 @@ renderExt=function(list){
 $("extlist").addEventListener("click",e=>{const b=e.target.closest("[data-xstore]");if(b){e.stopPropagation();setOverlay(null);send({cmd:"extStorePage",id:b.dataset.xstore})}});
 const sb=document.createElement("button");sb.className="pill";sb.id="ext-store";sb.textContent="Open Chrome Web Store";sb.onclick=()=>{setOverlay(null);send({cmd:"openStore"})};
 $("extlist").parentElement.querySelector(".drop").before(sb);
+window.__extBar=renderBar;
 const _r410=render;render=function(s){_r410(s);try{renderBar(s.extensions||[]);if(LANG_FA!==renderBar._fa){renderBar._fa=LANG_FA;_extKey="";renderExt(s.extensions||[]);sb.textContent=tx("Open Chrome Web Store","باز کردن Chrome Web Store")}}catch(e){}};window.__state=render;
 })();
 Object.assign(FA,{
@@ -2666,6 +2674,229 @@ Object.assign(FA,{
  "This extension is off":"این افزونه خاموش است"
 });
 
+if(S)render(S);
+/* ---- 0.4.11: floating panels (Downloads, Settings, the extension dialog),
+   download speed in MB/s, extension menus, pins and shortcuts ---- */
+// parts of a progress line; in Persian each part is isolated so numbers and
+// units do not swap places
+function joinParts(a){a=a.filter(Boolean);return LANG_FA?a.map(p=>"\u2068"+p+"\u2069").join(" \u00b7 "):a.join(" \u00b7 ")}
+function fmtSpeed(b){b=+b||0;return b>=104858?(b/1048576).toFixed(b>=10485760?0:1)+" MB/s":Math.max(1,Math.round(b/1024))+" KB/s"}
+function fmtEta(s){s=Math.max(0,Math.round(+s||0));const fa=LANG_FA;if(s<60)return fa?`${s} ثانیه مانده`:`${s} s left`;const m=Math.floor(s/60),r=s%60;if(m<60)return fa?`${m}:${String(r).padStart(2,"0")} مانده`:`${m}:${String(r).padStart(2,"0")} left`;const h=Math.floor(m/60);return fa?`${h} ساعت و ${m%60} دقیقه مانده`:`${h} h ${m%60} min left`}
+(()=>{const st=document.createElement("style");st.textContent=`
+body.flt[data-ov] #chrome{visibility:visible}
+body.flt .toast{top:6px;bottom:auto;transform:translate(-50%,-140%)}
+body.flt .toast.on{transform:translate(-50%,0)}
+.ov.fl{display:block!important;position:fixed;inset:auto;left:0;top:0;width:var(--fw);height:var(--fh);padding:0 16px 16px;border-radius:18px;
+  background:var(--bg);box-shadow:inset 0 0 0 1px var(--line),inset 0 1px 0 var(--hi,rgba(255,255,255,.08));overflow:auto;overflow-x:hidden;z-index:80;
+  transform-origin:50% 50%;contain:layout paint style;overscroll-behavior:contain;backface-visibility:hidden}
+.ov.fl.anim{will-change:transform,opacity}
+.ov.fl.drag,.ov.fl.drag *{transition:none!important;cursor:grabbing!important;user-select:none}
+#flrs.drag{opacity:1}
+.ov.fl>*{max-width:none}
+.ov.fl>h1{font-size:18px;margin:2px 0 10px;gap:8px;flex-wrap:wrap}
+.ov.fl>h1>span:first-of-type{display:none}
+.ov.fl .dlrow .st{white-space:normal}
+.ov.fl>h1 .pill.close{display:none}
+.ov.fl .card{margin-left:0;margin-right:0}
+#ov-extask.fl .xa{max-width:none;margin:0;box-shadow:none;background:transparent;padding:4px 2px}
+.flbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:4px;height:42px;margin:0 -16px 10px;padding:0 8px 0 16px;
+  background:color-mix(in srgb,var(--bg) 94%,transparent);border-bottom:1px solid var(--line);cursor:grab;touch-action:none}
+.ov:not(.fl) .flbar{display:none}
+.flbar .flt-t{flex:1;min-width:0;font-weight:750;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.flbar .flt-t::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-inline-end:8px;vertical-align:1px}
+.flbar button{width:30px;height:28px;border-radius:9px;display:grid;place-items:center;color:var(--muted);flex:0 0 auto}
+.flbar button:hover{background:var(--surface2);color:var(--text)}
+.flbar button.x:hover{background:var(--berry);color:#fff}
+.flbar svg,.flpop svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#flrs{display:none;position:fixed;left:0;top:0;width:22px;height:22px;cursor:nwse-resize;z-index:81;touch-action:none;border-radius:0 0 18px 0;
+  background:linear-gradient(135deg,transparent 52%,var(--muted) 53%,var(--muted) 59%,transparent 60%,transparent 70%,var(--muted) 71%,var(--muted) 77%,transparent 78%);opacity:.55}
+#flrs:hover{opacity:1}
+html.fa #flrs{cursor:nesw-resize;border-radius:0 0 0 18px;background:linear-gradient(225deg,transparent 52%,var(--muted) 53%,var(--muted) 59%,transparent 60%,transparent 70%,var(--muted) 71%,var(--muted) 77%,transparent 78%)}
+body.flt #flrs.on{display:block}
+.flpop{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:11px;color:var(--muted);background:var(--surface2);box-shadow:inset 0 0 0 1px var(--hair);flex:0 0 auto}
+.flpop:hover{color:var(--text)}
+.ov.fl .flpop{display:none}
+#ov-extask>.flpop{position:absolute;top:22px;right:clamp(14px,3vw,34px)}
+html.fa #ov-extask>.flpop{right:auto;left:clamp(14px,3vw,34px)}
+.xring{display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid color-mix(in srgb,var(--accent) 22%,transparent);border-top-color:var(--accent);
+  animation:xspin .8s linear infinite;vertical-align:-2px;margin-inline-end:8px;will-change:transform}
+@keyframes xspin{to{transform:rotate(360deg)}}
+.upd .bar.ind i{width:32%!important;animation:xind 1.2s ease-in-out infinite}
+@keyframes xind{from{transform:translateX(-110%)}to{transform:translateX(320%)}}
+.xprog{display:flex;align-items:center}
+.upd .bar i{transition:width .2s linear}
+#ext-more{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+#ext-more .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+@media (prefers-reduced-motion:reduce){.ov.fl{transition:none!important}}
+`;document.head.appendChild(st);
+const tx=(en,fa)=>LANG_FA?fa:en;
+const FL_OK={downloads:1,settings:1,extask:1};
+const EASE="cubic-bezier(.33,1,.68,1)";
+const ICO={full:'<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  float:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><rect x="12" y="11" width="7" height="6" rx="1.5"/></svg>',
+  x:'<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'};
+const wants=n=>{const st=(S&&S.settings)||{};if(n==="downloads")return (st.downloads_open||"float")==="float";if(n==="settings")return st.settings_open==="float";if(n==="extask")return st.ext_dialog_float!==false;return false};
+const title=n=>n==="downloads"?T("Downloads"):n==="settings"?T("Settings"):tx("Extension","افزونه");
+let FL=null,FORCE=null,CLOSING=null,RESUME=null;
+const settab=()=>document.body.classList.contains("settab");
+function area(){const L=document.body.classList.contains("vertical")?260:0;const cy=parseFloat(document.documentElement.style.getPropertyValue("--cy"))||parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--cy"))||92;
+  const y=Math.min(cy,innerHeight-160);return {x:L,y,w:Math.max(200,innerWidth-L),h:Math.max(160,innerHeight-y)}}
+function clampR(r){const a=area();r.w=Math.round(Math.max(Math.min(320,a.w-8),Math.min(r.w,a.w-8)));r.h=Math.round(Math.max(Math.min(220,a.h-8),Math.min(r.h,a.h-8)));
+  r.x=Math.round(Math.max(a.x+4,Math.min(r.x,a.x+a.w-r.w-4)));r.y=Math.round(Math.max(a.y+4,Math.min(r.y,a.y+a.h-r.h-4)));return r}
+function geo(n){const a=area();const g=((S&&S.settings.float_geo)||{})[n];let r;
+  if(g&&g.length===4)r={x:g[0],y:g[1],w:g[2],h:g[3]};
+  else if(n==="settings"){const w=Math.min(800,a.w-48);r={x:a.x+(a.w-w)/2,y:a.y+12,w,h:a.h-28}}
+  else{const w=Math.min(n==="extask"?480:460,a.w-32),h=Math.min(n==="extask"?520:560,a.h-28);r={x:LANG_FA?a.x+16:a.x+a.w-w-16,y:a.y+12,w,h}}
+  return clampR(r)}
+// the resize grip lives outside the panel (the panel scrolls), at its corner
+const RS=document.createElement("div");RS.id="flrs";document.body.appendChild(RS);
+function place(el,r,s){el.style.setProperty("--fw",r.w+"px");el.style.setProperty("--fh",r.h+"px");el.style.transform=`translate3d(${r.x}px,${r.y}px,0)`+(s!=null&&s!==1?` scale(${s})`:"");
+  const on=s==null||s===1;RS.classList.toggle("on",on&&!!FL);if(on)RS.style.transform=`translate3d(${LANG_FA?r.x:r.x+r.w-22}px,${r.y+r.h-22}px,0)`}
+const scaled=(r,s)=>[r.x+r.w*(1-s)/2,r.y+r.h*(1-s)/2,r.w*s,r.h*s];
+const sendR=anim=>send({cmd:"float",name:FL?FL.name:"",rects:FL?[[FL.x,FL.y,FL.w,FL.h]]:[],anim});
+function save(){if(!FL)return;const g=Object.assign({},(S&&S.settings.float_geo)||{});g[FL.name]=[FL.x,FL.y,FL.w,FL.h];S.settings.float_geo=g;send({cmd:"settings",patch:{float_geo:g}})}
+function persist(n,mode){const p=n==="downloads"?{downloads_open:mode==="float"?"float":"window"}:n==="settings"?{settings_open:mode==="float"?"float":"window"}:{ext_dialog_float:mode==="float"};
+  Object.assign(S.settings,p);send({cmd:"settings",patch:p})}
+function ensureBar(el,n){if(el._flb){el._flb.querySelector(".flt-t").textContent=title(n);return}
+  const b=document.createElement("div");b.className="flbar";
+  b.innerHTML=`<span class="flt-t"></span><button data-fl="full">${ICO.full}</button><button class="x" data-fl="close">${ICO.x}</button>`;
+  b.querySelector(".flt-t").textContent=title(n);el.prepend(b);el._flb=b;
+  drag(b,(r,dx,dy)=>({x:r.x+dx,y:r.y+dy,w:r.w,h:r.h}));
+  b.addEventListener("dblclick",e=>{if(!e.target.closest("button"))flToggle()})}
+// drag and resize: transform only, one update per frame; the host moves
+// the window region with the same rect, so the page around stays live
+function drag(h,fn){h.addEventListener("pointerdown",e=>{if(e.button!==0||!FL||e.target.closest("button"))return;e.preventDefault();e.stopPropagation();
+  try{h.setPointerCapture(e.pointerId)}catch(_){}const sx=e.clientX,sy=e.clientY,o={x:FL.x,y:FL.y,w:FL.w,h:FL.h};let raf=0,lx=sx,ly=sy;FL.el.classList.add("drag");
+  const mv=ev=>{lx=ev.clientX;ly=ev.clientY;if(raf)return;raf=requestAnimationFrame(()=>{raf=0;if(!FL)return;const r=clampR(fn(o,lx-sx,ly-sy));
+    if(r.x===FL.x&&r.y===FL.y&&r.w===FL.w&&r.h===FL.h)return;Object.assign(FL,r);place(FL.el,FL,1);sendR()})};
+  const up=()=>{h.removeEventListener("pointermove",mv);h.removeEventListener("pointerup",up);h.removeEventListener("pointercancel",up);if(FL){FL.el.classList.remove("drag");save()}};
+  h.addEventListener("pointermove",mv);h.addEventListener("pointerup",up);h.addEventListener("pointercancel",up)})}
+drag(RS,(r,dx,dy)=>LANG_FA?{x:r.x+Math.min(dx,r.w-320),y:r.y,w:r.w-dx,h:r.h+dy}:{x:r.x,y:r.y,w:r.w+dx,h:r.h+dy});
+function popBtn(el,n){if(el.querySelector(".flpop"))return;const b=document.createElement("button");b.className="flpop";b.dataset.fl="float";b.innerHTML=ICO.float;
+  b.title=tx("Floating panel (Alt+Shift+P): keep using your tabs","پنل شناور (Alt+Shift+P): زبانه‌ها در دسترس می‌مانند");
+  const h1=el.querySelector(":scope>h1");if(h1){const sp=h1.querySelector(":scope>span:last-child")||h1;sp.prepend(b)}else el.prepend(b)}
+function flOpen(n){const el=$("ov-"+n);if(!el)return;ensureBar(el,n);const r=geo(n);FL={name:n,el,...r};
+  el.classList.add("fl","anim");document.body.classList.add("flt");el.style.transition="none";el.style.opacity="0";place(el,r,.94);void el.offsetWidth;
+  el.style.transition=`transform .2s ${EASE},opacity .12s linear`;el.style.opacity="1";place(el,r,1);
+  sendR({from:scaled(r,.94),ms:200});setTimeout(()=>{if(FL&&FL.el===el){el.classList.remove("anim");el.style.transition=""}},220)}
+function flDrop(){if(!FL)return;const {el,name}=FL;FL=null;RS.classList.remove("on");el.classList.remove("fl","anim","drag");el.style.cssText="";document.body.classList.remove("flt");send({cmd:"float",name,rects:[]})}
+function flClose(after){const {el,name}=FL;const r={x:FL.x,y:FL.y,w:FL.w,h:FL.h};FL=null;RS.classList.remove("on");const tok=CLOSING={};
+  el.classList.add("anim");el.style.transition=`transform .16s ${EASE},opacity .16s linear`;place(el,r,.94);el.style.opacity="0";
+  send({cmd:"float",name,rects:[scaled(r,.94)],anim:{from:[r.x,r.y,r.w,r.h],ms:160}});
+  setTimeout(()=>{if(CLOSING!==tok)return;CLOSING=null;el.classList.remove("fl","anim");el.style.cssText="";if(!FL)document.body.classList.remove("flt");send({cmd:"float",name,rects:[]});after&&after()},170)}
+const _so=setOverlay;
+setOverlay=function(name,sub){
+  const cur=document.body.dataset.ov;
+  if(FL&&!name&&cur===FL.name){if(cur==="settings"&&ssQ.value){_so(null);return}flClose(()=>_so(null));return}
+  if(FL&&name===FL.name){_so(name,sub);return}
+  if(FL&&name){if(FL.name==="downloads")RESUME="downloads";flDrop()}
+  const fl=!!name&&!!FL_OK[name]&&!(name==="settings"&&(settab()||(S&&S.settings.settings_open)==="tab"))&&!(S&&S.locked)&&(FORCE?FORCE==="float":wants(name));
+  FORCE=null;FLT_NAME=fl?name:null;
+  try{_so(name,sub)}finally{FLT_NAME=null}
+  if(fl&&document.body.dataset.ov===name)flOpen(name);
+  else if(!name&&RESUME){const r=RESUME;RESUME=null;if(r==="downloads"&&wants("downloads"))setTimeout(()=>{if(!document.body.dataset.ov)setOverlay("downloads")},0)}
+  if(name&&FL_OK[name]&&!fl){const el=$("ov-"+name);if(el)popBtn(el,name)}
+};
+window.__open=(n,sub)=>setOverlay(n,sub);
+// floating <-> full window, animated with transforms only (FLIP)
+function flToggle(){const cur=document.body.dataset.ov;
+  if(FL){const {el,name}=FL;const r={x:FL.x,y:FL.y,w:FL.w,h:FL.h};persist(name,"full");FL=null;RS.classList.remove("on");
+    send({cmd:"float",name,rects:[]});send({cmd:"overlay",on:true,name});
+    el.classList.remove("fl","drag");document.body.classList.remove("flt");el.style.cssText="";popBtn(el,name);
+    const b=el.getBoundingClientRect();el.style.transformOrigin="0 0";el.style.transition="none";
+    el.style.transform=`translate(${r.x-b.left}px,${r.y-b.top}px) scale(${r.w/b.width},${r.h/b.height})`;void el.offsetWidth;
+    el.style.transition=`transform .22s ${EASE}`;el.style.transform="none";setTimeout(()=>{if(!FL||FL.el!==el)el.style.cssText=""},240);return}
+  if(cur&&FL_OK[cur]&&!(cur==="settings"&&settab())){const el=$("ov-"+cur);persist(cur,"float");const b=el.getBoundingClientRect();ensureBar(el,cur);const r=geo(cur);
+    FL={name:cur,el,...r};el.classList.add("fl","anim");document.body.classList.add("flt");el.style.transition="none";el.style.transformOrigin="0 0";
+    el.style.setProperty("--fw",r.w+"px");el.style.setProperty("--fh",r.h+"px");
+    el.style.transform=`translate(${b.left}px,${b.top}px) scale(${b.width/r.w},${b.height/r.h})`;void el.offsetWidth;
+    el.style.transition=`transform .22s ${EASE}`;el.style.transform=`translate(${r.x}px,${r.y}px)`;
+    setTimeout(()=>{if(!FL||FL.el!==el)return;el.classList.remove("anim");el.style.transition="";el.style.transformOrigin="";place(el,FL,1);send({cmd:"overlay",on:false,name:cur,float:true});sendR()},230);return}
+  if(!cur){FORCE="float";setOverlay("downloads")}}
+window.__fltToggle=flToggle;
+document.addEventListener("click",e=>{const b=e.target.closest("[data-fl]");if(!b)return;e.stopPropagation();const a=b.dataset.fl;
+  if(a==="close")setOverlay(null);else if(a==="full"||a==="float")flToggle()},true);
+// something else closed the panel (lock, another window's settings…)
+new MutationObserver(()=>{if(FL&&document.body.dataset.ov!==FL.name)flDrop()}).observe(document.body,{attributes:true,attributeFilter:["data-ov"]});
+addEventListener("resize",()=>{if(!FL)return;Object.assign(FL,clampR({x:FL.x,y:FL.y,w:FL.w,h:FL.h}));place(FL.el,FL,1);sendR()});
+// the toolbar grows or shrinks (bookmarks bar, usage card)
+new MutationObserver(()=>{if(!FL)return;const r=clampR({x:FL.x,y:FL.y,w:FL.w,h:FL.h});if(r.y!==FL.y||r.h!==FL.h){Object.assign(FL,r);place(FL.el,FL,1);sendR()}}).observe(document.documentElement,{attributes:true,attributeFilter:["style"]});
+// panels that can float get the pop-out button
+["downloads","settings"].forEach(n=>{const el=$("ov-"+n);if(el)popBtn(el,n)});
+setTimeout(()=>{const el=$("ov-extask");if(el)popBtn(el,"extask")},0);
+
+/* downloads: speed in MB/s, rows patched in place (the bars and the
+   indeterminate animation no longer restart 5 times a second) */
+const _dls=dlStatus;
+dlStatus=function(d){if(d.state==="progress"){const ofT=d.total>0?`${fmtB(d.got)} ${T("of")} ${fmtB(d.total)}`:fmtB(d.got);const pct=d.total>0?Math.floor(d.got*100/d.total)+"% \u00b7 ":"";
+  const left=d.total>0&&d.speed>0?(d.total-d.got)/d.speed:0;return joinParts([pct.replace(" \u00b7 ",""),ofT,d.speed>0&&fmtSpeed(d.speed),left>0&&fmtEta(left)])}return _dls(d)};
+const _rd=renderDownloads;let dlSig="";
+renderDownloads=function(){if(document.body.dataset.ov!=="downloads")return;
+  const q=dlQ.trim().toLowerCase();const rows=DL.items.filter(d=>!q||(d.name+" "+d.url).toLowerCase().includes(q));
+  const sig=rows.map(d=>[d.id,d.state,d.gone?1:0,d.total>0?1:0,d.name,d.can_resume?1:0,d.path].join(":")).join("|")+"#"+LANG_FA+"#"+DL.folder;
+  const box=$("dllist");
+  if(sig===dlSig&&box.firstElementChild){for(const d of rows){const r=box.querySelector(`[data-dlid="${d.id}"]`);if(!r)continue;
+    const i=r.querySelector(".dlbar i");if(i&&d.total>0){const w=Math.min(100,d.got*100/d.total).toFixed(1)+"%";if(i.style.width!==w)i.style.width=w}
+    const s=r.querySelector(".st"),t=dlStatus(d);if(s&&s.textContent!==t)s.textContent=t}return}
+  dlSig=sig;_rd()};
+
+/* extensions: toolbar button menu, pin/unpin, shortcut, updates */
+window.__extOpen=id=>{const b=document.querySelector(`#extbar [data-extpop="${CSS.escape(id)}"]`)||$("extb");const r=b&&b.getBoundingClientRect();send({cmd:"extPopup",id,x:r?r.right+8:undefined})};
+function extMenu(id,x,y){const e=(S&&S.extensions||[]).find(z=>z.id===id);if(!e)return;const more=(S.ext_more||{})[id]||{};
+  const un=(S.settings.ext_unpinned||[]).includes(id);
+  const items=[{act:"ext_open",label:tx("Open","باز کردن"),icon:svgI("win"),key:keyOf("ext:"+id),off:!e.popup||!e.enabled},
+    more.side?{act:"ext_side",label:tx("Open its side panel in a tab","باز کردن پنل کناری در یک زبانه"),icon:svgI("dup")}:null,
+    e.options?{act:"ext_options",label:tx("Options","گزینه‌ها"),icon:svgI("reload")}:null,
+    {sep:1},
+    {act:un?"ext_pin":"ext_unpin",label:un?tx("Pin to toolbar","سنجاق به نوار ابزار"):tx("Unpin from toolbar","برداشتن از نوار ابزار"),icon:svgI("pin")},
+    {act:"ext_keys",label:tx("Keyboard shortcut…","میان‌بر صفحه‌کلید…"),icon:svgI("tag")},
+    e.store?{act:"ext_update",label:tx("Check for updates","بررسی به‌روزرسانی"),icon:svgI("undo")}:null,
+    e.store?{act:"ext_store",label:tx("Chrome Web Store page","صفحه در Chrome Web Store"),icon:svgI("link")}:null,
+    {act:"ext_manage",label:tx("Manage extensions","مدیریت افزونه‌ها"),icon:svgI("star")},
+    {sep:1},
+    {act:"ext_off",label:tx("Turn off","خاموش کردن"),icon:svgI("mute")},
+    {act:"ext_remove",label:tx("Remove from Lemon","حذف از لیمو"),icon:svgI("x"),danger:1}].filter(Boolean);
+  const w=272,h=12+items.reduce((n,it)=>n+(it.sep?9:30),0);const W=innerWidth,H=innerHeight;
+  let mx=Math.max(6,Math.min(x-w/2,W-w-6)),my=y+4;if(my+h>H-6)my=Math.max(6,H-h-6);
+  const {vars,hex}=cssVars();send({cmd:"extMenu",x:mx,y:my,w,h,seq:++menuSeq,bg:hex,menu:{id,items,vars}})}
+document.addEventListener("contextmenu",e=>{const b=e.target.closest("#extbar [data-extpop]");if(!b)return;e.preventDefault();e.stopPropagation();const r=b.getBoundingClientRect();extMenu(b.dataset.extpop,r.left+r.width/2,r.bottom)},true);
+document.addEventListener("click",e=>{const p=e.target.closest("[data-xpin]");if(p){e.stopPropagation();const id=p.dataset.xpin;const un=(S.settings.ext_unpinned||[]).includes(id);send({cmd:"extAct",id,act:un?"ext_pin":"ext_unpin"});return}
+  const k=e.target.closest("[data-xkey]");if(k){e.stopPropagation();setOverlay("settings","shortcuts")}},true);
+// more in the Extensions panel
+const more=document.createElement("div");more.id="ext-more";
+more.innerHTML=`<div class="row"><div><span data-t="au"></span><small data-t="aus"></small></div><button class="sw" data-k="ext_auto_update"></button></div>
+<div class="row"><div><span data-t="df"></span><small data-t="dfs"></small></div><button class="sw" data-k="ext_dialog_float"></button></div>
+<p class="note" data-t="lim"></p><div class="acts"><button class="pill ghost" id="ext-upd"></button><button class="pill ghost" id="ext-keys"></button></div>`;
+const sbx=$("ext-store");if(sbx)sbx.after(more);
+more.querySelector("#ext-upd").onclick=()=>send({cmd:"extUpdates"});
+more.querySelector("#ext-keys").onclick=()=>setOverlay("settings","shortcuts");
+function fillMore(){const t={au:tx("Update extensions automatically","به‌روزرسانی خودکار افزونه‌ها"),
+  aus:tx("Once a day Lemon asks the Chrome Web Store (through Lemon's proxy) for newer versions, checks the store's signature and installs them; a toast says what changed","روزی یک بار لیمو از Chrome Web Store (از طریق پروکسی لیمو) نسخهٔ جدید را می‌پرسد، امضای فروشگاه را بررسی و نصب می‌کند و با یک پیام خبر می‌دهد"),
+  df:tx("Install dialog floats over the page","پنجرهٔ نصب روی صفحه شناور باشد"),
+  dfs:tx("You can keep using your tabs while an extension downloads. Off: it covers the window","هنگام دانلود افزونه می‌توانید با زبانه‌ها کار کنید. خاموش: کل پنجره را می‌پوشاند"),
+  lim:tx("Lemon adds what WebView2 lacks: toolbar popups, pin/unpin, keyboard shortcuts for popups, options and side-panel pages in a tab, updates and CRX3 signature checks. The engine itself does not let a host change an extension's site access, show its badge, run its own keyboard commands or show a real side panel.","لیمو آنچه WebView2 ندارد را اضافه می‌کند: پنجرهٔ کوچک افزونه در نوار ابزار، سنجاق/برداشتن، میان‌بر برای باز کردن، صفحهٔ گزینه‌ها و پنل کناری در زبانه، به‌روزرسانی و بررسی امضای CRX3. خود موتور اجازه نمی‌دهد دسترسی سایت‌ها تغییر کند، نشان (badge) دیده شود، فرمان‌های صفحه‌کلید خود افزونه اجرا شود یا پنل کناری واقعی باز شود.")};
+  more.querySelectorAll("[data-t]").forEach(n=>{const v=t[n.dataset.t];if(n.textContent!==v)n.textContent=v});
+  more.querySelector("#ext-upd").textContent=tx("Check for updates","بررسی به‌روزرسانی");more.querySelector("#ext-keys").textContent=tx("Keyboard shortcuts","میان‌برهای صفحه‌کلید")}
+// Downloads: where it opens
+const dlc=$("dlcard");if(dlc){const r=document.createElement("div");r.className="row";r.innerHTML=`<div>Open Downloads as<small>Floating: a panel over the pages that you can move and resize while you keep working. Full window: covers the pages until you press Done</small></div><div class="seg" id="dlopen"><button data-dlo="float">Floating panel</button><button data-dlo="window">Full window</button></div>`;
+  const h2=dlc.querySelector("h2");h2.after(r);r.addEventListener("click",e=>{const b=e.target.closest("[data-dlo]");if(b)set({downloads_open:b.dataset.dlo})})}
+let unKey="";
+const _r411=render;render=function(s){_r411(s);try{
+  const k=JSON.stringify(s.settings.ext_unpinned||[]);if(k!==unKey){unKey=k;if(window.__extBar)window.__extBar(s.extensions||[]);if(typeof renderExt==="function")renderExt(s.extensions||[])}
+  document.querySelectorAll("#dlopen [data-dlo]").forEach(b=>b.classList.toggle("on",b.dataset.dlo===(s.settings.downloads_open||"float")));
+  document.querySelectorAll("#setopen [data-so]").forEach(b=>b.classList.toggle("on",b.dataset.so===(s.settings.settings_open||"tab")));
+  fillMore();if(FL)FL.el._flb.querySelector(".flt-t").textContent=title(FL.name);
+}catch(e){}};window.__state=render;
+})();
+Object.assign(FA,{
+ "Floating":"شناور",
+ "Open Downloads as":"باز شدن دانلودها به‌صورت",
+ "Floating: a panel over the pages that you can move and resize while you keep working. Full window: covers the pages until you press Done":"شناور: پنلی روی صفحه‌ها که می‌توانید جابه‌جا و بزرگ‌وکوچکش کنید و هم‌زمان کار کنید. تمام پنجره: صفحه‌ها را تا زدن «تمام» می‌پوشاند",
+ "Floating panel":"پنل شناور",
+ "Full window":"تمام پنجره",
+ "Floating panel on or off":"پنل شناور: روشن یا خاموش",
+ "A tab keeps your pages one click away, like Chrome and Edge (no extra engine process: Lemon draws it). Floating: a panel over the pages you can move and resize while you work. Full window covers the pages until you press Done":"زبانه: صفحه‌ها یک کلیک فاصله دارند، مثل Chrome و Edge (بدون فرایند اضافه). شناور: پنلی که می‌توانید جابه‌جا کنید و هم‌زمان با زبانه‌ها کار کنید. تمام پنجره: صفحه‌ها را تا زدن «تمام» می‌پوشاند"
+});
 if(S)render(S);
 </script>
 </body>

@@ -31,6 +31,11 @@ pub struct ExtJob {
     pub asked: bool,
     pub folder: String,
     pub started: Option<std::time::Instant>,
+    /// 0.4.11: an automatic or manual update (no dialog, a toast at the end)
+    pub update: bool,
+    /// 0.4.11: download speed (bytes/s, smoothed) and the last sample
+    pub speed: f64,
+    pub sample: Option<(std::time::Instant, u64)>,
 }
 
 fn fa_err(e: &str) -> String {
@@ -92,6 +97,9 @@ impl App {
         let d = match self.ext_ask.as_ref().and_then(|id| self.ext_jobs.get(id)) {
             Some(j) => json!({
                 "id": j.id, "name": j.name, "icon": j.icon, "stage": j.stage, "got": j.got, "total": j.total,
+                "speed": j.speed.round() as u64,
+                "eta": if j.speed > 1.0 && j.total > j.got { ((j.total - j.got) as f64 / j.speed).round() as u64 } else { 0 },
+                "float": self.settings.ext_dialog_float,
                 "perms": j.report.perms, "warnings": j.report.warnings, "msg": [j.msg.0, j.msg.1],
                 "popup": j.report.popup, "store": webstore::valid_id(&j.id),
             }),
@@ -295,6 +303,21 @@ impl App {
         match ev {
             webstore::Ev::Progress(id, got, total) => {
                 if let Some(j) = self.ext_jobs.get_mut(&id) {
+                    // 0.4.11: speed for the dialog (MB/s) and the time left,
+                    // smoothed over the ~200 ms samples
+                    let now = std::time::Instant::now();
+                    match j.sample {
+                        Some((t, g)) if got > g => {
+                            let dt = now.duration_since(t).as_secs_f64();
+                            if dt >= 0.15 {
+                                let v = (got - g) as f64 / dt;
+                                j.speed = if j.speed > 0.0 { j.speed * 0.7 + v * 0.3 } else { v };
+                                j.sample = Some((now, got));
+                            }
+                        }
+                        None => j.sample = Some((now, got)),
+                        _ => {}
+                    }
                     j.got = got;
                     j.total = total;
                     if self.ext_ask.as_deref() == Some(id.as_str()) {
@@ -334,6 +357,7 @@ impl App {
                     self.ext_finish(&id, Err(e.clone()), Some((e, fa)));
                 }
             },
+            webstore::Ev::Updates(manual, res) => self.on_ext_updates(manual, res),
         }
     }
 
@@ -398,13 +422,24 @@ impl App {
             j.msg = m;
         }
         j.result = Some(res.clone());
-        let (tab, seq, name) = (j.tab, j.complete_seq, j.name.clone());
+        let (tab, seq, name, upd) = (j.tab, j.complete_seq, j.name.clone(), j.update);
         j.complete_seq = 0;
         if let (Some(t), true) = (tab, seq != 0) {
             let err = res.as_ref().err().cloned().unwrap_or_default();
             self.ext_reply(t, seq, json!({ "err": err }));
         }
-        if self.ext_ask.as_deref() == Some(key) {
+        if upd {
+            let ver = self.extensions.iter().find(|e| e.id == key).map(|e| e.version.clone()).unwrap_or_default();
+            let t = match (&res, fa) {
+                (Ok(()), false) => format!("{name} updated to {ver}"),
+                (Ok(()), true) => format!("«{name}» به نسخهٔ {ver} به‌روز شد"),
+                (Err(e), false) => format!("{name} could not be updated: {e}"),
+                (Err(_), true) => format!("«{name}» به‌روز نشد؛ نسخهٔ قبلی می‌ماند"),
+            };
+            log(&format!("[ext] update {}", if res.is_ok() { "installed".to_string() } else { format!("failed: {}", crate::forensics::scrub(&webstore::no_ids(res.as_ref().err().map(|s| s.as_str()).unwrap_or("")))) }));
+            self.toast(&t);
+            self.ext_jobs.remove(key);
+        } else if self.ext_ask.as_deref() == Some(key) {
             self.ext_push_dialog();
         } else {
             let t = match (&res, fa) {
@@ -421,6 +456,126 @@ impl App {
         }
         self.ext_push_store(true);
         self.push_state();
+    }
+
+    /// 0.4.11: ask the update service about every store extension that is
+    /// on (manual: from the button; tells the result either way).
+    pub(crate) fn ext_check_updates(&mut self, manual: bool) {
+        let list: Vec<(String, String)> = self
+            .extensions
+            .iter()
+            .filter(|e| e.store && e.enabled && webstore::valid_id(&e.id) && !self.ext_jobs.contains_key(&e.id))
+            .map(|e| (e.id.clone(), if e.version.is_empty() { "0".into() } else { e.version.clone() }))
+            .collect();
+        if list.is_empty() {
+            if manual {
+                self.toast(if self.ui_fa() { "افزونه‌ای از Chrome Web Store برای به‌روزرسانی نیست" } else { "No Chrome Web Store extensions to update" });
+            }
+            return;
+        }
+        self.settings.ext_update_at = crate::now_ms();
+        self.settings.save();
+        log(&format!("[ext] checking {} extension(s) for updates{}", list.len(), if manual { " (button)" } else { "" }));
+        webstore::check_updates(list, manual, self.bridge_port, self.proxy.clone());
+        if manual {
+            self.toast(if self.ui_fa() { "در حال بررسی به‌روزرسانی افزونه‌ها…" } else { "Checking extensions for updates…" });
+        }
+    }
+
+    pub(crate) fn on_ext_updates(&mut self, manual: bool, res: Result<Vec<webstore::Avail>, String>) {
+        let fa = self.ui_fa();
+        match res {
+            Err(e) => {
+                log(&format!("[ext] {}", crate::forensics::scrub(&e)));
+                if manual {
+                    self.toast(if fa { "بررسی به‌روزرسانی انجام نشد؛ اینترنت یا پروکسی را بررسی کنید" } else { "Could not check for updates; check the connection or proxy" });
+                }
+            }
+            Ok(list) if list.is_empty() => {
+                log("[ext] all extensions are up to date");
+                if manual {
+                    self.toast(if fa { "همهٔ افزونه‌ها به‌روز هستند" } else { "All extensions are up to date" });
+                }
+            }
+            Ok(list) => {
+                log(&format!("[ext] {} update(s) available", list.len()));
+                for a in list {
+                    let Some(e) = self.extensions.iter().find(|e| e.id == a.id && e.enabled) else { continue };
+                    if self.ext_jobs.contains_key(&a.id) {
+                        continue;
+                    }
+                    let job = ExtJob {
+                        id: a.id.clone(),
+                        name: e.name.clone(),
+                        icon: e.icon.clone(),
+                        stage: "busy",
+                        asked: true,
+                        update: true,
+                        report: webstore::analyze_text(&std::fs::read_to_string(std::path::Path::new(&e.folder).join("manifest.json")).unwrap_or_default()),
+                        started: Some(std::time::Instant::now()),
+                        ..Default::default()
+                    };
+                    self.ext_jobs.insert(a.id.clone(), job);
+                    webstore::start_update(a, self.bridge_port, self.proxy.clone());
+                }
+            }
+        }
+    }
+
+    /// 0.4.11: the menu of an extension's toolbar button (and the panel)
+    pub(crate) fn ext_menu_act(&mut self, id: &str, act: &str) {
+        let Some(e) = self.ext_by_id(id).cloned() else { return };
+        match act {
+            "ext_open" => {
+                let _ = self.ui.evaluate_script(&format!("window.__extOpen&&window.__extOpen({})", serde_json::Value::String(e.id.clone())));
+            }
+            "ext_options" => {
+                if !e.options.is_empty() {
+                    self.open_tab(format!("chrome-extension://{}/{}", e.id, e.options.trim_start_matches('/')), true);
+                }
+            }
+            "ext_side" => {
+                let side = crx::side_panel(std::path::Path::new(&e.folder));
+                if !side.is_empty() {
+                    self.open_tab(format!("chrome-extension://{}/{}", e.id, side.trim_start_matches('/')), true);
+                }
+            }
+            "ext_pin" | "ext_unpin" => {
+                let mut l = self.settings.ext_unpinned.clone();
+                l.retain(|x| x != id);
+                if act == "ext_unpin" {
+                    l.push(id.to_string());
+                }
+                self.patch_settings(&json!({ "ext_unpinned": l }));
+                self.push_state();
+            }
+            "ext_keys" => {
+                let _ = self.ui.evaluate_script("window.__open('settings','shortcuts')");
+            }
+            "ext_store" => {
+                if webstore::valid_id(id) {
+                    self.open_tab(webstore::detail_url(id), true);
+                }
+            }
+            "ext_update" => self.ext_check_updates(true),
+            "ext_off" => {
+                #[cfg(windows)]
+                crate::win::extension_action(&self.ui, id, Some(false), self.proxy.clone());
+                if let Some(x) = self.extensions.iter_mut().find(|x| x.id == id) {
+                    x.enabled = false;
+                }
+                crx::save_registry(&self.extensions);
+                self.push_state();
+            }
+            "ext_manage" => {
+                let _ = self.ui.evaluate_script("window.__open('ext')");
+            }
+            "ext_remove" => {
+                self.remove_extension(id);
+                self.ext_push_store(true);
+            }
+            _ => {}
+        }
     }
 
     /// Remove from the engine, the registry and the disk.

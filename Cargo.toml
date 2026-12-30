@@ -1,6 +1,6 @@
 [package]
 name = "lemon"
-version = "0.4.10"
+version = "0.4.11"
 edition = "2024"
 
 [dependencies]
@@ -16,6 +16,9 @@ wry = "0.58.2"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = { version = "0.10", default-features = false }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# 0.4.11: CRX3 signature check (RSA PKCS#1 v1.5 + ECDSA P-256, SHA-256)
+rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 
 [build-dependencies]
 winresource = "0.1"

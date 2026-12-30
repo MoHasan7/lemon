@@ -228,6 +228,28 @@ pub struct Settings {
     /// commit lemon.exe holds in reserve and gives back when memory runs out
     #[serde(default = "emergency_default")]
     pub emergency_mb: u32,
+
+    // ---- 0.4.11
+    /// where Downloads opens: "float" (a floating panel over the pages, you
+    /// keep using the tabs) or "window" (full window, as before)
+    #[serde(default = "float_default")]
+    pub downloads_open: String,
+    /// the extension install dialog floats instead of covering the window
+    #[serde(default = "yes")]
+    pub ext_dialog_float: bool,
+    /// where each floating panel was left: name -> [x, y, w, h] (logical px)
+    pub float_geo: std::collections::BTreeMap<String, [f64; 4]>,
+    /// extensions not shown on the toolbar (Chrome's unpinned)
+    pub ext_unpinned: Vec<String>,
+    /// check the Chrome Web Store for extension updates once a day
+    #[serde(default = "yes")]
+    pub ext_auto_update: bool,
+    /// unix ms of the last update check
+    pub ext_update_at: u64,
+}
+
+fn float_default() -> String {
+    "float".into()
 }
 
 fn mem_discard_default() -> u32 {
@@ -346,6 +368,12 @@ impl Default for Settings {
             mem_reserve_mb: mem_reserve_default(),
             js_heap_mb: 0,
             emergency_mb: emergency_default(),
+            downloads_open: float_default(),
+            ext_dialog_float: true,
+            float_geo: Default::default(),
+            ext_unpinned: vec![],
+            ext_auto_update: true,
+            ext_update_at: 0,
         }
     }
 }

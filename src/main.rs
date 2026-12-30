@@ -476,18 +476,41 @@ const fsubmit = HTMLFormElement.prototype.submit;
 HTMLFormElement.prototype.submit = mask(function () { try { if (newWin(this) && Date.now() - last.t > 1200) { const u = new URL(this.action || location.href, location.href); if (httpish(u) && !mine(u.hostname)) { report(u.href, 'form sent to another site'); return; } } } catch (e) {} return fsubmit.call(this); }, fsubmit);
 })();"#;
 
-/// 0.4.10: inside an extension's toolbar popup
+/// 0.4.10: inside an extension's toolbar popup. 0.4.11: its messages go
+/// to the host on their own channel (UserEvent::PopupMsg), never as chrome
+/// commands; 0.4.10 sent "popupSize" through the chrome's handler, which
+/// closes the popup for every command it does not know, so the popup closed
+/// the moment its page drew (Bitwarden: "opens and closes at once").
+/// Also: Chrome's popup is not a tab; WebView2 runs it as one, so
+/// chrome.tabs.query({active, currentWindow}) answered the popup itself.
+/// The shim answers with the page tab the user was on (matched by address),
+/// and tabs.getCurrent() gives undefined as in Chrome's popup.
 const EXT_POPUP_JS: &str = r#"(()=>{if(location.protocol!=='chrome-extension:')return;
+const A=__LEMON_ACTIVE__;
 const send=o=>{try{window.chrome.webview.postMessage(JSON.stringify(o))}catch(e){}};
-addEventListener('keydown',e=>{if(e.key==='Escape')send({cmd:'closePopup'})},true);
-window.close=()=>send({cmd:'closePopup'});
+const t0=performance.now();
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented)send({cmd:'closePopup',why:'esc'})});
+window.close=()=>send({cmd:'closePopup',why:'window.close'});
 let last='';const size=()=>{const d=document.documentElement,b=document.body;if(!b)return;
-const w=Math.ceil(Math.max(b.scrollWidth,d.scrollWidth,b.offsetWidth)),h=Math.ceil(Math.max(b.scrollHeight,d.scrollHeight,b.offsetHeight));
-const k=w+'x'+h;if(k!==last&&w>0&&h>0){last=k;send({cmd:'popupSize',w,h})}};
-addEventListener('DOMContentLoaded',()=>{size();try{new ResizeObserver(size).observe(document.body)}catch(e){}});
-addEventListener('load',size);let t=0;
-addEventListener('blur',()=>{clearTimeout(t);t=setTimeout(()=>{if(!document.hasFocus())send({cmd:'closePopup'})},250)});
-addEventListener('focus',()=>clearTimeout(t));})()"#;
+const w=Math.ceil(Math.max(b.scrollWidth,d.scrollWidth,b.offsetWidth,b.getBoundingClientRect().width)),h=Math.ceil(Math.max(b.scrollHeight,d.scrollHeight,b.offsetHeight,b.getBoundingClientRect().height));
+const k=w+'x'+h;if(k!==last&&w>8&&h>8){last=k;send({cmd:'popupSize',w,h})}};
+addEventListener('DOMContentLoaded',()=>{send({cmd:'popupReady',ms:Math.round(performance.now()-t0)});size();try{const r=new ResizeObserver(()=>requestAnimationFrame(size));r.observe(document.body);r.observe(document.documentElement)}catch(e){}});
+addEventListener('load',size);let bt=0;
+addEventListener('blur',()=>{clearTimeout(bt);bt=setTimeout(()=>{if(!document.hasFocus())send({cmd:'popupBlur'})},200)});
+addEventListener('focus',()=>clearTimeout(bt));
+try{const c=window.chrome,T=c&&c.tabs;if(T&&T.query&&A&&A.url){
+ const oq=T.query.bind(T),og=T.getCurrent&&T.getCurrent.bind(T);
+ const all=()=>new Promise(r=>{try{const x=oq({},v=>r(v||[]));if(x&&x.then)x.then(r,()=>r([]))}catch(e){r([])}});
+ const me=new Promise(r=>{try{if(!og)return r(undefined);const x=og(t=>r(t&&t.id));if(x&&x.then)x.then(t=>r(t&&t.id),()=>r(undefined))}catch(e){r(undefined)}});
+ const wantsActive=q=>q&&q.active===true&&!('url' in q)&&!('index' in q)&&!('windowId' in q&&q.windowId>=0);
+ const pick=async q=>{const [l,m]=await Promise.all([all(),me]);const o=l.filter(t=>t.id!==m&&!/^chrome-extension:/.test(t.url||t.pendingUrl||''));
+  let f=o.filter(t=>(t.url||t.pendingUrl)===A.url);if(!f.length)f=o.filter(t=>t.active);if(!f.length)return null;
+  return [Object.assign({},f[0],{active:true,highlighted:true,selected:true})]};
+ T.query=function(q,cb){const p=(async()=>{if(wantsActive(q)){const r=await pick(q);if(r)return r}return new Promise((res,rej)=>{try{const x=oq(q,v=>res(v));if(x&&x.then)x.then(res,rej)}catch(e){rej(e)}})})();
+  if(typeof cb==='function'){p.then(v=>cb(v),()=>cb([]));return}return p};
+ if(og)T.getCurrent=function(cb){if(typeof cb==='function'){setTimeout(()=>cb(undefined),0);return}return Promise.resolve(undefined)};
+}}catch(e){}
+})()"#;
 
 #[derive(Debug)]
 enum UserEvent {
@@ -519,6 +542,8 @@ enum UserEvent {
     Procs(Vec<(u32, bool, Vec<String>)>),
     ExtAdded(Result<(String, String), String>, String),
     ExtList(Vec<(String, String, bool)>),
+    /// 0.4.11: a message from an extension's toolbar popup (its own channel)
+    PopupMsg(String),
     /// 0.4.10: Chrome Web Store install worker (download, unpack)
     Ext(webstore::Ev),
     /// 0.4.10: the engine started a .crx download in a tab: (tab, uri, mime)
@@ -702,6 +727,21 @@ struct App {
     popup: Option<WebView>,
     /// 0.4.10: extension popup's right edge and top (logical px)
     popup_at: (f64, f64),
+    /// 0.4.11: which extension, opened when, its last size (logical px)
+    popup_id: String,
+    popup_since: Instant,
+    popup_size: (f64, f64),
+    /// 0.4.11: the last time a popup was closed and for whom (a second
+    /// click on its button closes it instead of opening it again)
+    popup_closed: (String, Instant),
+    /// 0.4.11: floating panels drawn by the chrome page above the pages
+    /// (logical px rects); empty = none
+    float_rects: Vec<(f64, f64, f64, f64)>,
+    /// the chrome view is raised above the pages and clipped to a region
+    float_raised: bool,
+    /// open/close animation of a floating panel: the region follows the
+    /// panel's scale (start, from, ms)
+    float_anim: Option<(Instant, (f64, f64, f64, f64), u64)>,
     extensions: Vec<crx::ExtInfo>,
     store: telemetry::Store,
     #[cfg(windows)]
@@ -1500,6 +1540,13 @@ fn main() {
         overlay: false,
         popup: None,
         popup_at: (0.0, 0.0),
+        popup_id: String::new(),
+        popup_since: Instant::now(),
+        popup_size: (380.0, 520.0),
+        popup_closed: (String::new(), Instant::now()),
+        float_rects: Vec::new(),
+        float_raised: false,
+        float_anim: None,
         extensions: crx::load_registry(),
         store: telemetry::Store { samples: vec![] },
         #[cfg(windows)]
@@ -1684,6 +1731,10 @@ fn main() {
     }
     app.layout();
     app.sync_extensions();
+    // 0.4.11: extension updates (only the first window of a profile)
+    if !secondary {
+        app.later("ext_update", 90_000);
+    }
     if !app.recovering {
         app.auto_update_check();
     }
@@ -1919,6 +1970,21 @@ impl App {
         if what.starts_with("tags_") {
             self.tags_on_later(what);
         }
+        if what == "float_tick" {
+            if let Some((t0, _, ms)) = self.float_anim {
+                if t0.elapsed().as_millis() as u64 >= ms {
+                    self.float_anim = None;
+                }
+                self.apply_float();
+            }
+        }
+        // 0.4.11: extension updates once a day (first look 90 s after start)
+        if what == "ext_update" {
+            if self.settings.ext_auto_update && self.ext_engine && now_ms().saturating_sub(self.settings.ext_update_at) > 20 * 3600 * 1000 {
+                self.ext_check_updates(false);
+            }
+            self.later("ext_update", 6 * 3600 * 1000);
+        }
         if what == "wintabs" {
             self.wintabs_write();
         }
@@ -2112,10 +2178,11 @@ impl App {
                 }
             }
         }
-        if let Some(p) = &self.popup {
-            let (x, y, w, _) = self.content_area();
-            let _ = p.set_bounds(rect((x + w - 396.0).max(x), y + 6.0, 380.0, 560.0));
+        if self.popup.is_some() {
+            let (w, h) = self.popup_size;
+            self.place_ext_popup(w, h);
         }
+        self.apply_float();
     }
 
     // ---------------------------------------------------------------- tabs
@@ -3032,14 +3099,21 @@ impl App {
     }
 
     fn close_popup(&mut self) {
-        self.popup = None;
+        self.close_popup_why("chrome");
+    }
+
+    fn close_popup_why(&mut self, why: &str) {
+        if self.popup.take().is_some() {
+            log(&format!("[ext] toolbar popup closed ({why}) after {} ms", self.popup_since.elapsed().as_millis()));
+            self.popup_closed = (self.popup_id.clone(), Instant::now());
+        }
     }
 
     /// The extension's toolbar popup (action.default_popup) in a small view
     /// under its button. WebView2 has no popup host of its own; the page
     /// runs like Chrome's popup in a tab context (window.close() and Esc
     /// close it, it sizes itself to its content up to 800 x 600 like Chrome,
-    /// and leaving it closes it).
+    /// and clicking outside closes it).
     fn open_ext_popup(&mut self, id: &str, anchor_x: Option<f64>) {
         let Some(e) = self.ext_by_id(id) else { return };
         if e.popup.is_empty() {
@@ -3050,19 +3124,30 @@ impl App {
             return;
         }
         let url = format!("chrome-extension://{}/{}", e.id, e.popup.trim_start_matches('/'));
-        if self.popup.take().is_some() {
-            return; // second click closes it
+        // a second click on the same button closes it (also when the click
+        // itself already closed it a moment ago)
+        if self.popup.is_some() && self.popup_id == id {
+            self.close_popup_why("button clicked again");
+            return;
         }
+        if self.popup.is_none() && self.popup_closed.0 == id && self.popup_closed.1.elapsed() < Duration::from_millis(250) {
+            return;
+        }
+        self.close_popup_why("another extension");
         let (x, y, w, _) = self.content_area();
         let right = anchor_x.map(|a| a.clamp(x + 200.0, x + w)).unwrap_or(x + w - 16.0);
         self.popup_at = (right, y + 4.0);
+        self.popup_size = (380.0, 520.0);
+        // the page tab the user is on, for the tabs.query shim
+        let active = self.tabs.get(self.active).map(|t| t.page_url.borrow().clone()).unwrap_or_default();
+        let active = if active.starts_with("http") { serde_json::json!({ "url": active }) } else { serde_json::Value::Null };
         let p = self.proxy.clone();
         let b = WebViewBuilder::new()
             .with_url(url)
             .with_bounds(rect((right - 380.0).max(x), y + 4.0, 380.0, 520.0))
-            .with_initialization_script(EXT_POPUP_JS)
+            .with_initialization_script(&EXT_POPUP_JS.replace("__LEMON_ACTIVE__", &active.to_string()))
             .with_ipc_handler(move |req| {
-                let _ = p.send_event(UserEvent::Ui(req.body().clone()));
+                let _ = p.send_event(UserEvent::PopupMsg(req.body().clone()));
             });
         #[cfg(windows)]
         let b = {
@@ -3070,23 +3155,173 @@ impl App {
             b.with_environment(self.env.clone())
         };
         self.popup = b.build_as_child(&self.window).ok();
+        self.popup_id = id.to_string();
+        self.popup_since = Instant::now();
         if let Some(v) = &self.popup {
+            #[cfg(windows)]
+            win::raise(v);
             let _ = v.focus();
+            log("[ext] toolbar popup opened");
+        } else {
+            log("[ext] toolbar popup: the engine could not create its view");
         }
-        log("[ext] toolbar popup opened");
+    }
+
+    /// 0.4.11: messages from the popup page itself. Only these four: the
+    /// popup cannot run chrome commands.
+    fn on_popup_msg(&mut self, msg: &str) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(msg) else { return };
+        if self.popup.is_none() {
+            return;
+        }
+        match v["cmd"].as_str().unwrap_or("") {
+            "float" => self.on_float(&v),
+            "popupReady" => {
+                log(&format!("[ext] toolbar popup page ready ({} ms after open)", self.popup_since.elapsed().as_millis()));
+                // the click that opened it may have taken the focus back
+                if let Some(p) = &self.popup {
+                    let _ = p.focus();
+                }
+            }
+            "closePopup" => {
+                let why = match v["why"].as_str() {
+                    Some("esc") => "Esc",
+                    Some("window.close") => "the extension closed it",
+                    _ => "popup",
+                };
+                self.close_popup_why(why);
+            }
+            "popupBlur" => {
+                // focus juggling while it opens is not a click outside
+                if self.popup_since.elapsed() < Duration::from_millis(700) {
+                    return;
+                }
+                // another program in front (Windows Hello, a file dialog):
+                // keep it; a click back in Lemon closes it
+                #[cfg(windows)]
+                if !win::lemon_in_front() {
+                    return;
+                }
+                self.close_popup_why("clicked outside");
+            }
+            _ => {}
+        }
     }
 
     fn size_ext_popup(&mut self, w: f64, h: f64) {
-        let Some(v) = &self.popup else { return };
-        if w < 1.0 || h < 1.0 {
+        if self.popup.is_none() || w < 1.0 || h < 1.0 {
             return;
         }
+        self.popup_size = (w, h);
+        self.place_ext_popup(w, h);
+    }
+
+    fn place_ext_popup(&self, w: f64, h: f64) {
+        let Some(v) = &self.popup else { return };
         let (x, y, cw, ch) = self.content_area();
         let w = w.clamp(160.0, 800.0).min(cw);
         let h = h.clamp(60.0, 600.0).min(ch - 8.0);
         let (right, top) = self.popup_at;
         let left = (right - w).max(x).min(x + cw - w);
         let _ = v.set_bounds(rect(left, top.max(y), w, h));
+    }
+
+    /// 0.4.11: floating panels (Downloads, Settings, the extension dialog).
+    /// The chrome page draws them; while one floats, the chrome view goes
+    /// above the pages, clipped (SetWindowRgn) to the toolbar plus the
+    /// panels, so the pages around them stay visible and take clicks. No
+    /// extra WebView. With no float, or with a full-window panel, the chrome
+    /// goes back under the pages, unclipped.
+    fn apply_float(&mut self) {
+        let want = !self.float_rects.is_empty() && !self.overlay;
+        #[cfg(windows)]
+        {
+            if want {
+                let (w, h) = self.logical_size();
+                let (cx, cy, cw, ch) = self.content_area();
+                // mid-animation: the rect between where it started and the
+                // target, on the same ease-out curve as the chrome's CSS
+                let mut rects = self.float_rects.clone();
+                if let Some((t0, from, ms)) = self.float_anim {
+                    let t = (t0.elapsed().as_millis() as f64 / ms.max(1) as f64).min(1.0);
+                    let e = 1.0 - (1.0 - t).powi(3);
+                    let to = rects[0];
+                    let l = |a: f64, b: f64| a + (b - a) * e;
+                    rects[0] = (l(from.0, to.0), l(from.1, to.1), l(from.2, to.2), l(from.3, to.3));
+                }
+                win::set_region(&self.ui, Some((w, h, (cx, cy, cw, ch), &rects)), self.window.scale_factor());
+                // every time: a page view made since then sits on top
+                win::raise(&self.ui);
+                // what must stay above the chrome
+                for v in [self.popup.as_ref(), self.menu.as_ref().filter(|_| self.menu_open), self.omni.as_ref()].into_iter().flatten() {
+                    win::raise(v);
+                }
+            } else if self.float_raised {
+                win::set_region(&self.ui, None, self.window.scale_factor());
+                win::lower(&self.ui);
+            }
+        }
+        self.float_raised = want;
+    }
+
+    /// 0.4.11: extension shortcuts follow the installed extensions; pages
+    /// get the new list of keys to pass on
+    fn sync_ext_keys(&self) {
+        let fa = self.ui_fa();
+        let list: Vec<(String, String, String)> = self
+            .extensions
+            .iter()
+            .filter(|e| e.enabled && !e.popup.is_empty())
+            .map(|e| {
+                let label = if fa { format!("{}: باز کردن پنجرهٔ افزونه", e.name) } else { format!("{}: open the extension", e.name) };
+                (format!("ext:{}", e.id), label, crx::action_key(&e.folder))
+            })
+            .collect();
+        if keys::set_ext_actions(list) {
+            let js = format!("window.__lemonKeys={}", keys::page_json(&self.settings.hotkeys));
+            for t in &self.tabs {
+                if let Some(v) = &t.view {
+                    #[cfg(windows)]
+                    win::add_doc_script(v, &js);
+                    let _ = v.evaluate_script(&js);
+                }
+            }
+        }
+    }
+
+    fn on_float(&mut self, v: &serde_json::Value) {
+        let mut rects = vec![];
+        if let Some(a) = v["rects"].as_array() {
+            for r in a.iter().take(4) {
+                let f = |i: usize| r.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0);
+                let (x, y, w, h) = (f(0), f(1), f(2), f(3));
+                if w >= 8.0 && h >= 8.0 && x.is_finite() && y.is_finite() {
+                    rects.push((x, y, w.min(10000.0), h.min(10000.0)));
+                }
+            }
+        }
+        let was = !self.float_rects.is_empty();
+        self.float_anim = None;
+        if let (Some(a), false) = (v["anim"].as_object(), rects.is_empty()) {
+            let f = |i: usize| a.get("from").and_then(|x| x.get(i)).and_then(|x| x.as_f64()).unwrap_or(0.0);
+            let ms = a.get("ms").and_then(|x| x.as_u64()).unwrap_or(0).clamp(0, 600);
+            if ms > 0 && f(2) >= 1.0 && f(3) >= 1.0 {
+                self.float_anim = Some((Instant::now(), (f(0), f(1), f(2), f(3)), ms));
+                // ~120 region updates a second for the animation's length
+                let p = self.proxy.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..(ms / 8 + 2) {
+                        std::thread::sleep(Duration::from_millis(8));
+                        let _ = p.send_event(UserEvent::Later("float_tick"));
+                    }
+                });
+            }
+        }
+        self.float_rects = rects;
+        if was != !self.float_rects.is_empty() {
+            log(&format!("[float] {} {}", v["name"].as_str().unwrap_or("panel"), if self.float_rects.is_empty() { "closed" } else { "floating" }));
+        }
+        self.apply_float();
     }
 
     // -------------------------------------------------------------- events
@@ -3132,6 +3367,7 @@ impl App {
             UserEvent::Storage(v) => self.on_storage_event(v),
             UserEvent::CacheMeasured(b, before) => self.on_cache_measured(b, before),
             UserEvent::Ui(msg) => self.on_ui(&msg),
+            UserEvent::PopupMsg(msg) => self.on_popup_msg(&msg),
             UserEvent::Content(id, msg) => self.on_content(id, &msg),
             UserEvent::Title(id, title) => {
                 if let Some(i) = self.index_of(id) {
@@ -3261,6 +3497,7 @@ impl App {
             UserEvent::Diag(id, code, url, info) => self.diag.ev(id, code, &url, &info),
             UserEvent::Procs(p) => self.on_procs(p),
             UserEvent::Dropped(paths) => self.install_paths(paths),
+            UserEvent::Ext(webstore::Ev::Updates(manual, res)) => self.on_ext_updates(manual, res),
             UserEvent::Ext(e) => self.on_ext_ev(e),
             UserEvent::CrxSeen(tab, uri, mime) => self.on_crx_seen(tab, uri, mime),
             UserEvent::ExtAdded(res, folder) => {
@@ -3465,7 +3702,7 @@ impl App {
         let cmd = v["cmd"].as_str().unwrap_or("");
         // 0.4.9: the hang report names the chrome command being handled
         forensics::set_detail(cmd);
-        if !matches!(cmd, "ready" | "settings" | "extPopup" | "monitor" | "stats" | "chromeH") {
+        if !matches!(cmd, "ready" | "settings" | "extPopup" | "monitor" | "stats" | "chromeH" | "float" | "extMenu" | "menuClose") {
             self.close_popup();
         }
         if !matches!(cmd, "ready" | "stats" | "chromeH" | "tabMenu" | "menuClose" | "tabAct") {
@@ -3563,7 +3800,10 @@ impl App {
                     self.refresh_extensions();
                 }
                 self.layout();
-                if !self.overlay {
+                if v["float"].as_bool() == Some(true) {
+                    // 0.4.11: a floating panel keeps the keyboard (its search box)
+                    let _ = self.ui.focus();
+                } else if !self.overlay {
                     if let Some(Some(v)) = self.tabs.get(self.active).map(|t| t.view.as_ref()) {
                         let _ = v.focus();
                     }
@@ -3607,7 +3847,7 @@ impl App {
             "openStore" => {
                 self.open_tab("https://chromewebstore.google.com/category/extensions".into(), true);
             }
-            "closePopup" => self.close_popup(),
+            "closePopup" => self.close_popup_why("chrome"),
             "extOptions" => {
                 let url = v["id"]
                     .as_str()
@@ -3974,6 +4214,7 @@ impl App {
 
     fn push_state(&self) {
         self.fs_sync();
+        self.sync_ext_keys();
         self.wintabs_soon();
         let split_idx = self.split.and_then(|id| self.index_of(id));
         let tabs: Vec<_> = self
@@ -4074,6 +4315,10 @@ impl App {
                 !self.adblock_on.popup_allow.borrow().contains(&blocker::site_key(&t.page_url.borrow()))
             }),
             "extensions": self.extensions,
+            // 0.4.11: per extension: side panel page, popup shortcut
+            "ext_more": self.extensions.iter().map(|e| (e.id.clone(), serde_json::json!({
+                "side": !crx::side_panel_cached(&e.folder).is_empty(),
+            }))).collect::<serde_json::Map<String, serde_json::Value>>(),
             "idm_found": idm_path().is_some(),
             "bridge": {
                 "port": self.bridge_port,
@@ -5145,6 +5390,12 @@ impl App {
             let _ = app.ui.evaluate_script(js);
         };
         let active = self.active_id().unwrap_or(0);
+        // 0.4.11: an extension's shortcut opens its toolbar popup
+        if let Some(id) = name.strip_prefix("ext:") {
+            let id = serde_json::Value::String(id.to_string());
+            let _ = self.ui.evaluate_script(&format!("window.__extOpen&&window.__extOpen({id})"));
+            return;
+        }
         match name {
             "new_tab" => self.on_ui(r#"{"cmd":"newTab"}"#),
             "close_tab" => self.close(self.active),
@@ -5184,6 +5435,7 @@ impl App {
             "fullscreen" => self.toggle_fullscreen(),
             "monitor" => ui(self, "window.__open('monitor')"),
             "settings" => ui(self, "window.__open('settings')"),
+            "float_panel" => ui(self, "window.__fltToggle&&window.__fltToggle()"),
             other => self.run_action_v43(other),
         }
     }
@@ -5390,6 +5642,15 @@ impl App {
                 }
             }
             "tabMenu" => self.show_menu(v),
+            // 0.4.11: the same small menu view for an extension's button
+            "extMenu" => self.show_menu(v),
+            "extAct" => {
+                self.hide_menu();
+                let id = v["id"].as_str().unwrap_or("").to_string();
+                let act = v["act"].as_str().unwrap_or("").to_string();
+                self.ext_menu_act(&id, &act);
+            }
+            "extUpdates" => self.ext_check_updates(true),
             "menuClose" => {
                 if v["seq"].as_u64() == Some(self.menu_seq) && self.menu_open {
                     self.hide_menu();
@@ -5400,6 +5661,12 @@ impl App {
                         }
                     }
                 }
+            }
+            "tabAct" if v["act"].as_str().is_some_and(|a| a.starts_with("ext_")) => {
+                self.hide_menu();
+                let id = v["id"].as_str().unwrap_or("").to_string();
+                let act = v["act"].as_str().unwrap_or("").to_string();
+                self.ext_menu_act(&id, &act);
             }
             "tabAct" => {
                 self.hide_menu();
@@ -5749,6 +6016,65 @@ mod win {
                 let rgn = CreateRoundRectRgn(0, 0, pw + 1, ph + 1, d, d);
                 SetWindowRgn(hwnd, Some(rgn), true);
             }
+        }
+    }
+
+    /// 0.4.11: clip a view (its container window) to the chrome area
+    /// outside `content` plus the floating panel rects; None removes the
+    /// clip. All in logical px of the window; the region is in physical px.
+    pub fn set_region(view: &WebView, clip: Option<(f64, f64, (f64, f64, f64, f64), &[(f64, f64, f64, f64)])>, scale: f64) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF, RGN_OR};
+        unsafe {
+            let mut hwnd = HWND::default();
+            if view.controller().ParentWindow(&mut hwnd).is_err() {
+                return;
+            }
+            let Some((w, h, (cx, cy, cw, ch), rects)) = clip else {
+                SetWindowRgn(hwnd, None, true);
+                return;
+            };
+            let px = |v: f64| (v * scale).round() as i32;
+            let rgn = CreateRectRgn(0, 0, px(w), px(h));
+            let content = CreateRectRgn(px(cx), px(cy), px(cx + cw), px(cy + ch));
+            CombineRgn(Some(rgn), Some(rgn), Some(content), RGN_DIFF);
+            let _ = DeleteObject(content.into());
+            for &(x, y, rw, rh) in rects {
+                let d = px(36.0);
+                let r = CreateRoundRectRgn(px(x), px(y), px(x + rw) + 1, px(y + rh) + 1, d, d);
+                CombineRgn(Some(rgn), Some(rgn), Some(r), RGN_OR);
+                let _ = DeleteObject(r.into());
+            }
+            // the system owns the region from here
+            SetWindowRgn(hwnd, Some(rgn), true);
+        }
+    }
+
+    /// 0.4.11: put a view under its sibling views again
+    pub fn lower(view: &WebView) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE};
+        unsafe {
+            let mut h = HWND::default();
+            if view.controller().ParentWindow(&mut h).is_ok() {
+                let _ = SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
+
+    /// 0.4.11: the window in front belongs to this process (or the engine's
+    /// child processes draw into ours); false when another program is in
+    /// front (a Windows Hello prompt, Explorer, another app)
+    pub fn lemon_in_front() -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() {
+                return true;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(fg, Some(&mut pid));
+            pid == std::process::id()
         }
     }
 

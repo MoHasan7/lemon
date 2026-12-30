@@ -155,13 +155,13 @@ pub fn analyze(m: &serde_json::Value) -> Report {
         }
     }
     if m.get("side_panel").is_some() || has("sidePanel") {
-        w.push(pair("Its side panel cannot be shown: the engine has no side panel (its toolbar popup works).", "پنل کناری آن نمایش داده نمی‌شود: موتور پنل کناری ندارد (پنجرهٔ کوچک دکمهٔ نوار ابزار کار می‌کند)."));
+        w.push(pair("Its side panel cannot be shown as a side panel: Lemon can open its page in a tab (right-click its toolbar button); its toolbar popup works.", "پنل کناری آن به‌صورت پنل کناری نمایش داده نمی‌شود: لیمو می‌تواند صفحه‌اش را در یک زبانه باز کند (راست‌کلیک روی دکمه‌اش)؛ پنجرهٔ کوچک دکمهٔ نوار ابزار کار می‌کند."));
     }
-    if m["commands"].as_object().is_some_and(|c| !c.is_empty()) {
-        w.push(pair("Its keyboard shortcuts don't work in Lemon (the engine passes them to no one).", "میان‌برهای صفحه‌کلید آن در لیمو کار نمی‌کنند."));
+    if m["commands"].as_object().is_some_and(|c| c.keys().any(|k| k != "_execute_action" && k != "_execute_browser_action")) {
+        w.push(pair("Only its \"open the popup\" shortcut works (Settings › Keyboard shortcuts); its other keyboard commands do not (the engine passes them to no one).", "فقط میان‌بر «باز کردن پنجرهٔ افزونه» کار می‌کند (تنظیمات › میان‌برها)؛ دیگر فرمان‌های صفحه‌کلید آن کار نمی‌کنند."));
     }
     if has("contextMenus") {
-        w.push(pair("Its right-click menu entries may not appear (Lemon draws its own menus).", "گزینه‌های منوی راست‌کلیک آن شاید نمایش داده نشوند (لیمو منوی خودش را دارد)."));
+        w.push(pair("Its right-click menu entries come from the engine's own page menu (Lemon keeps it) and may not appear in every place.", "گزینه‌های منوی راست‌کلیک آن از منوی خود موتور می‌آیند (لیمو آن را نگه می‌دارد) و شاید همه‌جا دیده نشوند."));
     }
     if has_opt("nativeMessaging") {
         w.push(pair("Features that talk to a desktop program (for example unlocking with Windows Hello / biometrics) may not work.", "قابلیت‌هایی که با برنامهٔ دسکتاپ کار می‌کنند (مثل باز کردن قفل با Windows Hello / اثر انگشت) شاید کار نکنند."));
@@ -214,6 +214,131 @@ pub enum Ev {
     Progress(String, u64, u64),
     /// (id, unpacked or error)
     Unpacked(String, Result<crate::crx::Unpacked, String>),
+    /// 0.4.11: Google's update service answered (manual check?, result)
+    Updates(bool, Result<Vec<Avail>, String>),
+}
+
+/// 0.4.11: a newer version the update service offers
+#[derive(Debug, Clone)]
+pub struct Avail {
+    pub id: String,
+    pub version: String,
+    pub codebase: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+/// "1.10.2" > "1.9.9": dotted numbers compared part by part
+pub fn newer(a: &str, b: &str) -> bool {
+    let p = |s: &str| s.split('.').map(|x| x.trim().parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    let (x, y) = (p(a), p(b));
+    for i in 0..x.len().max(y.len()) {
+        let (u, v) = (x.get(i).copied().unwrap_or(0), y.get(i).copied().unwrap_or(0));
+        if u != v {
+            return u > v;
+        }
+    }
+    false
+}
+
+fn xml_attr(tag: &str, name: &str) -> String {
+    let k = format!(" {name}=\"");
+    tag.find(&k)
+        .and_then(|i| tag[i + k.len()..].split('"').next())
+        .map(|v| v.replace("&amp;", "&"))
+        .unwrap_or_default()
+}
+
+/// The gupdate XML of the update service: one <app appid=..> with an
+/// <updatecheck status="ok" codebase=.. version=.. hash_sha256=..> per
+/// extension that has a newer version ("noupdate" otherwise).
+pub fn parse_updates(xml: &str) -> Vec<Avail> {
+    let mut out = vec![];
+    for app in xml.split("<app ").skip(1) {
+        let head = app.split('>').next().unwrap_or("");
+        let id = xml_attr(&format!(" {head}"), "appid");
+        let Some(i) = app.find("<updatecheck ") else { continue };
+        let tag = app[i..].split('>').next().unwrap_or("");
+        if xml_attr(tag, "status") != "ok" || !valid_id(&id) {
+            continue;
+        }
+        let codebase = xml_attr(tag, "codebase");
+        if !codebase.starts_with("https://") {
+            continue;
+        }
+        out.push(Avail {
+            id,
+            version: xml_attr(tag, "version"),
+            codebase,
+            sha256: xml_attr(tag, "hash_sha256").to_ascii_lowercase(),
+            size: xml_attr(tag, "size").parse().unwrap_or(0),
+        });
+    }
+    out
+}
+
+/// 0.4.11: ask Google's update service (through the proxy bridge, like the
+/// store download) whether these (id, installed version) have updates.
+pub fn check_updates(list: Vec<(String, String)>, manual: bool, bridge_port: u16, proxy: EventLoopProxy<UserEvent>) {
+    let _ = std::thread::Builder::new().name("lemon-extupd".into()).spawn(move || {
+        let mut found = vec![];
+        let mut err = None;
+        for chunk in list.chunks(20) {
+            let mut url = format!(
+                "https://clients2.google.com/service/update2/crx?response=updatecheck&prodversion={}&acceptformat=crx3",
+                runtime_version()
+            );
+            for (id, v) in chunk {
+                url.push_str(&format!("&x=id%3D{id}%26v%3D{v}%26uc"));
+            }
+            match agent(bridge_port).get(&url).call() {
+                Ok(mut r) => match r.body_mut().with_config().limit(1_048_576).read_to_string() {
+                    Ok(t) => found.extend(parse_updates(&t).into_iter().filter(|a| chunk.iter().any(|(id, v)| *id == a.id && newer(&a.version, v)))),
+                    Err(e) => err = Some(format!("update check failed: {e}")),
+                },
+                Err(e) => err = Some(format!("update check failed: {e}")),
+            }
+        }
+        let res = match (err, found.is_empty()) {
+            (Some(e), true) => Err(e),
+            _ => Ok(found),
+        };
+        let _ = proxy.send_event(UserEvent::Ext(Ev::Updates(manual, res)));
+    });
+}
+
+/// 0.4.11: download an update, check its SHA-256 against the update
+/// service's answer and the CRX3 signatures (the store's included), unpack
+/// it into a new folder; the window thread loads it (same id: the engine
+/// keeps the newer one).
+pub fn start_update(a: Avail, bridge_port: u16, proxy: EventLoopProxy<UserEvent>) {
+    let _ = std::thread::Builder::new().name("lemon-extupd".into()).spawn(move || {
+        use sha2::{Digest, Sha256};
+        let t = std::time::Instant::now();
+        let p = proxy.clone();
+        let id2 = a.id.clone();
+        if a.size > MAX_CRX {
+            let _ = proxy.send_event(UserEvent::Ext(Ev::Unpacked(a.id, Err(format!("the package is too big ({} MB)", a.size / 1_048_576)))));
+            return;
+        }
+        let res = fetch(&a.codebase, bridge_port, &|got, total| {
+            let _ = p.send_event(UserEvent::Ext(Ev::Progress(id2.clone(), got, total)));
+        })
+        .and_then(|bytes| {
+            let h: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+            if !a.sha256.is_empty() && h != a.sha256 {
+                return Err("the package is not the one the update service announced (SHA-256 differs)".to_string());
+            }
+            crate::crx::unpack_bytes(&bytes, &a.id, Some(&a.id))
+        });
+        crate::log(&format!(
+            "[ext] update to {} downloaded in {} ms: {}",
+            a.version,
+            t.elapsed().as_millis(),
+            match &res { Ok(u) => format!("SHA-256 ok, {}", u.signed), Err(e) => format!("not installed: {}", no_ids(e)) }
+        ));
+        let _ = proxy.send_event(UserEvent::Ext(Ev::Unpacked(a.id, res)));
+    });
 }
 
 pub fn crx_url(id: &str) -> String {
@@ -300,7 +425,7 @@ pub fn start_install(id: String, url: Option<String>, bridge_port: u16, proxy: E
                 if from_store { "store" } else { "web" },
                 size as f64 / 1_048_576.0,
                 t.elapsed().as_millis(),
-                match &u { Ok(u) => format!("CRX{} ok (id matches), unpacked version {}", u.crx, u.version), Err(e) => format!("not installed: {}", no_ids(e)) }
+                match &u { Ok(u) => format!("CRX{} ok (id matches{}), unpacked version {}", u.crx, if u.signed.is_empty() { String::new() } else { format!(", {}", u.signed) }, u.version), Err(e) => format!("not installed: {}", no_ids(e)) }
             ));
             u
         });
@@ -337,7 +462,19 @@ mod tests {
         assert!(r.blocked.is_none());
         assert!(r.popup);
         assert!(r.perms.iter().any(|p| p.0.contains("all websites")));
-        assert!(r.warnings.len() >= 4, "{:?}", r.warnings);
+        assert!(r.warnings.len() >= 3, "{:?}", r.warnings);
+    }
+
+    #[test]
+    fn update_xml() {
+        let x = r#"<?xml version="1.0"?><gupdate xmlns="http://www.google.com/update2/response" protocol="2.0"><app appid="nngceckbapebfimnlniiiahkandclblb" cohort="1::" status="ok"><updatecheck _esbAllowlist="true" codebase="https://clients2.googleusercontent.com/crx/blobs/AV/NNGC_2026_11_3_0.crx" fp="1.f6" hash_sha256="F6AF04" protected="0" size="34954849" status="ok" version="2026.11.3"/></app><app appid="cjpalhdlnbpafiamejdnhcphjbkeiagm" status="ok"><updatecheck status="noupdate"/></app></gupdate>"#;
+        let a = parse_updates(x);
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].id, "nngceckbapebfimnlniiiahkandclblb");
+        assert_eq!(a[0].version, "2026.11.3");
+        assert_eq!(a[0].sha256, "f6af04");
+        assert_eq!(a[0].size, 34954849);
+        assert!(newer("2026.11.3", "2026.1.0") && !newer("1.0", "1.0.0") && newer("1.10", "1.9.9"));
     }
 
     #[test]
