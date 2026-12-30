@@ -26,6 +26,8 @@
 mod blocker;
 mod browse;
 mod crx;
+mod webstore;
+mod extui;
 mod diag;
 mod forensics;
 mod keys;
@@ -474,6 +476,19 @@ const fsubmit = HTMLFormElement.prototype.submit;
 HTMLFormElement.prototype.submit = mask(function () { try { if (newWin(this) && Date.now() - last.t > 1200) { const u = new URL(this.action || location.href, location.href); if (httpish(u) && !mine(u.hostname)) { report(u.href, 'form sent to another site'); return; } } } catch (e) {} return fsubmit.call(this); }, fsubmit);
 })();"#;
 
+/// 0.4.10: inside an extension's toolbar popup
+const EXT_POPUP_JS: &str = r#"(()=>{if(location.protocol!=='chrome-extension:')return;
+const send=o=>{try{window.chrome.webview.postMessage(JSON.stringify(o))}catch(e){}};
+addEventListener('keydown',e=>{if(e.key==='Escape')send({cmd:'closePopup'})},true);
+window.close=()=>send({cmd:'closePopup'});
+let last='';const size=()=>{const d=document.documentElement,b=document.body;if(!b)return;
+const w=Math.ceil(Math.max(b.scrollWidth,d.scrollWidth,b.offsetWidth)),h=Math.ceil(Math.max(b.scrollHeight,d.scrollHeight,b.offsetHeight));
+const k=w+'x'+h;if(k!==last&&w>0&&h>0){last=k;send({cmd:'popupSize',w,h})}};
+addEventListener('DOMContentLoaded',()=>{size();try{new ResizeObserver(size).observe(document.body)}catch(e){}});
+addEventListener('load',size);let t=0;
+addEventListener('blur',()=>{clearTimeout(t);t=setTimeout(()=>{if(!document.hasFocus())send({cmd:'closePopup'})},250)});
+addEventListener('focus',()=>clearTimeout(t));})()"#;
+
 #[derive(Debug)]
 enum UserEvent {
     /// 0.4.5: commit level changed: (level, available, limit) bytes
@@ -504,6 +519,10 @@ enum UserEvent {
     Procs(Vec<(u32, bool, Vec<String>)>),
     ExtAdded(Result<(String, String), String>, String),
     ExtList(Vec<(String, String, bool)>),
+    /// 0.4.10: Chrome Web Store install worker (download, unpack)
+    Ext(webstore::Ev),
+    /// 0.4.10: the engine started a .crx download in a tab: (tab, uri, mime)
+    CrxSeen(u64, String, String),
     Dropped(Vec<PathBuf>),
     Toast(String),
     /// a page entered or left HTML full screen: (tab, on)
@@ -681,6 +700,8 @@ struct App {
     bridge_port: u16,
     overlay: bool,
     popup: Option<WebView>,
+    /// 0.4.10: extension popup's right edge and top (logical px)
+    popup_at: (f64, f64),
     extensions: Vec<crx::ExtInfo>,
     store: telemetry::Store,
     #[cfg(windows)]
@@ -779,6 +800,12 @@ struct App {
     last_hist_save: Instant,
     /// the Chromium switches the engine started with (for the report)
     engine_args: String,
+    /// 0.4.10: the engine was started with extensions on (attempt 0)
+    ext_engine: bool,
+    /// 0.4.10: store / .crx installs in progress, by extension id
+    ext_jobs: std::collections::HashMap<String, extui::ExtJob>,
+    /// 0.4.10: the install dialog shows this job
+    ext_ask: Option<String>,
     perf_run: Option<perf::Run>,
     /// address-bar suggestions: a small page drawn under the address bar
     omni: Option<WebView>,
@@ -1361,8 +1388,11 @@ fn main() {
             } else {
                 b.with_additional_browser_args(safe_args.clone())
             };
+            // 0.4.10: extensions are loaded by win::sync_extensions after the
+            // start (wry's extensions_path re-added every folder at each start,
+            // which switched disabled extensions back on)
             if attempt == 0 {
-                b.with_browser_extensions_enabled(true).with_extensions_path(crx::ext_dir())
+                b.with_browser_extensions_enabled(true)
             } else {
                 b
             }
@@ -1469,6 +1499,7 @@ fn main() {
         bridge_port,
         overlay: false,
         popup: None,
+        popup_at: (0.0, 0.0),
         extensions: crx::load_registry(),
         store: telemetry::Store { samples: vec![] },
         #[cfg(windows)]
@@ -1537,6 +1568,9 @@ fn main() {
         data_loaded: false,
         last_hist_save: Instant::now(),
         engine_args: String::new(),
+        ext_engine: false,
+        ext_jobs: std::collections::HashMap::new(),
+        ext_ask: None,
         perf_run: None,
         omni: None,
         omni_open: false,
@@ -1592,6 +1626,7 @@ fn main() {
     app.adblock_on.set_custom_all(&app.settings.custom_hide, &app.settings.custom_block, &app.settings.auto_block);
     *app.diag.engine.borrow_mut() = "loading the cached engine".into();
     app.engine_args = used.1.clone();
+    app.ext_engine = used.0 == 0;
     app.later("engine_wait", 2500);
     app.later("show", 3000);
 
@@ -1648,7 +1683,7 @@ fn main() {
         }
     }
     app.layout();
-    app.refresh_extensions();
+    app.sync_extensions();
     if !app.recovering {
         app.auto_update_check();
     }
@@ -2134,6 +2169,8 @@ impl App {
             Some(js) => builder.with_initialization_script_for_main_only(js, false),
             None => builder,
         };
+        // 0.4.10: Chrome Web Store installs go through Lemon (webstore.js)
+        let builder = if self.ext_engine { builder.with_initialization_script_for_main_only(webstore::script(), true) } else { builder };
         // 0.4.6: big zip exports streamed to disk on the listed sites (stream.js)
         let builder = match stream::script(&self.settings) {
             Some(js) => builder.with_initialization_script_for_main_only(js, true),
@@ -2951,6 +2988,22 @@ impl App {
         win::list_extensions(&self.ui, self.proxy.clone());
     }
 
+    /// 0.4.10: at start, make the engine match Lemon's list: add what it
+    /// lost (data folder moved), switch off what was off; then list.
+    fn sync_extensions(&mut self) {
+        if extui::fix_moved_folders(&mut self.extensions) {
+            crx::save_registry(&self.extensions);
+            log("[ext] extension folders followed the moved data folder");
+        }
+        #[cfg(windows)]
+        {
+            let want: Vec<(String, String, bool)> = self.extensions.iter().map(|e| (e.id.clone(), e.folder.clone(), e.enabled)).collect();
+            if self.ext_engine {
+                win::sync_extensions(&self.ui, want, self.proxy.clone());
+            }
+        }
+    }
+
     fn install_paths(&mut self, paths: Vec<PathBuf>) {
         for p in paths {
             let is_crx = p
@@ -2982,9 +3035,18 @@ impl App {
         self.popup = None;
     }
 
-    fn open_ext_popup(&mut self, id: &str) {
+    /// The extension's toolbar popup (action.default_popup) in a small view
+    /// under its button. WebView2 has no popup host of its own; the page
+    /// runs like Chrome's popup in a tab context (window.close() and Esc
+    /// close it, it sizes itself to its content up to 800 x 600 like Chrome,
+    /// and leaving it closes it).
+    fn open_ext_popup(&mut self, id: &str, anchor_x: Option<f64>) {
         let Some(e) = self.ext_by_id(id) else { return };
         if e.popup.is_empty() {
+            return;
+        }
+        if !e.enabled {
+            self.toast(if self.ui_fa() { "این افزونه خاموش است" } else { "This extension is off" });
             return;
         }
         let url = format!("chrome-extension://{}/{}", e.id, e.popup.trim_start_matches('/'));
@@ -2992,13 +3054,13 @@ impl App {
             return; // second click closes it
         }
         let (x, y, w, _) = self.content_area();
+        let right = anchor_x.map(|a| a.clamp(x + 200.0, x + w)).unwrap_or(x + w - 16.0);
+        self.popup_at = (right, y + 4.0);
         let p = self.proxy.clone();
         let b = WebViewBuilder::new()
             .with_url(url)
-            .with_bounds(rect((x + w - 396.0).max(x), y + 6.0, 380.0, 560.0))
-            .with_initialization_script(
-                "addEventListener('keydown',e=>{if(e.key==='Escape')window.ipc.postMessage('{\"cmd\":\"closePopup\"}')},true)",
-            )
+            .with_bounds(rect((right - 380.0).max(x), y + 4.0, 380.0, 520.0))
+            .with_initialization_script(EXT_POPUP_JS)
             .with_ipc_handler(move |req| {
                 let _ = p.send_event(UserEvent::Ui(req.body().clone()));
             });
@@ -3011,6 +3073,20 @@ impl App {
         if let Some(v) = &self.popup {
             let _ = v.focus();
         }
+        log("[ext] toolbar popup opened");
+    }
+
+    fn size_ext_popup(&mut self, w: f64, h: f64) {
+        let Some(v) = &self.popup else { return };
+        if w < 1.0 || h < 1.0 {
+            return;
+        }
+        let (x, y, cw, ch) = self.content_area();
+        let w = w.clamp(160.0, 800.0).min(cw);
+        let h = h.clamp(60.0, 600.0).min(ch - 8.0);
+        let (right, top) = self.popup_at;
+        let left = (right - w).max(x).min(x + cw - w);
+        let _ = v.set_bounds(rect(left, top.max(y), w, h));
     }
 
     // -------------------------------------------------------------- events
@@ -3185,24 +3261,42 @@ impl App {
             UserEvent::Diag(id, code, url, info) => self.diag.ev(id, code, &url, &info),
             UserEvent::Procs(p) => self.on_procs(p),
             UserEvent::Dropped(paths) => self.install_paths(paths),
-            UserEvent::ExtAdded(res, folder) => match res {
-                Ok((id, name)) => {
-                    let (popup, options) = crx::manifest_pages(std::path::Path::new(&folder));
-                    self.extensions.retain(|e| e.id != id && e.folder != folder);
-                    self.extensions.push(crx::ExtInfo {
-                        id,
-                        name: name.clone(),
-                        folder,
-                        popup,
-                        options,
-                        enabled: true,
-                    });
-                    crx::save_registry(&self.extensions);
-                    self.toast(&format!("Installed {name}"));
-                    self.push_state();
-                }
-                Err(e) => self.toast(&format!("Could not install: {e}")),
-            },
+            UserEvent::Ext(e) => self.on_ext_ev(e),
+            UserEvent::CrxSeen(tab, uri, mime) => self.on_crx_seen(tab, uri, mime),
+            UserEvent::ExtAdded(res, folder) => {
+                let handled = self.ext_added_for_job(&folder, &res);
+                if !handled { match res {
+                    Ok((id, name)) => {
+                        let path = std::path::Path::new(&folder);
+                        let (popup, options) = crx::manifest_pages(path);
+                        let (version, icon, warnings) = crx::manifest_extras(path);
+                        let name = crx::display_name(path, &name);
+                        self.extensions.retain(|e| e.id != id && e.folder != folder);
+                        let n_warn = warnings.len();
+                        self.extensions.push(crx::ExtInfo {
+                            id,
+                            name: name.clone(),
+                            folder,
+                            popup,
+                            options,
+                            enabled: true,
+                            version,
+                            store: false,
+                            icon,
+                            warnings,
+                        });
+                        crx::save_registry(&self.extensions);
+                        log(&format!("[ext] extension added from a file or folder ({n_warn} warnings)"));
+                        self.toast(&format!("Installed {name}"));
+                        self.ext_push_store(true);
+                        self.push_state();
+                    }
+                    Err(e) => {
+                        log(&format!("[ext] the engine refused a dropped extension: {}", forensics::scrub(&e)));
+                        self.toast(&format!("Could not install: {e}"))
+                    }
+                } }
+            }
             UserEvent::ExtList(list) => {
                 // the engine is the truth for id, name and on/off; our
                 // registry adds the folder and the popup page
@@ -3221,11 +3315,15 @@ impl App {
                             }
                         }
                     }
-                    let (popup, options) = crx::manifest_pages(std::path::Path::new(&e.folder));
-                    out.push(crx::ExtInfo { id, name, enabled, popup, options, folder: e.folder });
+                    let path = std::path::Path::new(&e.folder);
+                    let (popup, options) = crx::manifest_pages(path);
+                    let (version, icon, warnings) = crx::manifest_extras(path);
+                    let name = if e.folder.is_empty() { name } else { crx::display_name(path, &name) };
+                    out.push(crx::ExtInfo { id, name, enabled, popup, options, folder: e.folder, version, store: e.store, icon, warnings });
                 }
                 self.extensions = out;
                 crx::save_registry(&self.extensions);
+                self.ext_push_store(false);
                 self.push_state();
             }
             UserEvent::Toast(t) => self.toast(&t),
@@ -3496,8 +3594,18 @@ impl App {
             "extPopup" => {
                 if let Some(id) = v["id"].as_str() {
                     let id = id.to_string();
-                    self.open_ext_popup(&id);
+                    self.open_ext_popup(&id, v["x"].as_f64());
                 }
+            }
+            "popupSize" => self.size_ext_popup(v["w"].as_f64().unwrap_or(0.0), v["h"].as_f64().unwrap_or(0.0)),
+            "extAsk" => self.ext_answer(v["ok"].as_bool().unwrap_or(false)),
+            "extStorePage" => {
+                if let Some(id) = v["id"].as_str().filter(|i| webstore::valid_id(i)) {
+                    self.open_tab(webstore::detail_url(id), true);
+                }
+            }
+            "openStore" => {
+                self.open_tab("https://chromewebstore.google.com/category/extensions".into(), true);
             }
             "closePopup" => self.close_popup(),
             "extOptions" => {
@@ -3518,17 +3626,9 @@ impl App {
             }
             "extRemove" => {
                 if let Some(id) = v["id"].as_str() {
-                    #[cfg(windows)]
-                    win::extension_action(&self.ui, id, None, self.proxy.clone());
-                    if let Some(e) = self.ext_by_id(id) {
-                        if !e.folder.is_empty() {
-                            let _ = std::fs::remove_dir_all(&e.folder);
-                        }
-                    }
                     let id = id.to_string();
-                    self.extensions.retain(|e| e.id != id);
-                    crx::save_registry(&self.extensions);
-                    self.push_state();
+                    self.remove_extension(&id);
+                    self.ext_push_store(true);
                 }
             }
             "settings" => self.patch_settings(&v["patch"]),
@@ -3584,6 +3684,8 @@ impl App {
         let Some(i) = self.index_of(id) else { return };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(msg) else { return };
         match v["t"].as_str().unwrap_or("") {
+            // 0.4.10: the Chrome Web Store page (webstore.js)
+            "cws" => self.on_cws(id, &v),
             // page asks for its cosmetic rules; we use the URL we track,
             // never one the page claims
             "cos" => {
@@ -5864,6 +5966,90 @@ mod win {
                     }
                 }
                 let _ = proxy.send_event(UserEvent::ExtList(out));
+                Ok(())
+            }));
+            let _ = profile.GetBrowserExtensions(&handler);
+        }
+    }
+
+    /// 0.4.10: at start: add Lemon's extensions the engine does not have
+    /// (data folder moved: the engine remembered the old path), switch off
+    /// the ones that were off, then list. (id, folder, enabled)
+    pub fn sync_extensions(ui: &WebView, want: Vec<(String, String, bool)>, proxy: EventLoopProxy<UserEvent>) {
+        let Some(profile) = profile(ui) else { return };
+        let ui_profile = profile.clone();
+        unsafe {
+            let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |_hr, list| {
+                let mut have: Vec<(String, ICoreWebView2BrowserExtension)> = vec![];
+                if let Some(list) = list {
+                    let mut n = 0u32;
+                    list.Count(&mut n)?;
+                    for i in 0..n {
+                        let Ok(e) = list.GetValueAtIndex(i) else { continue };
+                        have.push((pwstr(|p| e.Id(p)), e));
+                    }
+                }
+                let pending = std::rc::Rc::new(std::cell::Cell::new(1usize));
+                let relist = {
+                    let profile = ui_profile.clone();
+                    let proxy = proxy.clone();
+                    let pending = pending.clone();
+                    std::rc::Rc::new(move || {
+                        pending.set(pending.get().saturating_sub(1));
+                        if pending.get() > 0 {
+                            return;
+                        }
+                        let p = proxy.clone();
+                        let h = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |_hr, list| {
+                            let mut out = Vec::new();
+                            if let Some(list) = list {
+                                let mut n = 0u32;
+                                list.Count(&mut n)?;
+                                for i in 0..n {
+                                    let Ok(e) = list.GetValueAtIndex(i) else { continue };
+                                    let mut on = BOOL::default();
+                                    let _ = e.IsEnabled(&mut on);
+                                    out.push((pwstr(|p| e.Id(p)), pwstr(|p| e.Name(p)), on.as_bool()));
+                                }
+                            }
+                            let _ = p.send_event(UserEvent::ExtList(out));
+                            Ok(())
+                        }));
+                        let _ = profile.GetBrowserExtensions(&h);
+                    })
+                };
+                let mut added = 0;
+                for (id, folder, enabled) in &want {
+                    if let Some((_, e)) = have.iter().find(|(h, _)| h == id) {
+                        let mut on = BOOL::default();
+                        let _ = e.IsEnabled(&mut on);
+                        if on.as_bool() != *enabled {
+                            let _ = e.Enable(*enabled, &BrowserExtensionEnableCompletedHandler::create(Box::new(|_| Ok(()))));
+                        }
+                        continue;
+                    }
+                    if folder.is_empty() || !std::path::Path::new(folder).join("manifest.json").exists() {
+                        continue;
+                    }
+                    pending.set(pending.get() + 1);
+                    added += 1;
+                    let r = relist.clone();
+                    let on = *enabled;
+                    let h = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |hr, ext| {
+                        if let (Ok(()), Some(ext), false) = (hr, ext.as_ref(), on) {
+                            let _ = ext.Enable(false, &BrowserExtensionEnableCompletedHandler::create(Box::new(|_| Ok(()))));
+                        }
+                        r();
+                        Ok(())
+                    }));
+                    if ui_profile.AddBrowserExtension(&HSTRING::from(folder.as_str()), &h).is_err() {
+                        relist();
+                    }
+                }
+                if added > 0 {
+                    crate::log(&format!("[ext] {added} extension(s) loaded again from Lemon's extensions folder"));
+                }
+                relist();
                 Ok(())
             }));
             let _ = profile.GetBrowserExtensions(&handler);

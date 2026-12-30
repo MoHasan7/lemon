@@ -115,6 +115,18 @@ pub fn attach_downloads(view: &WebView, tab: u64, proxy: EventLoopProxy<UserEven
             let kind = crate::forensics::file_kind(&suggested);
             let size = if total > 0 { format!("{:.1} MB", total as f64 / 1_048_576.0) } else { "size unknown".into() };
             let web = uri.starts_with("http://") || uri.starts_with("https://");
+            // 0.4.10: an extension package. On the Chrome Web Store this is
+            // the engine's own install, whose address WebView2 replaces with
+            // https://permanently-removed.invalid (it can never download):
+            // never IDM (0.4.9 sent these to IDM and cancelled them, which
+            // the store showed as "Download error: Download canceled");
+            // Lemon cancels it and installs the extension itself.
+            if mime.eq_ignore_ascii_case("application/x-chrome-extension") || suggested.to_ascii_lowercase().ends_with(".crx") {
+                let _ = args.SetCancel(true);
+                let _ = proxy.send_event(UserEvent::Download(tab, format!("start {origin} {mime} {kind} {size} -> Lemon's extension installer (engine download cancelled)"), None));
+                let _ = proxy.send_event(UserEvent::CrxSeen(tab, uri, mime));
+                return Ok(());
+            }
             if web && idm_on.get() {
                 if let Some(idm) = crate::idm_path() {
                     let _ = args.SetCancel(true);

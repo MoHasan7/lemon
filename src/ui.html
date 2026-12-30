@@ -852,7 +852,7 @@ html.fa .tebox{direction:rtl}
     <div class="row"><div>Keep pinned tabs awake<small>Never frozen or discarded (chat, music)</small></div><button class="sw" data-k="keep_pinned_alive"></button></div>
     <div class="row"><div>Lean when Windows memory is short<small>When free commit (RAM + page file) drops below 2 GB, hidden tabs are discarded after 90 s and only one stays alive; below 1 GB every background tab is put to sleep at once so the visible page keeps its memory</small></div><button class="sw" data-k="lean_auto"></button></div>
     <div class="row"><div>Memory guard<small>Each page process gets a memory limit that shrinks when Windows runs short, so a runaway page ends in its own tab instead of closing Lemon. Hidden tabs are put to sleep at once when memory is short, and a banner reminds you to save your work</small></div><button class="sw" data-k="mem_guard"></button></div>
-    <div class="row"><div>Put hidden tabs to sleep below<small>Free Windows memory (RAM + page file) below which every hidden tab's page is ended at once (10 s after you leave it). Click a tab to load it again</small></div><span><input class="num" type="number" min="512" max="16384" data-n="mem_discard_mb"> MB</span></div>
+    <div class="row"><div>Put hidden tabs to sleep below<small>Free Windows memory (RAM + page file) below which hidden tabs are put to sleep: one at a time, hidden for 3 minutes or more, never one you came back to in the last 10 minutes. Below the warning line every hidden tab sleeps at once. Click a tab to load it again</small></div><span><input class="num" type="number" min="512" max="16384" data-n="mem_discard_mb"> MB</span></div>
     <div class="row"><div>Warn below<small>A banner asks you to save your work and the page in front is asked to trim its memory</small></div><span><input class="num" type="number" min="256" max="16384" data-n="mem_warn_mb"> MB</span></div>
     <div class="row"><div>Memory limit per page<small>0 = auto (a quarter of Windows' memory limit, 2–4 GB). A page that needs more stops with an out-of-memory note; Lemon and the other tabs keep running</small></div><span><input class="num" type="number" min="0" max="32768" data-n="tab_cap_mb"> MB</span></div>
     <div class="row"><div>Keep free for Lemon itself<small>Memory pages may never take, so the engine's main process and Lemon keep working</small></div><span><input class="num" type="number" min="256" max="4096" data-n="mem_reserve_mb"> MB</span></div>
@@ -2579,7 +2579,7 @@ Object.assign(FA,{
  "Memory guard":"محافظ حافظه",
  "Each page process gets a memory limit that shrinks when Windows runs short, so a runaway page ends in its own tab instead of closing Lemon. Hidden tabs are put to sleep at once when memory is short, and a banner reminds you to save your work":"هر صفحه سقف حافظهٔ خودش را دارد که وقتی حافظهٔ ویندوز کم می‌شود کوچک‌تر می‌شود؛ صفحه‌ای که بی‌حد بزرگ شود فقط در زبانهٔ خودش متوقف می‌شود و لیمو بسته نمی‌شود. وقتی حافظه کم است زبانه‌های پنهان فوراً می‌خوابند و یک نوار یادآوری می‌کند کارتان را ذخیره کنید",
  "Put hidden tabs to sleep below":"خواباندن زبانه‌های پنهان زیر",
- "Free Windows memory (RAM + page file) below which every hidden tab's page is ended at once (10 s after you leave it). Click a tab to load it again":"وقتی حافظهٔ آزاد ویندوز (RAM + فایل صفحه‌بندی) از این کمتر شود، صفحهٔ همهٔ زبانه‌های پنهان فوراً بسته می‌شود (۱۰ ثانیه پس از ترک زبانه). با کلیک دوباره بار می‌شود",
+ "Free Windows memory (RAM + page file) below which hidden tabs are put to sleep: one at a time, hidden for 3 minutes or more, never one you came back to in the last 10 minutes. Below the warning line every hidden tab sleeps at once. Click a tab to load it again":"وقتی حافظهٔ آزاد ویندوز (RAM + فایل صفحه‌بندی) از این کمتر شود، زبانه‌های پنهان می‌خوابند: هر بار یکی، فقط آن‌هایی که دست‌کم ۳ دقیقه پنهان بوده‌اند و هرگز زبانه‌ای که در ۱۰ دقیقهٔ اخیر به آن برگشته‌اید. زیر خط هشدار همهٔ زبانه‌های پنهان یک‌جا می‌خوابند. برای بارگذاری دوباره روی زبانه بزنید",
  "Warn below":"هشدار زیر",
  "A banner asks you to save your work and the page in front is asked to trim its memory":"نواری می‌خواهد کارتان را ذخیره کنید و از صفحهٔ جلو خواسته می‌شود حافظه‌اش را کم کند",
  "Memory limit per page":"سقف حافظهٔ هر صفحه",
@@ -2590,6 +2590,80 @@ Object.assign(FA,{
  "0 = auto (2048 MB on PCs with less than 16 GB RAM), 1 = engine default. Restart to apply":"۰ = خودکار (۲۰۴۸ مگابایت روی رایانه‌های کمتر از ۱۶ گیگابایت RAM)، ۱ = پیش‌فرض موتور. نیاز به راه‌اندازی دوباره",
  "Emergency reserve":"ذخیرهٔ اضطراری",
  "Memory Lemon holds back and hands to Windows the moment it runs out":"حافظه‌ای که لیمو کنار می‌گذارد و همان لحظهٔ تمام شدن حافظه به ویندوز پس می‌دهد"
+});
+
+/* ---- 0.4.10: extensions from the Chrome Web Store, toolbar buttons ---- */
+(()=>{const st=document.createElement("style");st.textContent=`
+body[data-ov="extask"] #ov-extask{display:block}
+#ov-extask .xa{max-width:560px}
+#ov-extask .xa .ic{width:54px;height:54px;flex:0 0 auto;border-radius:14px;object-fit:contain;background:var(--surface2);box-shadow:inset 0 0 0 1px var(--hair)}
+#ov-extask .xa .ic.ph{display:grid;place-items:center;font-size:26px}
+#ov-extask .xa h3{font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin:16px 0 6px}
+#ov-extask .xa ul{margin:0;padding:0 0 0 18px;font-size:13.5px;line-height:1.6}
+html.fa #ov-extask .xa ul{padding:0 18px 0 0}
+#ov-extask .xa ul.warn li{color:color-mix(in srgb,var(--text) 88%,#f5b400)}
+#ov-extask .xa ul.warn li::marker{content:"\\26A0\\FE0E  "}
+#ov-extask .xa .msg.ok{color:var(--accent)}
+#extbar{display:flex;gap:2px;align-items:center;flex:0 0 auto}
+#extbar:empty{display:none}
+#extbar .ib img{width:18px;height:18px;object-fit:contain;border-radius:4px}
+#extbar .ib .lt{font:700 11px var(--font);width:18px;height:18px;display:grid;place-items:center;border-radius:5px;background:var(--surface2)}
+.compact #extbar .ib img{width:16px;height:16px}
+.ext .xi{width:28px;height:28px;border-radius:8px;object-fit:contain;flex:0 0 auto;background:var(--surface2)}
+.ext .xw{display:block;color:color-mix(in srgb,var(--text) 80%,#f5b400);font-size:11.5px;font-weight:400;margin-top:3px;line-height:1.45}
+.ext{flex-wrap:wrap}
+#ext-store{margin-top:12px}
+`;document.head.appendChild(st);
+const ov=document.createElement("div");ov.className="ov";ov.id="ov-extask";ov.innerHTML='<div class="card glass upd xa" id="xa"></div>';
+const tst=$("toast");document.body.insertBefore(ov,tst);
+const bar=document.createElement("div");bar.id="extbar";$("extb").before(bar);
+const L=p=>Array.isArray(p)?(LANG_FA?p[1]:p[0])||p[0]:String(p||"");
+const tx=(en,fa)=>LANG_FA?fa:en;
+let XA=null;
+function renderXA(){const d=XA,el=$("xa");if(!d){el.innerHTML="";return}
+  const nm=esc(d.name||"");
+  const icon=d.icon?`<img class="ic" src="${esc(d.icon)}" alt="">`:`<span class="ic ph">\u{1F9E9}</span>`;
+  const head=(t,sub)=>`<div class="hd">${icon}<div><h2>${t}</h2><div class="sub">${sub}</div></div></div>`;
+  const src=d.store?tx("From the Chrome Web Store","از Chrome Web Store"):tx("Extension file","فایل افزونه");
+  const perms=(d.perms||[]).length?`<h3>${tx("It can","دسترسی‌ها")}</h3><ul>${d.perms.map(p=>`<li>${esc(L(p))}</li>`).join("")}</ul>`:"";
+  const warns=(d.warnings||[]).length?`<h3>${tx("In Lemon","در لیمو")}</h3><ul class="warn">${d.warnings.map(p=>`<li>${esc(L(p))}</li>`).join("")}</ul>`:"";
+  let h="";
+  if(d.stage==="ask")h=head(tx(`Add \u201c${nm}\u201d to Lemon?`,`\u00ab${nm}\u00bb به لیمو اضافه شود؟`),src)+perms+warns+`<div class="acts"><button class="pill ghost" data-xa="no">${tx("Cancel","لغو")}</button><button class="pill" data-xa="yes">${tx("Add extension","افزودن افزونه")}</button></div>`;
+  else if(d.stage==="busy"){const p=d.total?Math.min(100,d.got*100/d.total):0,done=d.total&&d.got>=d.total;
+    h=head(tx(`Adding \u201c${nm||"extension"}\u201d\u2026`,`در حال افزودن \u00ab${nm||"افزونه"}\u00bb\u2026`),src)+`<div class="bar"><i style="width:${(done?100:p).toFixed(1)}%"></i></div><div class="msg"><span class="spin">\u25dc</span> ${done?tx("Unpacking and loading into the engine","در حال باز کردن و بار کردن در موتور"):!d.got?tx("Downloading from Google","در حال دانلود از Google"):`${tx("Downloading","در حال دانلود")} ${fmtSize(d.got)}${d.total?` / ${fmtSize(d.total)}`:""}`}</div><div class="acts"><button class="pill ghost" data-xa="hide">${tx("Hide","پنهان کن")}</button></div>`}
+  else if(d.stage==="done")h=head(tx(`\u201c${nm}\u201d is in Lemon`,`\u00ab${nm}\u00bb به لیمو اضافه شد`),src)+`<div class="msg ok">${d.popup?tx("Its button is on the toolbar, left of the puzzle button. Click it to open the extension.","دکمه‌اش در نوار ابزار، کنار دکمهٔ پازل است. برای باز کردن افزونه روی آن بزنید."):tx("It runs on the pages it was made for. Manage it with the puzzle button.","روی صفحه‌هایی که برایش ساخته شده کار می‌کند. با دکمهٔ پازل مدیریتش کنید.")}</div>`+warns+`<div class="acts">${d.popup?`<button class="pill ghost" data-xa="open">${tx("Open it","باز کردن")}</button>`:""}<button class="pill" data-xa="ok">${tx("Done","تمام")}</button></div>`;
+  else h=head(tx(`\u201c${nm||"The extension"}\u201d could not be added`,`\u00ab${nm||"افزونه"}\u00bb اضافه نشد`),src)+`<div class="msg err">${esc(L(d.msg))}</div>`+warns+`<div class="acts"><button class="pill" data-xa="ok">${tx("OK","باشه")}</button></div>`;
+  if(el._h!==h){el.innerHTML=h;el._h=h}
+}
+window.__extAsk=d=>{XA=d;if(d){renderXA();if(document.body.dataset.ov!=="extask")setOverlay("extask")}else if(document.body.dataset.ov==="extask")setOverlay(null)};
+$("xa").addEventListener("click",e=>{const b=e.target.closest("[data-xa]");if(!b||!XA)return;const a=b.dataset.xa,id=XA.id;
+  if(a==="yes"){send({cmd:"extAsk",ok:true});return}
+  if(a==="open"){send({cmd:"extAsk",ok:false});XA=null;setOverlay(null);setTimeout(()=>{const r=document.querySelector(`#extbar [data-extpop="${CSS.escape(id)}"]`);send({cmd:"extPopup",id,x:r?r.getBoundingClientRect().right+8:undefined})},120);return}
+  send({cmd:"extAsk",ok:false});XA=null;setOverlay(null)});
+// Esc or another panel while the dialog asks = Cancel
+new MutationObserver(()=>{if(XA&&document.body.dataset.ov!=="extask"){send({cmd:"extAsk",ok:false});XA=null}}).observe(document.body,{attributes:true,attributeFilter:["data-ov"]});
+// toolbar buttons of extensions with a popup (Chrome's pinned icons)
+let barKey="";
+function renderBar(list){const l=(list||[]).filter(e=>e.enabled&&e.popup).slice(0,6);const k=JSON.stringify(l.map(e=>[e.id,e.icon.length,e.name]));if(k===barKey)return;barKey=k;
+  bar.innerHTML=l.map(e=>`<button class="ib" data-extpop="${esc(e.id)}" title="${esc(e.name)}">${e.icon?`<img src="${esc(e.icon)}" alt="">`:`<span class="lt">${esc((e.name||"?").slice(0,1).toUpperCase())}</span>`}</button>`).join("")}
+bar.addEventListener("click",e=>{const b=e.target.closest("[data-extpop]");if(!b)return;e.stopPropagation();send({cmd:"extPopup",id:b.dataset.extpop,x:b.getBoundingClientRect().right+8})});
+renderExt=function(list){
+  $("extlist").innerHTML=list.length?list.map(e=>`<div class="ext">${e.icon?`<img class="xi" src="${esc(e.icon)}" alt="">`:""}<div class="n">${esc(e.name)}<small>${esc(e.version?("v"+e.version+" \u00b7 "):"")}${esc(e.id)}${e.store?" \u00b7 Chrome Web Store":""}</small>${(e.warnings||[]).map(w=>`<span class="xw">\u26A0\uFE0E ${esc(L(w))}</span>`).join("")}</div>
+    ${e.popup?`<button class="pill ghost" data-pop="${esc(e.id)}">${tx("Open","باز کردن")}</button>`:""}
+    ${e.options?`<button class="pill ghost" data-opt="${esc(e.id)}">${tx("Options","گزینه‌ها")}</button>`:""}
+    ${e.store?`<button class="pill ghost" data-xstore="${esc(e.id)}">${tx("Store page","صفحهٔ فروشگاه")}</button>`:""}
+    <button class="sw ${e.enabled?"on":""}" data-ext-en="${esc(e.id)}"></button>
+    <button class="pill ghost" data-ext-rm="${esc(e.id)}">${tx("Remove","حذف")}</button></div>`).join(""):`<p class="note">${tx("No extensions yet. Open the Chrome Web Store and press \u201cAdd to Chrome\u201d on any extension.","هنوز افزونه‌ای نیست. Chrome Web Store را باز کنید و روی هر افزونه «Add to Chrome» را بزنید.")}</p>`;
+  renderBar(list)};
+$("extlist").addEventListener("click",e=>{const b=e.target.closest("[data-xstore]");if(b){e.stopPropagation();setOverlay(null);send({cmd:"extStorePage",id:b.dataset.xstore})}});
+const sb=document.createElement("button");sb.className="pill";sb.id="ext-store";sb.textContent="Open Chrome Web Store";sb.onclick=()=>{setOverlay(null);send({cmd:"openStore"})};
+$("extlist").parentElement.querySelector(".drop").before(sb);
+const _r410=render;render=function(s){_r410(s);try{renderBar(s.extensions||[]);if(LANG_FA!==renderBar._fa){renderBar._fa=LANG_FA;_extKey="";renderExt(s.extensions||[]);sb.textContent=tx("Open Chrome Web Store","باز کردن Chrome Web Store")}}catch(e){}};window.__state=render;
+})();
+Object.assign(FA,{
+ "Extensions run in the same engine as Edge and Chrome. Their toolbar popup opens in a small panel; some that depend on a desktop program may not work.":"افزونه‌ها در همان موتور Edge و Chrome اجرا می‌شوند. از Chrome Web Store با «Add to Chrome» نصب کنید؛ دکمهٔ هر افزونه در نوار ابزار است و پنجرهٔ کوچکش زیر آن باز می‌شود. بعضی بخش‌ها (پنل کناری، میان‌برها، برنامهٔ دسکتاپ) شاید کار نکنند.",
+ "Open Chrome Web Store":"باز کردن Chrome Web Store",
+ "This extension is off":"این افزونه خاموش است"
 });
 
 if(S)render(S);

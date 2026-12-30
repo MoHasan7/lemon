@@ -25,7 +25,9 @@
 //!   reserve. Chromium nests our job under its own sandbox job (Windows 8+).
 //! * Polls commit every second (every 250 ms below `discard` + 512 MB); a
 //!   GlobalMemoryStatusEx call costs microseconds.
-//! * Below `discard` it ends the renderer of every hidden tab (after 10 s
+//! * Below `discard` it ends hidden tabs' renderers (0.4.10: one per 30 s,
+//!   hidden ≥ 3 min, not one he came back to in 10 min; below `warn` all at once,
+//!   formerly after 10 s
 //!   for a tab just left, none below `warn`) with TerminateProcess, here on
 //!   this thread. The window's thread only marks those tabs asleep; their
 //!   views are closed later when memory is fine (closing a view while the
@@ -42,6 +44,10 @@ use std::time::{Duration, Instant};
 use tao::event_loop::EventLoopProxy;
 
 pub const MB: u64 = 1_048_576;
+/// 0.4.10: between the warn and discard lines a tab must be hidden this long
+const SOFT_GRACE_MS: u64 = 180_000;
+/// 0.4.10: a tab he came back to is left alone this long (unless memory is low)
+const REVIVED_MS: u64 = 600_000;
 
 #[derive(Clone, Debug)]
 pub struct Cfg {
@@ -103,6 +109,8 @@ struct Shared {
     tabs: HashMap<u64, TabFlag>,
     kill_now: Vec<u64>,
     killed: HashSet<u64>,
+    /// 0.4.10: tabs loaded again after the guard ended them: unix ms
+    revived: HashMap<u64, u64>,
 }
 
 static SH: LazyLock<Mutex<Shared>> = LazyLock::new(|| Mutex::new(Shared { cfg: Cfg::default(), ..Default::default() }));
@@ -157,7 +165,9 @@ pub fn set_tabs(t: HashMap<u64, TabFlag>) {
 pub fn tab_shown(id: u64) {
     if let Ok(mut g) = SH.lock() {
         g.tabs.insert(id, TabFlag { hidden_ms: 0, soft: true, hard: true });
-        g.killed.remove(&id);
+        if g.killed.remove(&id) {
+            g.revived.insert(id, crate::now_ms());
+        }
         g.kill_now.retain(|x| *x != id);
     }
 }
@@ -184,7 +194,9 @@ pub fn was_killed(id: u64) -> bool {
 
 pub fn forget_killed(id: u64) {
     if let Ok(mut g) = SH.lock() {
-        g.killed.remove(&id);
+        if g.killed.remove(&id) {
+            g.revived.insert(id, crate::now_ms());
+        }
     }
 }
 
@@ -430,6 +442,8 @@ fn run(proxy: EventLoopProxy<UserEvent>) {
     let mut last_top_log = Instant::now() - Duration::from_secs(60);
     let mut top_logged_free = u64::MAX;
     let mut job_err_logged = false;
+    let mut refused_n = 0u32;
+    let mut last_soft_kill = Instant::now() - Duration::from_secs(600);
     let mut first_limits_logged = false;
     let mut ballast_rearm: Option<Instant> = None;
     let mut tree: Vec<u32> = vec![];
@@ -465,8 +479,12 @@ fn run(proxy: EventLoopProxy<UserEvent>) {
                 return;
             }
         }
-        let (c, browser, infos, flags, kill_now, killed) = match SH.lock() {
-            Ok(mut g) => (g.cfg.clone(), g.browser, g.procs.clone(), g.tabs.clone(), std::mem::take(&mut g.kill_now), g.killed.clone()),
+        let (c, browser, infos, flags, kill_now, killed, revived) = match SH.lock() {
+            Ok(mut g) => {
+                let now = crate::now_ms();
+                g.revived.retain(|_, t| now.saturating_sub(*t) < REVIVED_MS);
+                (g.cfg.clone(), g.browser, g.procs.clone(), g.tabs.clone(), std::mem::take(&mut g.kill_now), g.killed.clone(), g.revived.clone())
+            }
             Err(_) => return,
         };
         let short = free < c.discard.saturating_add(512 * MB);
@@ -525,9 +543,18 @@ fn run(proxy: EventLoopProxy<UserEvent>) {
                         Ok(()) => {}
                         Err(code) => {
                             p.refused = true;
-                            if !job_err_logged {
-                                job_err_logged = true;
-                                crate::log(&format!("[memory] per-process limit not applied (Windows error {code}); falling back to ending hidden tabs only"));
+                            refused_n += 1;
+                            // 0.4.10: one refusal is about that process only
+                            // (his 0.4.9 log: 6 processes limited, then one
+                            // refused with error 5); the others keep theirs
+                            if refused_n <= 3 {
+                                let label = infos.iter().find(|i| i.pid == *pid).map(|i| i.label.clone()).unwrap_or_default();
+                                crate::log(&format!(
+                                    "[memory] Windows refused a limit for one {} process {} (error {code}{}); it can still be ended when memory is short, the other processes keep their limits",
+                                    kind_name(kind),
+                                    if label.is_empty() { "?".to_string() } else { label },
+                                    if code == 5 { ": access denied, usually a process already in another job that forbids it" } else { "" }
+                                ));
                             }
                         }
                     }
@@ -559,12 +586,20 @@ fn run(proxy: EventLoopProxy<UserEvent>) {
             }
 
             // ---- 3. end hidden tabs' pages
+            // 0.4.10: his 0.4.9 log: commit sat at 2.3-2.5 GB free for hours
+            // (below the 3 GB line), so every tab he left was ended 10 s
+            // later and reloaded when he came back (75-258 MB each, commit
+            // did not move). Between `warn` and `discard` now: a tab hidden
+            // for 3 min, the one hidden longest, one per 30 s, never one he
+            // came back to in the last 10 min. Below `warn`: as before.
             let now = crate::now_ms();
             let critical = free < 512 * MB;
-            let grace = if free < c.warn { 0 } else { 10_000 };
+            let low = free < c.warn;
+            let grace = if low { 0 } else { SOFT_GRACE_MS };
             let mut ended: Vec<u64> = vec![];
             let mut gave = 0u64;
             let mut why = "";
+            let mut cands: Vec<(u64, &PInfo, bool)> = vec![];
             for info in infos.iter().filter(|i| i.kind == 1 && !i.tabs.is_empty()) {
                 let asked = info.tabs.iter().all(|t| kill_now.contains(t) || killed.contains(t));
                 let auto = free < c.discard;
@@ -574,16 +609,29 @@ fn run(proxy: EventLoopProxy<UserEvent>) {
                 if info.tabs.iter().all(|t| killed.contains(t)) {
                     continue;
                 }
+                let mut oldest = u64::MAX;
                 let ok = info.tabs.iter().all(|t| match flags.get(t) {
                     None => false,
                     Some(f) => {
+                        oldest = oldest.min(f.hidden_ms);
+                        let came_back = revived.get(t).is_some_and(|r| now.saturating_sub(*r) < REVIVED_MS);
                         f.hidden_ms > 0
                             && !f.hard
                             && (!f.soft || critical)
                             && (asked || now.saturating_sub(f.hidden_ms) >= grace)
+                            && (asked || low || !came_back)
                     }
                 });
-                if !ok {
+                if ok {
+                    cands.push((oldest, info, asked));
+                }
+            }
+            cands.sort_by_key(|c| c.0);
+            let soft_ok = last_soft_kill.elapsed() >= Duration::from_secs(30);
+            let mut soft_used = false;
+            for (_, info, asked) in cands {
+                let soft_zone = !asked && !low;
+                if soft_zone && (!soft_ok || soft_used) {
                     continue;
                 }
                 let Some(p) = procs.get(&info.pid) else { continue };
@@ -591,7 +639,11 @@ fn run(proxy: EventLoopProxy<UserEvent>) {
                 if job::kill(p) {
                     ended.extend(info.tabs.iter().copied());
                     gave += u;
-                    why = if asked && !auto { "asked" } else if critical { "commit critical" } else if free < c.warn { "commit low" } else { "commit short" };
+                    if soft_zone {
+                        soft_used = true;
+                        last_soft_kill = Instant::now();
+                    }
+                    why = if asked && free >= c.discard { "asked" } else if critical { "commit critical" } else if low { "commit low" } else { "commit short" };
                 }
             }
             if !ended.is_empty() {
@@ -632,6 +684,7 @@ fn run(proxy: EventLoopProxy<UserEvent>) {
         }
         #[cfg(not(windows))]
         {
+            let _ = (&revived, &mut refused_n, &mut last_soft_kill);
             let _ = (browser, &infos, &flags, &kill_now, &killed, &mut tree, &mut last_tree, &mut last_top_log, &mut top_logged_free, &mut job_err_logged, &mut first_limits_logged);
         }
 
