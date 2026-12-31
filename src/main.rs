@@ -756,6 +756,10 @@ struct App {
     proc_rows: Vec<telemetry::ProcRow>,
     /// 0.4.13: commit (private bytes) of the same processes, MB
     commit_mb: f64,
+    /// 0.4.14: layout() re-entrancy guard
+    in_layout: bool,
+    layout_again: bool,
+    layout_nest_logged: bool,
     last_sample: Instant,
     monitor_range: u64,
     monitor_open: bool,
@@ -1076,16 +1080,39 @@ mod logq {
 
 /// A visible error instead of the window just vanishing.
 fn fatal(msg: &str) {
-    log(&format!("FATAL: {msg}"));
+    // 0.4.14: written at once (the async writer may never get to run)
+    log_sync(&format!("FATAL: {msg}"));
     #[cfg(windows)]
     unsafe {
         use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
         let text = windows_core::HSTRING::from(format!(
-            "{msg}\n\nDetails are in lemon.log in Lemon's data folder:\n{}",
+            "لیمو نتوانست ادامه دهد. جزئیات در فایل lemon.log است.\nLemon could not continue.\n\n{msg}\n\nlemon.log:\n{}",
             settings::data_dir().display()
         ));
         MessageBoxW(None, &text, windows_core::w!("Lemon"), MB_OK | MB_ICONERROR);
     }
+}
+
+/// 0.4.14: the message a crashed Lemon leaves (shown by a new process).
+fn crash_message(code: &str, place: &str) {
+    let what = match code {
+        "0xC00000FD" => "stack overflow / سرریز پشته",
+        "0xC0000005" => "access violation / دسترسی نامعتبر به حافظه",
+        "0xC0000409" => "Lemon stopped itself (fast fail) / توقف اضطراری",
+        _ => "native crash / خطای داخلی",
+    };
+    log_sync(&format!("[crash] message shown for {code} ({what}) at {place}"));
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND};
+        let text = windows_core::HSTRING::from(format!(
+            "لیمو بسته شد ({code}).\nلطفاً فایل lemon.log را بفرستید:\n{dir}\n\nLemon closed unexpectedly: {what}\n{code} at {place}\nPlease send lemon.log from:\n{dir}",
+            dir = settings::data_dir().display()
+        ));
+        MessageBoxW(None, &text, windows_core::w!("Lemon"), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    }
+    #[cfg(not(windows))]
+    let _ = (what, place);
 }
 
 /// Logs native crashes (access violations and the like) with their code,
@@ -1177,7 +1204,28 @@ mod win_crash {
                 stack.join(" < ")
             ));
             if !oom {
-                return 0; // EXCEPTION_CONTINUE_SEARCH: Windows reports it
+                // 0.4.14: no silent close. A small new lemon.exe shows a
+                // Persian/English message with the code and where the log
+                // is. Started from a fresh thread: after a stack overflow
+                // (0xC00000FD, 0.4.13) this thread has almost no stack left.
+                let code_s = format!("0x{code:08X}");
+                let place = module_of(addr);
+                let t = std::thread::Builder::new().stack_size(256 * 1024).spawn(move || {
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = std::process::Command::new(exe)
+                            .arg("--crashed")
+                            .arg(code_s)
+                            .arg(place)
+                            .arg("--profile")
+                            .arg(crate::settings::profile_id())
+                            .spawn();
+                    }
+                    crate::log_flush(500);
+                });
+                if let Ok(t) = t {
+                    let _ = t.join();
+                }
+                return 1; // EXCEPTION_EXECUTE_HANDLER: end now; the message is shown by the new process
             }
             let host = crate::memguard::suspect_host();
             crate::log_sync(&format!(
@@ -1266,6 +1314,13 @@ fn main() {
         .or_else(|| profiles.iter().find(|p| p.id == default_id).cloned())
         .unwrap_or_else(|| profiles[0].clone());
     settings::set_profile(&profile.id);
+    // 0.4.14: lemon.exe --crashed <code> <where>: started by the crash
+    // filter of a Lemon that just ended; only shows why, then ends
+    if let Some(code) = arg("--crashed") {
+        let place = argv.iter().position(|a| a == "--crashed").and_then(|i| argv.get(i + 2)).cloned().unwrap_or_default();
+        crash_message(&code, &place);
+        return;
+    }
     // 0.4.12: "Sign in for SimpMusic" (--simpmusic-signin / lemon://simpmusic-signin)
     // is its own small process: own window, own temporary engine profile, own
     // proxy bridge. Nothing below (session, single-instance hand-off) runs.
@@ -1586,6 +1641,9 @@ fn main() {
         cpu: Default::default(),
         proc_rows: vec![],
         commit_mb: 0.0,
+        in_layout: false,
+        layout_again: false,
+        layout_nest_logged: false,
         last_sample: Instant::now(),
         monitor_range: 3600,
         monitor_open: false,
@@ -2183,6 +2241,30 @@ impl App {
     }
 
     fn layout(&mut self) {
+        // 0.4.14: re-entrancy guard. A WebView2 call below (put_Bounds,
+        // put_IsVisible) can pump window messages, and anything that ends
+        // in layout() again while this one runs (0.4.13: apply_float) must
+        // not nest: it is remembered and done once after this pass.
+        if self.in_layout {
+            self.layout_again = true;
+            if !self.layout_nest_logged {
+                self.layout_nest_logged = true;
+                log("[layout] nested layout request ignored (done once after the current pass)");
+            }
+            return;
+        }
+        self.in_layout = true;
+        for _ in 0..3 {
+            self.layout_again = false;
+            self.layout_pass();
+            if !self.layout_again {
+                break;
+            }
+        }
+        self.in_layout = false;
+    }
+
+    fn layout_pass(&mut self) {
         let (w, h) = self.logical_size();
         let _ = self.ui.set_bounds(rect(0.0, 0.0, w, h));
         let (left, right) = self.content_rects();
@@ -3327,7 +3409,12 @@ impl App {
             win::lower(&self.ui);
         }
         self.float_raised = false;
-        self.layout();
+        // 0.4.14: no self.layout() here. layout() ends by calling
+        // apply_float(), so 0.4.13's call back into layout() recursed
+        // forever on the first layout at start: thousands of nested
+        // put_Bounds calls (the 8 s "[hang]"), then a stack overflow inside
+        // EmbeddedBrowserWebView.dll (0xC00000FD) and Lemon closed. Callers
+        // that change the dock width call layout() themselves (on_float).
     }
 
     /// 0.4.11: extension shortcuts follow the installed extensions; pages
@@ -3365,7 +3452,9 @@ impl App {
         if was != (self.dock_w > 0.0) {
             log(&format!("[panel] {} {}", v["name"].as_str().unwrap_or("panel"), if self.dock_w > 0.0 { "docked beside the page" } else { "closed" }));
         }
-        self.apply_float();
+        // the page area changed: layout() places the pages and then calls
+        // apply_float() once
+        self.layout();
     }
 
     // -------------------------------------------------------------- events
@@ -6967,5 +7056,93 @@ mod win {
             let mut token = 0i64;
             let _ = webview.add_WebResourceRequested(&handler, &mut token);
         }
+    }
+}
+
+/// 0.4.14: 0.4.13 crashed at every start because layout() called
+/// apply_float() and apply_float() called layout() again (endless
+/// recursion through WebView2's put_Bounds, then a stack overflow). This
+/// reads this file's own source and walks the `self.method()` calls that
+/// layout's pass makes: none of them may lead back to layout().
+#[cfg(test)]
+mod layout_cycle_tests {
+    use std::collections::{HashMap, HashSet};
+
+    fn bodies(src: &str) -> HashMap<String, String> {
+        let mut out = HashMap::new();
+        let b = src.as_bytes();
+        let mut i = 0;
+        while let Some(p) = src[i..].find("fn ") {
+            let at = i + p;
+            i = at + 3;
+            if at > 0 && (b[at - 1].is_ascii_alphanumeric() || b[at - 1] == b'_') {
+                continue;
+            }
+            let name: String = src[at + 3..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+            if name.is_empty() {
+                continue;
+            }
+            let Some(open) = src[at..].find('{').map(|o| at + o) else { break };
+            if src[at..open].contains(';') {
+                continue; // a declaration without a body
+            }
+            let mut depth = 0i32;
+            let mut end = open;
+            for (k, ch) in src[open..].char_indices() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = open + k;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // methods of App; the first definition of a name wins
+            out.entry(name).or_insert_with(|| src[open..=end].to_string());
+        }
+        out
+    }
+
+    fn calls(body: &str) -> Vec<String> {
+        // comments do not count
+        let code: String = body.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+        let mut v = vec![];
+        let mut rest = code.as_str();
+        while let Some(p) = rest.find("self.") {
+            rest = &rest[p + 5..];
+            let n: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+            if rest[n.len()..].starts_with('(') {
+                v.push(n);
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn layout_never_calls_itself_again() {
+        let src = include_str!("main.rs");
+        let fns = bodies(src);
+        assert!(fns.contains_key("layout_pass") && fns.contains_key("apply_float"));
+        // every App method reachable from one layout pass
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut todo = vec!["layout_pass".to_string()];
+        while let Some(f) = todo.pop() {
+            if !seen.insert(f.clone()) {
+                continue;
+            }
+            if let Some(b) = fns.get(&f) {
+                for c in calls(b) {
+                    assert_ne!(c, "layout", "{f}() calls self.layout() during a layout pass (endless recursion)");
+                    if fns.contains_key(&c) {
+                        todo.push(c);
+                    }
+                }
+            }
+        }
+        assert!(seen.contains("apply_float"));
     }
 }

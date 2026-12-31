@@ -717,7 +717,67 @@ pub fn read_live_instance() -> Option<Instance> {
     // the bridge has to answer too, or the pid was reused by something else
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], i.port));
     std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(400)).ok()?;
+    // 0.4.14: and it is a Lemon whose window answers within 2 s. A Lemon
+    // that hangs or is stuck closing would otherwise take this start with
+    // it (it joins that process's engine and waits on it); now this start
+    // opens on its own instead.
+    if !pid_is_lemon(i.pid) {
+        crate::log(&format!("[startup] instance.json names process {} which is not Lemon; starting normally", i.pid));
+        return None;
+    }
+    let t = std::time::Instant::now();
+    if !window_responds(i.pid, 2000) {
+        crate::log(&format!("[startup] the running Lemon (process {}) has no window that answers ({} ms); starting normally", i.pid, t.elapsed().as_millis()));
+        return None;
+    }
     Some(i)
+}
+
+/// 0.4.14: a top-level window of `pid` answers a WM_NULL within `ms`.
+#[cfg(windows)]
+pub fn window_responds(pid: u32, ms: u32) -> bool {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_NULL};
+    struct Find {
+        pid: u32,
+        wins: Vec<HWND>,
+    }
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows_core::BOOL {
+        unsafe {
+            let f = &mut *(l.0 as *mut Find);
+            let mut p = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut p));
+            if p == f.pid && f.wins.len() < 16 {
+                f.wins.push(h);
+            }
+        }
+        windows_core::BOOL(1)
+    }
+    let mut f = Find { pid, wins: vec![] };
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut f as *mut Find as isize));
+    }
+    if f.wins.is_empty() {
+        return false;
+    }
+    let t0 = std::time::Instant::now();
+    for h in f.wins {
+        let left = (ms as u128).saturating_sub(t0.elapsed().as_millis()) as u32;
+        if left == 0 {
+            return false;
+        }
+        let mut out = 0usize;
+        let r = unsafe { SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, left, Some(&mut out)) };
+        if r.0 != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(windows))]
+pub fn window_responds(_pid: u32, _ms: u32) -> bool {
+    true
 }
 
 pub fn write_instance(i: &Instance) {

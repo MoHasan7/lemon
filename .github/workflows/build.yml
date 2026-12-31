@@ -63,6 +63,11 @@ jobs:
       - name: Test session saving and Task Manager memory numbers
         run: cargo test -- session pmem
 
+      # 0.4.14: 0.4.13 crashed at every start (layout() <-> apply_float()
+      # recursed until the stack overflowed); no layout pass may call layout()
+      - name: Test that a layout pass never re-enters layout
+        run: cargo test layout_cycle
+
       - name: Build
         run: cargo build --release
 
@@ -75,6 +80,9 @@ jobs:
           Copy-Item README.md pkg/README.md
           Set-Content pkg/portable.txt "Portable Lemon: it updates itself from GitHub Releases (Settings > About Lemon). Keep this file next to lemon.exe. Your settings, tabs, bookmarks, logs and the engine data live in the data folder next to lemon.exe (or the folder named in data-location.txt). Change it in Settings > Storage."
           Compress-Archive -Path pkg/* -DestinationPath "dist/Lemon-$v-portable-x64.zip" -Force
+          # 0.4.14: the bare lemon.exe too, for a copy that cannot start its
+          # own updater (replace lemon.exe in the Lemon folder by hand)
+          Copy-Item target/release/lemon.exe dist/lemon.exe
 
           $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
           if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
@@ -123,3 +131,4 @@ jobs:
             dist/Lemon-${{ steps.ver.outputs.version }}-portable-x64.zip
             dist/Lemon-${{ steps.ver.outputs.version }}-setup-x64.exe
             dist/lemon-update.json
+            dist/lemon.exe
