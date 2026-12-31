@@ -29,6 +29,27 @@
   const ipc0 = window.ipc;
   const post = m => (window.ipc || ipc0).postMessage(JSON.stringify(m));
   const waits = new Map();
+  // 0.4.13: shared buffers Lemon hands to this page, by export id. The
+  // bytes then go straight into memory lemon.exe reads; only {seq, n}
+  // travels as a message (before: ~700 KB of base64 text per piece through
+  // the engine's browser process)
+  const bufs = new Map();
+  try {
+    const wv = window.chrome && window.chrome.webview;
+    if (wv && wv.addEventListener) {
+      wv.addEventListener('sharedbufferreceived', e => {
+        try {
+          const d = e.additionalData;
+          if (d && typeof d.lemonZs === 'string') { e.stopImmediatePropagation && e.stopImmediatePropagation(); bufs.set(d.lemonZs, e.getBuffer()); }
+        } catch (x) {}
+      });
+    }
+  } catch (e) {}
+  const release = sid => {
+    const b = bufs.get(sid);
+    bufs.delete(sid);
+    try { b && window.chrome.webview.releaseBuffer(b); } catch (e) {}
+  };
   try {
     Object.defineProperty(window, '__lemonZs', {
       value: (sid, kind, seq, info) => { const f = waits.get(sid); if (f) f(kind, seq, info); },
@@ -69,37 +90,74 @@
     const fallback = why => { const e = new Error('lemon stream: ' + why); e.lemonFallback = true; return e; };
     let st = 0;           // 0 asking Lemon, 1 streaming, 2 all sent, 3 finished
     let s = null, buf = [], bufN = 0, seq = 0, acked = 0, paused = false, ended = false, total = 0, over = false;
+    let shared = null;    // 0.4.13: Uint8Array over Lemon's shared buffer (2 slots)
     const finish = (ok, v) => {
       if (over) return;
       over = true;
       waits.delete(sid);
       clearTimeout(timer);
       buf = [];
+      shared = null;
+      release(sid);
       if (ok) resolve(v); else reject(v);
     };
     const timer = setTimeout(() => { if (st === 0) finish(false, fallback('no answer')); }, 5000);
-    const flush = () => {
-      if (!bufN) return;
-      let u8;
-      if (buf.length === 1) u8 = buf[0];
-      else {
-        u8 = new Uint8Array(bufN);
-        let off = 0;
-        for (const b of buf) { u8.set(b, off); off += b.length; }
+    // take exactly n bytes off the front of the queue
+    const take = n => {
+      const out = new Uint8Array(n);
+      let off = 0;
+      while (off < n) {
+        const b = buf[0];
+        const k = Math.min(b.length, n - off);
+        out.set(k === b.length ? b : b.subarray(0, k), off);
+        off += k;
+        if (k === b.length) buf.shift(); else buf[0] = b.subarray(k);
       }
-      buf = []; bufN = 0;
-      seq++;
-      post({ t: 'zs', op: 'data', sid, seq, d: b64(u8) });
-      if (seq - acked >= WIN && s && !paused) { paused = true; s.pause(); }
+      bufN -= n;
+      return out;
+    };
+    // 0.4.13: never more than WIN pieces Lemon has not written; with the
+    // shared buffer that is also what keeps a slot from being overwritten
+    // before Lemon copied it (JSZip can still emit a little after pause())
+    const pump = () => {
+      while (!over && st === 1 && seq - acked < WIN && (bufN >= CH || (ended && bufN > 0))) {
+        const n = Math.min(CH, bufN);
+        seq++;
+        if (shared) {
+          const slot = ((seq - 1) % 2) * CH;
+          let off = 0;
+          while (off < n) {
+            const b = buf[0];
+            const k = Math.min(b.length, n - off);
+            shared.set(k === b.length ? b : b.subarray(0, k), slot + off);
+            off += k;
+            if (k === b.length) buf.shift(); else buf[0] = b.subarray(k);
+          }
+          bufN -= n;
+          post({ t: 'zs', op: 'sbdata', sid, seq, n });
+        } else {
+          post({ t: 'zs', op: 'data', sid, seq, d: b64(take(n)) });
+        }
+      }
+      if (s && !over && st === 1) {
+        const full = seq - acked >= WIN || bufN >= CH * 2;
+        if (full && !paused) { paused = true; s.pause(); }
+        else if (!full && paused && !ended) { paused = false; s.resume(); }
+      }
     };
     const maybeEnd = () => {
-      if (ended && st === 1 && acked >= seq) { st = 2; post({ t: 'zs', op: 'end', sid, seq, n: total }); }
+      if (ended && st === 1 && bufN === 0 && acked >= seq) { st = 2; post({ t: 'zs', op: 'end', sid, seq, n: total }); }
     };
     waits.set(sid, (kind, q, info) => {
       if (over) return;
       if (kind === 'ok' && st === 0) {
         clearTimeout(timer);
         st = 1;
+        if (info === 'sb') {
+          const b = bufs.get(sid);
+          if (b && b.byteLength >= 2 * CH) shared = new Uint8Array(b, 0, 2 * CH);
+          // no buffer arrived: Lemon still takes the text pieces
+        }
         try {
           s = z.generateInternalStream(Object.assign({}, o, { type: 'uint8array' }));
         } catch (e) {
@@ -108,21 +166,21 @@
         }
         s.on('data', (c, meta) => {
           total += c.length; buf.push(c); bufN += c.length;
-          if (bufN >= CH) flush();
+          pump();
           if (typeof onUpdate === 'function') { try { onUpdate(meta); } catch (e) {} }
         }).on('error', e => {
           try { post({ t: 'zs', op: 'abort', sid }); } catch (x) {}
           finish(false, e);
         }).on('end', () => {
-          try { flush(); } catch (e) {}
           ended = true;
+          try { pump(); } catch (e) {}
           maybeEnd();
         }).resume();
       } else if (kind === 'no' && st === 0) {
         finish(false, fallback(info || 'refused'));
       } else if (kind === 'ack' && st === 1) {
         if (q > acked) acked = q;
-        if (paused && seq - acked < WIN) { paused = false; s.resume(); }
+        pump();
         maybeEnd();
       } else if (kind === 'done' && st === 2) {
         st = 3;

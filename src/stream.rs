@@ -130,6 +130,8 @@ pub struct Ev {
 enum W {
     /// 0.4.9: the page's base64 text; decoded here, not on the window's thread
     Data(u64, String),
+    /// 0.4.13: raw bytes copied out of the shared buffer
+    Bytes(u64, Vec<u8>),
     End(u64, u64),
     Abort,
 }
@@ -155,7 +157,16 @@ pub struct Stream {
     last: u64,
     dl: u64,
     pushed: u64,
+    /// 0.4.13: memory shared with the page (two slots of SLOT bytes)
+    #[cfg(windows)]
+    sb: Option<crate::win::SharedBuf>,
+    /// 0.4.13: browser process commit when the export started (bytes)
+    browser0: u64,
+    browser_peak: u64,
 }
+
+/// 0.4.13: bytes per slot of the shared buffer (two slots)
+pub const SLOT: usize = 512 * 1024;
 
 fn writer(path: PathBuf, rx: Receiver<W>, sid: String, proxy: EventLoopProxy<UserEvent>) {
     let send = |kind: &'static str, seq: u64, bytes: u64, text: String| {
@@ -170,16 +181,23 @@ fn writer(path: PathBuf, rx: Receiver<W>, sid: String, proxy: EventLoopProxy<Use
     };
     let mut w = std::io::BufWriter::with_capacity(4 << 20, f);
     let mut n = 0u64;
+    let browser0 = crate::memguard::browser_commit();
     while let Ok(m) = rx.recv() {
         match m {
-            W::Data(seq, text) => {
-                let Some(b) = b64_decode(&text) else {
-                    send("err", seq, n, "bad data".into());
-                    drop(w);
-                    let _ = std::fs::remove_file(&path);
-                    return;
+            W::Data(_, _) | W::Bytes(_, _) => {
+                let (seq, b) = match m {
+                    W::Bytes(seq, b) => (seq, b),
+                    W::Data(seq, text) => match b64_decode(&text) {
+                        Some(b) => (seq, b),
+                        None => {
+                            send("err", seq, n, "bad data".into());
+                            drop(w);
+                            let _ = std::fs::remove_file(&path);
+                            return;
+                        }
+                    },
+                    _ => unreachable!(),
                 };
-                drop(text);
                 if let Err(e) = w.write_all(&b) {
                     send("err", seq, n, format!("write: {e}"));
                     drop(w);
@@ -196,6 +214,12 @@ fn writer(path: PathBuf, rx: Receiver<W>, sid: String, proxy: EventLoopProxy<Use
                     std::thread::sleep(std::time::Duration::from_millis(400));
                 } else if free < warn {
                     std::thread::sleep(std::time::Duration::from_millis(150));
+                }
+                // 0.4.13: the engine's browser process grew by more than
+                // 256 MB since the export started: give it time to let go
+                let bc = crate::memguard::browser_commit();
+                if browser0 > 0 && bc > browser0 + 256 * 1_048_576 {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
                 }
                 send("ack", seq, n, String::new());
             }
@@ -384,12 +408,36 @@ impl App {
                     last: (0, now),
                     ..Default::default()
                 });
-                self.streams.push(Stream { tab, sid: sid.clone(), host: host.clone(), part, tx: Some(tx), state: St::Streaming, bytes: 0, est, last: now, dl, pushed: 0 });
+                // 0.4.13: the zip bytes go through memory shared between
+                // the page and lemon.exe (WebView2 CreateSharedBuffer +
+                // PostSharedBufferToScript): the page writes 512 KB into a
+                // slot and sends only {seq, n}; lemon.exe copies the slot to
+                // the file. Before, every piece travelled as ~700 KB of
+                // base64 text inside a web message, page -> engine (browser
+                // process) -> lemon.exe; his 0.4.12 log has the browser
+                // process at 1.3 then 1.9 GB of commit 1-2 s into every
+                // export (76 MB before), which is what ran Windows' commit
+                // out and ended the whole engine twice. Older runtimes (no
+                // shared buffers) keep the text path.
+                #[cfg(windows)]
+                let sb = self.tabs[i].view.as_ref().and_then(|v| crate::win::shared_buffer(v, (2 * SLOT) as u64, &serde_json::json!({ "lemonZs": sid }).to_string()));
+                #[cfg(windows)]
+                let mode = if sb.is_some() { "sb" } else { "" };
+                #[cfg(not(windows))]
+                let mode = "";
+                let browser0 = crate::memguard::browser_commit();
+                self.streams.push(Stream {
+                    tab, sid: sid.clone(), host: host.clone(), part, tx: Some(tx), state: St::Streaming, bytes: 0, est, last: now, dl, pushed: 0,
+                    #[cfg(windows)]
+                    sb,
+                    browser0,
+                    browser_peak: browser0,
+                });
                 let (free, _) = crate::lean::commit_now();
-                crate::forensics::event("stream", &format!("{host}: streaming a page-built zip (~{} of files) to the data folder; commit free {}", mb(est), mb(free)));
+                crate::forensics::event("stream", &format!("{host}: streaming a page-built zip (~{} of files) to the data folder ({}); commit free {}, engine browser process {}", mb(est), if mode == "sb" { "shared memory" } else { "text messages" }, mb(free), mb(browser0)));
                 self.zs_free_at_start = free;
                 self.later("zs_probe", 3000);
-                self.zs_reply(tab, &sid, "ok", 0, "");
+                self.zs_reply(tab, &sid, "ok", 0, mode);
                 self.push_downloads();
                 self.later("zs_sweep", 30_000);
             }
@@ -405,7 +453,42 @@ impl App {
                     return;
                 };
                 self.streams[j].last = crate::now_ms();
+                let bc = crate::memguard::browser_commit();
+                if bc > self.streams[j].browser_peak {
+                    self.streams[j].browser_peak = bc;
+                }
                 let ok = self.streams[j].tx.as_ref().map(|tx| tx.send(W::Data(seq, bytes)).is_ok()).unwrap_or(false);
+                if !ok {
+                    self.zs_fail(j, "writer gone", true);
+                    self.zs_reply(tab, &sid, "err", seq, "writer");
+                }
+            }
+            // 0.4.13: a slot of the shared buffer is full
+            "sbdata" => {
+                let Some(j) = pos else {
+                    self.zs_reply(tab, &sid, "err", 0, "unknown");
+                    return;
+                };
+                let seq = v["seq"].as_u64().unwrap_or(0);
+                let n = v["n"].as_u64().unwrap_or(0) as usize;
+                #[cfg(windows)]
+                let bytes = match &self.streams[j].sb {
+                    Some(b) if seq >= 1 && n > 0 && n <= SLOT => Some(b.copy_slot(((seq - 1) % 2) as usize * SLOT, n)),
+                    _ => None,
+                };
+                #[cfg(not(windows))]
+                let bytes: Option<Vec<u8>> = { let _ = n; None };
+                let Some(bytes) = bytes else {
+                    self.zs_fail(j, "bad data", true);
+                    self.zs_reply(tab, &sid, "err", seq, "data");
+                    return;
+                };
+                self.streams[j].last = crate::now_ms();
+                let bc = crate::memguard::browser_commit();
+                if bc > self.streams[j].browser_peak {
+                    self.streams[j].browser_peak = bc;
+                }
+                let ok = self.streams[j].tx.as_ref().map(|tx| tx.send(W::Bytes(seq, bytes)).is_ok()).unwrap_or(false);
                 if !ok {
                     self.zs_fail(j, "writer gone", true);
                     self.zs_reply(tab, &sid, "err", seq, "writer");
@@ -459,7 +542,12 @@ impl App {
                 s.bytes = e.bytes;
                 s.state = St::Done;
                 s.last = now;
-                crate::forensics::event("stream", &format!("{}: export written, {} from ~{} of files (the page held ~1 MB at a time)", s.host, mb(e.bytes), mb(s.est)));
+                #[cfg(windows)]
+                let shared = s.sb.take().is_some();
+                #[cfg(not(windows))]
+                let shared = false;
+                let grew = s.browser_peak.saturating_sub(s.browser0);
+                crate::forensics::event("stream", &format!("{}: export written, {} from ~{} of files (the page held ~1 MB at a time; {}; engine browser process peak +{})", s.host, mb(e.bytes), mb(s.est), if shared { "shared memory" } else { "text messages" }, mb(grew)));
                 self.zs_dl_update(dl, |d| {
                     d.got = e.bytes as i64;
                     d.total = e.bytes as i64;

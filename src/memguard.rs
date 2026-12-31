@@ -142,6 +142,14 @@ pub fn cfg() -> Cfg {
     SH.lock().map(|g| g.cfg.clone()).unwrap_or_default()
 }
 
+/// 0.4.13: the engine's browser process commit (bytes), refreshed by the
+/// guard thread every 250 ms - 1 s
+static BROWSER_COMMIT: AtomicU64 = AtomicU64::new(0);
+
+pub fn browser_commit() -> u64 {
+    BROWSER_COMMIT.load(Ordering::Relaxed)
+}
+
 pub fn set_browser_pid(pid: u32) {
     if let Ok(mut g) = SH.lock() {
         g.browser = pid;
@@ -308,6 +316,9 @@ mod job {
         pub peak_hit: bool,
         /// Windows refused the job: no more tries for this process
         pub refused: bool,
+        /// 0.4.13: refusals so far and when the last one was
+        pub tries: u8,
+        pub refused_at: Option<std::time::Instant>,
     }
 
     impl Drop for Proc {
@@ -326,7 +337,7 @@ mod job {
         unsafe {
             let rights = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE;
             match OpenProcess(rights, false, pid) {
-                Ok(h) => Ok(Proc { h, job: None, cap: 0, usage: 0, peak_hit: false, refused: false }),
+                Ok(h) => Ok(Proc { h, job: None, cap: 0, usage: 0, peak_hit: false, refused: false, tries: 0, refused_at: None }),
                 Err(e) => Err(e.code().0 as u32 & 0xFFFF),
             }
         }
@@ -380,6 +391,11 @@ mod job {
 
     pub fn gone(p: &Proc) -> bool {
         unsafe { WaitForSingleObject(p.h, 0) == WAIT_OBJECT_0 }
+    }
+
+    /// 0.4.13: has it ended within `ms`?
+    pub fn ends_within(p: &Proc, ms: u32) -> bool {
+        unsafe { WaitForSingleObject(p.h, ms) == WAIT_OBJECT_0 }
     }
 
     /// Every process under `root` (children, grandchildren), not `root`.
@@ -437,6 +453,7 @@ fn run(proxy: EventLoopProxy<UserEvent>) {
     let mut last_sent_free = u64::MAX;
     let mut better_since: Option<Instant> = None;
     let mut warned_at: Option<Instant> = None;
+    let mut warned_free = u64::MAX;
     let mut calm_since: Option<Instant> = None;
     let mut last_tree = Instant::now() - Duration::from_secs(60);
     let mut last_top_log = Instant::now() - Duration::from_secs(60);
@@ -499,6 +516,11 @@ fn run(proxy: EventLoopProxy<UserEvent>) {
         // ---- 1. the engine's child processes (Toolhelp every 2-3 s)
         #[cfg(windows)]
         {
+            if browser != 0 {
+                if let Some(m) = crate::perf::win_perf::read(browser) {
+                    BROWSER_COMMIT.store((m.commit * MB as f64) as u64, Ordering::Relaxed);
+                }
+            }
             if browser != 0 && last_tree.elapsed() >= Duration::from_millis(if short { 2000 } else { 3000 }) {
                 last_tree = Instant::now();
                 tree = job::descendants(browser);
@@ -516,7 +538,10 @@ fn run(proxy: EventLoopProxy<UserEvent>) {
                     }
                     Err(code) => {
                         open_failed.insert(*pid, code);
-                        if !job_err_logged {
+                        // 0.4.13: error 87 = that process number no longer
+                        // exists (it ended between the list and the open):
+                        // nothing to limit, nothing to report
+                        if code != 87 && !job_err_logged {
                             job_err_logged = true;
                             crate::log(&format!("[memory] cannot open an engine process for limits (error {code}); tabs are still ended when memory is short where possible"));
                         }
@@ -538,23 +563,42 @@ fn run(proxy: EventLoopProxy<UserEvent>) {
                 // is not failed for a small allocation)
                 let want = (p.usage + headroom + 16 * MB).min(ceiling).max(p.usage.min(ceiling));
                 let diff = want.abs_diff(p.cap);
+                // 0.4.13: a refused process is tried again after 5 s, 3 times
+                let retry = p.refused && p.tries < 3 && p.refused_at.is_some_and(|t| t.elapsed() >= Duration::from_secs(5));
+                if retry {
+                    p.refused = false;
+                }
                 if !p.refused && (p.cap == 0 || diff > 32 * MB || (want < p.cap && diff > 8 * MB)) {
                     match job::limit(p, want) {
-                        Ok(()) => {}
+                        Ok(()) => {
+                            if p.tries > 0 {
+                                crate::log(&format!("[memory] limit applied to one {} process after {} refusal(s)", kind_name(kind), p.tries));
+                                p.tries = 0;
+                            }
+                        }
                         Err(code) => {
                             p.refused = true;
-                            refused_n += 1;
-                            // 0.4.10: one refusal is about that process only
-                            // (his 0.4.9 log: 6 processes limited, then one
-                            // refused with error 5); the others keep theirs
-                            if refused_n <= 3 {
-                                let label = infos.iter().find(|i| i.pid == *pid).map(|i| i.label.clone()).unwrap_or_default();
-                                crate::log(&format!(
-                                    "[memory] Windows refused a limit for one {} process {} (error {code}{}); it can still be ended when memory is short, the other processes keep their limits",
-                                    kind_name(kind),
-                                    if label.is_empty() { "?".to_string() } else { label },
-                                    if code == 5 { ": access denied, usually a process already in another job that forbids it" } else { "" }
-                                ));
+                            p.tries = p.tries.saturating_add(1);
+                            p.refused_at = Some(Instant::now());
+                            // 0.4.13: his 0.4.11 log: every "error 5" came
+                            // seconds after an extension popup closed, a page
+                            // was swapped or Lemon was closing: Windows says
+                            // "access denied" to AssignProcessToJobObject for
+                            // a process that is already ending. Such a process
+                            // is not reported (and not counted).
+                            if job::ends_within(p, 300) {
+                                p.tries = 3;
+                            } else if p.tries >= 3 {
+                                refused_n += 1;
+                                if refused_n <= 3 {
+                                    let label = infos.iter().find(|i| i.pid == *pid).map(|i| i.label.clone()).unwrap_or_default();
+                                    crate::log(&format!(
+                                        "[memory] Windows refused a limit for one {} process {} 3 times (error {code}{}); it can still be ended when memory is short, the other processes keep their limits",
+                                        kind_name(kind),
+                                        if label.is_empty() { "?".to_string() } else { forensics_host(&label) },
+                                        if code == 5 { ": access denied" } else { "" }
+                                    ));
+                                }
                             }
                         }
                     }
@@ -679,7 +723,7 @@ fn run(proxy: EventLoopProxy<UserEvent>) {
                 }
                 rows.sort_by(|a, b| b.0.cmp(&a.0));
                 let list: Vec<String> = rows.into_iter().take(6).map(|r| r.1.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
-                crate::log(&format!("[memory] commit free {}: biggest {}", mb(free), list.join(" · ")));
+                crate::log(&format!("[memory] commit free {}: biggest by commit (private bytes, not Task Manager's Memory column) {}", mb(free), list.join(" · ")));
             }
         }
         #[cfg(not(windows))]
@@ -708,21 +752,41 @@ fn run(proxy: EventLoopProxy<UserEvent>) {
         }
 
         // ---- 6. banner / calm
+        // 0.4.13: his 0.4.12 log showed the banner (and a trim request) at
+        // 1317, 1472, 1470 and 1511 MB within 3 minutes: it came back every
+        // 45 s while commit hovered around the 1.5 GB line, and "calm" needed
+        // 3 GB free, which his laptop rarely has. Now once per episode: again
+        // only when commit fell another 384 MB below the last warning, or
+        // after 10 minutes; an episode ends once commit stays 512 MB above
+        // the warn line for 30 s.
         if free < c.warn {
             calm_since = None;
-            if warned_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(45)) {
+            let again = match warned_at {
+                None => true,
+                Some(t) => free + 384 * MB < warned_free || t.elapsed() >= Duration::from_secs(600),
+            };
+            if again {
                 warned_at = Some(Instant::now());
+                warned_free = free;
                 let _ = proxy.send_event(UserEvent::Guard(Ev::Warn(free)));
             }
-        } else if free >= c.discard {
+        } else if free >= c.warn + 512 * MB {
             let since = *calm_since.get_or_insert_with(Instant::now);
-            if warned_at.is_some() && since.elapsed() >= Duration::from_secs(10) {
+            if warned_at.is_some() && since.elapsed() >= Duration::from_secs(if free >= c.discard { 10 } else { 30 }) {
                 warned_at = None;
+                warned_free = u64::MAX;
                 let _ = proxy.send_event(UserEvent::Guard(Ev::Calm));
             }
+        } else {
+            calm_since = None;
         }
         std::thread::sleep(Duration::from_millis(if short { 250 } else { 1000 }));
     }
+}
+
+fn forensics_host(label: &str) -> String {
+    let h = crate::forensics::host(label);
+    if h.is_empty() { label.chars().take(40).collect() } else { h }
 }
 
 // ------------------------------------------------------------ out-of-memory marker

@@ -751,7 +751,11 @@ pub fn other_windows() -> usize {
             if pid == me {
                 continue;
             }
-            if pid_alive(pid) {
+            // 0.4.13: and it is a Lemon: after a crash the file stays and
+            // Windows can give its number to another program; the main
+            // window then waited forever, hidden, for a window that was not
+            // there, and the next start joined that hidden window
+            if pid_alive(pid) && pid_is_lemon(pid) {
                 n += 1;
             } else {
                 let _ = std::fs::remove_file(e.path());
@@ -781,6 +785,30 @@ pub fn pid_alive(pid: u32) -> bool {
         let _ = CloseHandle(h);
         ok
     }
+}
+
+/// 0.4.13: the process runs lemon.exe (any folder)
+#[cfg(windows)]
+pub fn pid_is_lemon(pid: u32) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows_core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(h);
+        if !ok {
+            return true; // cannot tell: keep the old behaviour
+        }
+        let path = String::from_utf16_lossy(&buf[..n as usize]).to_ascii_lowercase();
+        path.rsplit('\\').next().is_some_and(|f| f.contains("lemon") && f.ends_with(".exe"))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn pid_is_lemon(_pid: u32) -> bool {
+    true
 }
 
 #[cfg(not(windows))]

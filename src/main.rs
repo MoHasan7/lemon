@@ -36,6 +36,7 @@ mod lean;
 mod memguard;
 mod omni;
 mod perf;
+mod pmem;
 mod proxy;
 mod recovery;
 mod settab;
@@ -540,7 +541,8 @@ enum UserEvent {
     Diag(u64, &'static str, String, String),
     AdblockReady(Vec<u8>),
     /// (pid, is_renderer, main-frame urls) for every engine process
-    Procs(Vec<(u32, bool, Vec<String>)>),
+    /// 0.4.13: (pid, kind 0 browser/1 page/2 gpu/3 other, main-frame urls, label)
+    Procs(Vec<(u32, u8, Vec<String>, String)>),
     ExtAdded(Result<(String, String), String>, String),
     ExtList(Vec<(String, String, bool)>),
     /// 0.4.11: a message from an extension's toolbar popup (its own channel)
@@ -740,6 +742,9 @@ struct App {
     float_rects: Vec<(f64, f64, f64, f64)>,
     /// the chrome view is raised above the pages and clipped to a region
     float_raised: bool,
+    /// 0.4.13: width of the docked side panel (0 = none) and its side
+    dock_w: f64,
+    dock_left: bool,
     /// open/close animation of a floating panel: the region follows the
     /// panel's scale (start, from, ms)
     float_anim: Option<(Instant, (f64, f64, f64, f64), u64)>,
@@ -747,6 +752,10 @@ struct App {
     store: telemetry::Store,
     #[cfg(windows)]
     cpu: telemetry::proc::CpuMeter,
+    /// 0.4.13: last sample's per-process rows (Task Manager's Memory column)
+    proc_rows: Vec<telemetry::ProcRow>,
+    /// 0.4.13: commit (private bytes) of the same processes, MB
+    commit_mb: f64,
     last_sample: Instant,
     monitor_range: u64,
     monitor_open: bool,
@@ -1291,6 +1300,15 @@ fn main() {
     let size_of = |n: &str| std::fs::metadata(settings::data_dir().join(n)).map(|m| m.len()).unwrap_or(0);
     let settings = Settings::load();
     let session = Session::load();
+    // 0.4.13: how old the restored session is and what wrote it last
+    if session.saved_ms > 0 {
+        log(&format!(
+            "[session] {} tabs to restore, written {} s before this start ({})",
+            session.tabs.len(),
+            now_ms().saturating_sub(session.saved_ms) / 1000,
+            if session.saved_why.is_empty() { "?" } else { session.saved_why.as_str() }
+        ));
+    }
     let new_window_url = arg("--new-window");
     phase(
         "startup",
@@ -1559,11 +1577,15 @@ fn main() {
         popup_closed: (String::new(), Instant::now()),
         float_rects: Vec::new(),
         float_raised: false,
+        dock_w: 0.0,
+        dock_left: false,
         float_anim: None,
         extensions: crx::load_registry(),
         store: telemetry::Store { samples: vec![] },
         #[cfg(windows)]
         cpu: Default::default(),
+        proc_rows: vec![],
+        commit_mb: 0.0,
         last_sample: Instant::now(),
         monitor_range: 3600,
         monitor_open: false,
@@ -1704,7 +1726,7 @@ fn main() {
         Some(url) if secondary => Session {
             tabs: vec![SavedTab { url, ..Default::default() }],
             active: 0,
-            closed: vec![],
+            ..Default::default()
         },
         _ => session,
     };
@@ -2134,7 +2156,19 @@ impl App {
         } else {
             y + if self.stats_open { self.stats_h.clamp(0.0, 400.0) } else { 0.0 }
         };
-        (x, y, (w - x).max(1.0), (h - y).max(1.0))
+        // 0.4.13: a docked side panel (Downloads, Settings, extension
+        // dialog) takes its width from the page area while no full-window
+        // panel covers the pages
+        let mut x = x;
+        let mut cw = (w - x).max(1.0);
+        if self.dock_w > 0.0 && !self.overlay {
+            let d = self.dock_w.min(cw - 200.0).max(0.0);
+            cw -= d;
+            if self.dock_left {
+                x += d;
+            }
+        }
+        (x, y, cw.max(1.0), (h - y).max(1.0))
     }
 
     /// (left, right) rects; right only in split view
@@ -2557,6 +2591,8 @@ impl App {
             self.active = 0;
             let home = self.settings.home_url.clone();
             self.open_tab(home, true);
+            self.save_session_why("close");
+            self.dirty = false;
             return;
         }
         let next = if idx < self.active {
@@ -2566,6 +2602,9 @@ impl App {
         };
         self.active = usize::MAX;
         self.select(next);
+        // 0.4.13: the close is on disk now, not at the next tick
+        self.save_session_why("close");
+        self.dirty = false;
     }
 
     fn toggle_split(&mut self) {
@@ -2881,28 +2920,42 @@ impl App {
     }
 
     /// Turn a process list into one monitor sample.
-    fn on_procs(&mut self, procs: Vec<(u32, bool, Vec<String>)>) {
+    /// 0.4.13: memory = each process's private working set, the number in
+    /// Task Manager's "Memory" column (pmem.rs); before it was private
+    /// bytes (commit), which counted lemon.exe's untouched 128 MB emergency
+    /// reserve and paged-out memory: his card said 1.35 GB while Task
+    /// Manager showed 1,139.5 MB. The total is lemon.exe + every engine
+    /// process under it, exactly Task Manager's "Lemon browser (N)" group,
+    /// and the per-process rows sum to it.
+    fn on_procs(&mut self, procs: Vec<(u32, u8, Vec<String>, String)>) {
         #[cfg(windows)]
         {
-            use telemetry::{host_of, proc, Sample, TabSample};
+            use telemetry::{host_of, Sample, TabSample};
+            let me = std::process::id();
+            let snap = pmem::snapshot();
+            let extra: Vec<u32> = procs.iter().map(|p| p.0).collect();
+            let group = pmem::group(&snap, me, &extra);
             let mut total_mb = 0.0;
             let mut total_cpu = 0.0;
+            let mut commit_mb = 0.0;
             let mut shared_mb = 0.0;
             let split_idx = self.split.and_then(|id| self.index_of(id));
             let mut per_tab: Vec<(f64, f64)> = vec![(0.0, 0.0); self.tabs.len()];
-            let mut pids: Vec<u32> = procs.iter().map(|p| p.0).collect();
-            pids.push(proc::current_pid());
-
-            let mut all = procs.clone();
-            all.push((proc::current_pid(), false, vec![]));
-            for (pid, renderer, urls) in &all {
-                let Some((mb, cpu_t)) = proc::read(*pid) else { continue };
-                let cpu = self.cpu.percent(*pid, cpu_t);
+            let pids: Vec<u32> = group.iter().map(|p| p.pid).collect();
+            let mut rows: Vec<telemetry::ProcRow> = vec![];
+            for g in &group {
+                let mb = g.ws_private as f64 / pmem::MB;
+                let cpu = self.cpu.percent(g.pid, g.cpu);
                 total_mb += mb;
                 total_cpu += cpu;
+                commit_mb += g.commit as f64 / pmem::MB;
+                let info = procs.iter().find(|p| p.0 == g.pid);
+                let kind = if g.pid == me { 9 } else { info.map(|p| p.1).unwrap_or(3) };
+                let urls: Vec<String> = info.map(|p| p.2.clone()).unwrap_or_default();
+                let label = info.map(|p| p.3.clone()).unwrap_or_default();
                 // tabs whose page is in this renderer share it equally
                 let hosts: Vec<String> = urls.iter().map(|u| host_of(u)).collect();
-                let owners: Vec<usize> = if *renderer {
+                let owners: Vec<usize> = if kind == 1 {
                     self.tabs
                         .iter()
                         .enumerate()
@@ -2916,22 +2969,36 @@ impl App {
                     shared_mb += mb;
                 } else {
                     let n = owners.len() as f64;
-                    for i in owners {
-                        per_tab[i].0 += mb / n;
-                        per_tab[i].1 += cpu / n;
+                    for i in &owners {
+                        per_tab[*i].0 += mb / n;
+                        per_tab[*i].1 += cpu / n;
                     }
                 }
+                let what = match kind {
+                    9 => "lemon".to_string(),
+                    0 => "engine".to_string(),
+                    2 => "gpu".to_string(),
+                    1 if !urls.is_empty() => "page".to_string(),
+                    1 if !label.is_empty() => "frame".to_string(),
+                    1 => "page".to_string(),
+                    _ => "helper".to_string(),
+                };
+                let host = if label.is_empty() { String::new() } else { forensics::host(&label) };
+                rows.push(telemetry::ProcRow { kind: what, host, mb: (mb * 10.0).round() / 10.0, commit_mb: (g.commit as f64 / pmem::MB * 10.0).round() / 10.0, cpu, tab: !owners.is_empty() });
             }
             self.cpu.forget_except(&pids);
+            rows.sort_by(|a, b| b.mb.total_cmp(&a.mb));
+            self.proc_rows = rows;
+            self.commit_mb = commit_mb;
 
             // Runtimes that cannot say which page lives in which process: the
             // page processes' memory is shared out by each page's own JS heap,
             // and each page's CPU is its own main-thread time.
             if per_tab.iter().all(|p| p.0 == 0.0) {
-                let pool: f64 = all
+                let pool: f64 = group
                     .iter()
-                    .filter(|p| p.1)
-                    .filter_map(|p| proc::read(p.0).map(|r| r.0))
+                    .filter(|g| procs.iter().any(|p| p.0 == g.pid && p.1 == 1))
+                    .map(|g| g.ws_private as f64 / pmem::MB)
                     .sum();
                 let heaps: Vec<f64> = self.tabs.iter().map(|t| self.perf.get(&t.id).map(|p| p.2).unwrap_or(0.0)).collect();
                 let hsum: f64 = heaps.iter().sum();
@@ -3040,6 +3107,10 @@ impl App {
             "total_mb": last.total_mb.round(),
             "total_cpu": last.total_cpu,
             "shared_mb": last.shared_mb.round(),
+            // 0.4.13: every process of Lemon's Task Manager group (rows sum
+            // to total_mb) and the commit of the same processes
+            "procs": self.proc_rows.iter().map(|r| serde_json::json!({"k": r.kind, "h": r.host, "mb": r.mb.round(), "c": r.commit_mb.round(), "cpu": r.cpu, "tab": r.tab})).collect::<Vec<_>>(),
+            "commit_mb": self.commit_mb.round(),
             "tabs_open": self.tabs.len(),
             "tabs_live": self.tabs.iter().filter(|t| t.view.is_some()).count(),
             "per_tab": per_tab,
@@ -3246,35 +3317,17 @@ impl App {
     /// extra WebView. With no float, or with a full-window panel, the chrome
     /// goes back under the pages, unclipped.
     fn apply_float(&mut self) {
-        let want = !self.float_rects.is_empty() && !self.overlay;
+        // 0.4.13: no more raising + SetWindowRgn (the clip did not hold
+        // over the engine's GPU-drawn views on his Windows 10 laptop: the
+        // chrome covered the page and took its clicks). A docked panel just
+        // makes the page area narrower; undo a raise left from before.
         #[cfg(windows)]
-        {
-            if want {
-                let (w, h) = self.logical_size();
-                let (cx, cy, cw, ch) = self.content_area();
-                // mid-animation: the rect between where it started and the
-                // target, on the same ease-out curve as the chrome's CSS
-                let mut rects = self.float_rects.clone();
-                if let Some((t0, from, ms)) = self.float_anim {
-                    let t = (t0.elapsed().as_millis() as f64 / ms.max(1) as f64).min(1.0);
-                    let e = 1.0 - (1.0 - t).powi(3);
-                    let to = rects[0];
-                    let l = |a: f64, b: f64| a + (b - a) * e;
-                    rects[0] = (l(from.0, to.0), l(from.1, to.1), l(from.2, to.2), l(from.3, to.3));
-                }
-                win::set_region(&self.ui, Some((w, h, (cx, cy, cw, ch), &rects)), self.window.scale_factor());
-                // every time: a page view made since then sits on top
-                win::raise(&self.ui);
-                // what must stay above the chrome
-                for v in [self.popup.as_ref(), self.menu.as_ref().filter(|_| self.menu_open), self.omni.as_ref()].into_iter().flatten() {
-                    win::raise(v);
-                }
-            } else if self.float_raised {
-                win::set_region(&self.ui, None, self.window.scale_factor());
-                win::lower(&self.ui);
-            }
+        if self.float_raised {
+            win::set_region(&self.ui, None, self.window.scale_factor());
+            win::lower(&self.ui);
         }
-        self.float_raised = want;
+        self.float_raised = false;
+        self.layout();
     }
 
     /// 0.4.11: extension shortcuts follow the installed extensions; pages
@@ -3303,36 +3356,14 @@ impl App {
     }
 
     fn on_float(&mut self, v: &serde_json::Value) {
-        let mut rects = vec![];
-        if let Some(a) = v["rects"].as_array() {
-            for r in a.iter().take(4) {
-                let f = |i: usize| r.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0);
-                let (x, y, w, h) = (f(0), f(1), f(2), f(3));
-                if w >= 8.0 && h >= 8.0 && x.is_finite() && y.is_finite() {
-                    rects.push((x, y, w.min(10000.0), h.min(10000.0)));
-                }
-            }
-        }
-        let was = !self.float_rects.is_empty();
+        let dock = v["dock"].as_f64().filter(|d| d.is_finite()).unwrap_or(0.0).clamp(0.0, 2000.0);
+        let was = self.dock_w > 0.0;
+        self.dock_w = if dock >= 200.0 { dock } else { 0.0 };
+        self.dock_left = v["side"].as_str() == Some("left");
+        self.float_rects.clear();
         self.float_anim = None;
-        if let (Some(a), false) = (v["anim"].as_object(), rects.is_empty()) {
-            let f = |i: usize| a.get("from").and_then(|x| x.get(i)).and_then(|x| x.as_f64()).unwrap_or(0.0);
-            let ms = a.get("ms").and_then(|x| x.as_u64()).unwrap_or(0).clamp(0, 600);
-            if ms > 0 && f(2) >= 1.0 && f(3) >= 1.0 {
-                self.float_anim = Some((Instant::now(), (f(0), f(1), f(2), f(3)), ms));
-                // ~120 region updates a second for the animation's length
-                let p = self.proxy.clone();
-                std::thread::spawn(move || {
-                    for _ in 0..(ms / 8 + 2) {
-                        std::thread::sleep(Duration::from_millis(8));
-                        let _ = p.send_event(UserEvent::Later("float_tick"));
-                    }
-                });
-            }
-        }
-        self.float_rects = rects;
-        if was != !self.float_rects.is_empty() {
-            log(&format!("[float] {} {}", v["name"].as_str().unwrap_or("panel"), if self.float_rects.is_empty() { "closed" } else { "floating" }));
+        if was != (self.dock_w > 0.0) {
+            log(&format!("[panel] {} {}", v["name"].as_str().unwrap_or("panel"), if self.dock_w > 0.0 { "docked beside the page" } else { "closed" }));
         }
         self.apply_float();
     }
@@ -4349,28 +4380,35 @@ impl App {
     }
 
     fn save_session(&self) {
+        self.save_session_why("tick");
+    }
+
+    /// 0.4.13: written at once on every tab close (and the other places
+    /// that call save_session), with the reason, so a restart always sees
+    /// the tabs as they were. Before, a close was only marked dirty and
+    /// written by the 5 s tick or at a clean shutdown; ending Lemon any
+    /// other way (Task Manager while it hung, a Windows shutdown, a crash of
+    /// lemon.exe, a failed rename on a busy disk) brought closed tabs back.
+    fn save_session_why(&self, why: &str) {
         // a second window must not overwrite the main window's tabs, and a
         // locked window has none to save
         if self.secondary || self.locked || self.closing || self.picking {
             return;
         }
-        Session {
-            tabs: self
-                .tabs
-                .iter()
-                .map(|t| SavedTab {
-                    url: t.url.clone(),
-                    title: t.title.clone(),
-                    pinned: t.pinned,
-                    icon: if t.favicon.len() < 2048 { t.favicon.clone() } else { String::new() },
-                    seen: t.seen,
-                    tags: t.tags.clone(),
-                })
-                .collect(),
-            active: self.active.min(self.tabs.len().saturating_sub(1)),
-            closed: self.closed.iter().rev().take(25).rev().map(|c| settings::ClosedTab { icon: if c.icon.len() < 2048 { c.icon.clone() } else { String::new() }, ..c.clone() }).collect(),
-        }
-        .save();
+        let tabs = self
+            .tabs
+            .iter()
+            .map(|t| SavedTab {
+                url: t.url.clone(),
+                title: t.title.clone(),
+                pinned: t.pinned,
+                icon: if t.favicon.len() < 2048 { t.favicon.clone() } else { String::new() },
+                seen: t.seen,
+                tags: t.tags.clone(),
+            })
+            .collect();
+        let closed: Vec<settings::ClosedTab> = self.closed.iter().map(|c| settings::ClosedTab { icon: if c.icon.len() < 2048 { c.icon.clone() } else { String::new() }, ..c.clone() }).collect();
+        settings::session_of(tabs, self.active, &closed, why, now_ms()).save();
     }
 }
 
@@ -4432,7 +4470,7 @@ impl App {
         self.tags_flush();
         self.tags_open_until = 0;
         if !self.locked {
-            self.save_session();
+            self.save_session_why("shutdown");
         }
         if self.data_loaded {
             self.history.save();
@@ -6064,6 +6102,58 @@ mod win {
         }
     }
 
+    /// 0.4.13: memory shared between a page and lemon.exe (WebView2
+    /// CreateSharedBuffer, runtime 1.0.1661+). Closed when dropped.
+    pub struct SharedBuf {
+        buf: ICoreWebView2SharedBuffer,
+        ptr: *mut u8,
+        size: usize,
+    }
+
+    impl SharedBuf {
+        /// copy `n` bytes at `off` (bounds checked)
+        pub fn copy_slot(&self, off: usize, n: usize) -> Vec<u8> {
+            if self.ptr.is_null() || off >= self.size {
+                return vec![];
+            }
+            let n = n.min(self.size - off);
+            unsafe { std::slice::from_raw_parts(self.ptr.add(off), n).to_vec() }
+        }
+    }
+
+    impl Drop for SharedBuf {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = self.buf.Close();
+            }
+        }
+    }
+
+    /// Make a shared buffer of `size` bytes and hand it to the page's top
+    /// frame (read + write) with `extra` as its additionalData.
+    pub fn shared_buffer(view: &WebView, size: u64, extra: &str) -> Option<SharedBuf> {
+        unsafe {
+            let wv = view.webview();
+            let env = wv.cast::<ICoreWebView2_2>().ok()?.Environment().ok()?.cast::<ICoreWebView2Environment12>().ok()?;
+            let wv17 = wv.cast::<ICoreWebView2_17>().ok()?;
+            let buf = env.CreateSharedBuffer(size).ok()?;
+            let mut ptr: *mut u8 = std::ptr::null_mut();
+            buf.Buffer(&mut ptr).ok()?;
+            let mut len = 0u64;
+            let _ = buf.Size(&mut len);
+            if ptr.is_null() || len < size {
+                let _ = buf.Close();
+                return None;
+            }
+            let extra = HSTRING::from(extra);
+            if wv17.PostSharedBufferToScript(&buf, COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_WRITE, &extra).is_err() {
+                let _ = buf.Close();
+                return None;
+            }
+            Some(SharedBuf { buf, ptr, size: len as usize })
+        }
+    }
+
     /// 0.4.11: put a view under its sibling views again
     pub fn lower(view: &WebView) {
         use windows::Win32::Foundation::HWND;
@@ -6241,8 +6331,8 @@ mod win {
                             }
                         }
                         let label = urls.first().cloned().unwrap_or(first_sub);
-                        gout.push((pid as u32, k, urls.clone(), label));
-                        out.push((pid as u32, renderer, urls));
+                        gout.push((pid as u32, k, urls.clone(), label.clone()));
+                        out.push((pid as u32, k, urls, label));
                     }
                 }
                 let _ = proxy.send_event(UserEvent::GuardProcs(gout));

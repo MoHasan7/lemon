@@ -421,6 +421,13 @@ pub struct Session {
     /// 0.4.8: recently closed tabs survive a restart
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed: Vec<ClosedTab>,
+    /// 0.4.13: when it was written (unix ms) and why ("close", "tick",
+    /// "shutdown", …): the next start logs both, so a session that comes
+    /// back older than expected can be told apart from one never written
+    #[serde(default)]
+    pub saved_ms: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub saved_why: String,
 }
 
 static PROFILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -464,12 +471,41 @@ fn load<T: for<'de> Deserialize<'de> + Default>(name: &str) -> T {
 
 fn save<T: Serialize>(name: &str, value: &T) {
     if let Ok(bytes) = serde_json::to_vec_pretty(value) {
-        // write to a temp file first so a crash never leaves a half-written file
-        let path = data_dir().join(name);
-        let tmp = path.with_extension("tmp");
-        if std::fs::write(&tmp, bytes).is_ok() {
-            let _ = std::fs::rename(tmp, path);
+        if let Err(e) = write_atomic(&data_dir().join(name), &bytes) {
+            // 0.4.13: never silent (a session that failed to save is how a
+            // closed tab comes back after a restart)
+            crate::log(&format!("[storage] could not save {name}: {e}"));
         }
+    }
+}
+
+/// 0.4.13: write to `<file>.tmp`, flush it to disk, then replace the file.
+/// The replace is retried (an antivirus scan or the search indexer can hold
+/// the file for a moment on a busy disk); as a last resort the file is
+/// written in place. Before, a failed rename was ignored and the old file
+/// stayed.
+pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        let _ = f.sync_all();
+    }
+    let mut last = None;
+    for i in 0..4 {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15 * (i + 1)));
+    }
+    // could not replace: write the file itself
+    let r = std::fs::write(path, bytes);
+    let _ = std::fs::remove_file(&tmp);
+    match r {
+        Ok(()) => Ok(()),
+        Err(e) => Err(last.unwrap_or(e)),
     }
 }
 
@@ -556,7 +592,17 @@ impl Settings {
         // 0.4.5: lean engine when commit (RAM + page file) is short at
         // start, or right after the engine ended out of memory (--lean)
         let lean = self.lean_auto && (std::env::args().any(|a| a == "--lean") || crate::lean::tight_at_start());
-        if self.low_memory || lean {
+        // 0.4.13: also on PCs with less than 15 GB of RAM (his 11.9 GB
+        // laptop): his Task Manager showed an idle "about:blank" engine
+        // process (the spare renderer, ~26 MB) next to one AI Studio tab,
+        // and the back-forward cache keeps a whole page alive after leaving
+        // it. Both are memory for speed he does not have to spare. Pages
+        // work the same; Back reloads the page instead of showing a kept copy.
+        let small_ram = {
+            let ram = crate::memguard::total_ram();
+            ram > 0 && ram < 15 * 1024 * 1_048_576
+        };
+        if self.low_memory || lean || small_ram {
             // pages kept whole in memory for the Back button
             off.push("BackForwardCache");
             // 0.4.2: no pre-started spare renderer waiting for the next
@@ -661,6 +707,65 @@ impl Session {
     }
     pub fn save(&self) {
         save("session.json", self)
+    }
+}
+
+/// 0.4.13: the session a window writes: its tabs as they are now, the
+/// active one clamped, at most 25 recently closed. Pure, for the tests.
+pub fn session_of(tabs: Vec<SavedTab>, active: usize, closed: &[ClosedTab], why: &str, now_ms: u64) -> Session {
+    let n = tabs.len();
+    Session {
+        tabs,
+        active: active.min(n.saturating_sub(1)),
+        closed: closed.iter().rev().take(25).rev().cloned().collect(),
+        saved_ms: now_ms,
+        saved_why: why.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    fn tab(u: &str) -> SavedTab {
+        SavedTab { url: u.into(), ..Default::default() }
+    }
+    #[test]
+    fn session_close_then_restart_keeps_it_closed() {
+        let dir = std::env::temp_dir().join(format!("lemon-session-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("session.json");
+        // three tabs saved, then one closed and saved again
+        let s1 = session_of(vec![tab("https://a.example/"), tab("https://b.example/"), tab("https://c.example/")], 1, &[], "tick", 1);
+        write_atomic(&path, &serde_json::to_vec_pretty(&s1).unwrap()).unwrap();
+        let closed = vec![ClosedTab { url: "https://b.example/".into(), ..Default::default() }];
+        let s2 = session_of(vec![tab("https://a.example/"), tab("https://c.example/")], 1, &closed, "close", 2);
+        write_atomic(&path, &serde_json::to_vec_pretty(&s2).unwrap()).unwrap();
+        // what the next start reads
+        let back: Session = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let urls: Vec<&str> = back.tabs.iter().map(|t| t.url.as_str()).collect();
+        assert_eq!(urls, vec!["https://a.example/", "https://c.example/"]);
+        assert_eq!(back.active, 1);
+        assert_eq!(back.saved_why, "close");
+        assert_eq!(back.closed.len(), 1);
+        assert!(!dir.join("session.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn session_active_is_clamped_and_closed_capped() {
+        let closed: Vec<ClosedTab> = (0..40).map(|i| ClosedTab { url: format!("https://x{i}.example/"), ..Default::default() }).collect();
+        let s = session_of(vec![tab("https://a.example/")], 5, &closed, "close", 3);
+        assert_eq!(s.active, 0);
+        assert_eq!(s.closed.len(), 25);
+        assert_eq!(s.closed[24].url, "https://x39.example/");
+        let empty = session_of(vec![], 3, &[], "close", 4);
+        assert_eq!(empty.active, 0);
+    }
+    #[test]
+    fn session_old_file_without_new_fields_still_loads() {
+        let old = r#"{"tabs":[{"url":"https://a.example/","title":"A","pinned":false}],"active":0}"#;
+        let s: Session = serde_json::from_str(old).unwrap();
+        assert_eq!(s.tabs.len(), 1);
+        assert_eq!(s.saved_ms, 0);
     }
 }
 

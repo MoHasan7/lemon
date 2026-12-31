@@ -24,6 +24,22 @@ pub struct TabSample {
     pub pinned: bool,
 }
 
+/// 0.4.13: one process of Lemon's Task Manager group (not stored)
+#[derive(Clone, Debug, Default)]
+pub struct ProcRow {
+    /// lemon | engine | gpu | page | frame | helper
+    pub kind: String,
+    /// host of the page/frame it hosts (empty for the others)
+    pub host: String,
+    /// private working set (Task Manager's Memory column), MB
+    pub mb: f64,
+    /// private bytes (commit), MB
+    pub commit_mb: f64,
+    pub cpu: f64,
+    /// its memory is counted in a tab's number
+    pub tab: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Sample {
     /// unix seconds
@@ -213,7 +229,7 @@ pub fn export(store: &Store, extra: serde_json::Value) -> Option<PathBuf> {
         "last_1h": store.summary(3600),
         "last_24h": store.summary(KEEP_SECS),
         "environment": extra,
-        "note": "Memory is private working set per process. Tabs that share one process (same site) share its memory equally."
+        "note": "Memory is private working set per process (Task Manager's Memory column). Tabs that share one process (same site) share its memory equally."
     });
     std::fs::write(&file, serde_json::to_vec_pretty(&report).ok()?).ok()?;
     Some(file)
@@ -232,43 +248,9 @@ pub fn host_of(url: &str) -> String {
 /// Per-process memory and CPU on Windows.
 #[cfg(windows)]
 pub mod proc {
+    // 0.4.13: memory and CPU times now come from pmem.rs (one system call
+    // for every process, Task Manager's numbers); this keeps the CPU meter
     use std::collections::HashMap;
-    use windows::Win32::Foundation::{CloseHandle, FILETIME};
-    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
-    use windows::Win32::System::Threading::{
-        GetCurrentProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-
-    pub fn current_pid() -> u32 {
-        unsafe { GetCurrentProcessId() }
-    }
-
-    fn ft(f: FILETIME) -> u64 {
-        ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64
-    }
-
-    /// (private MB, total CPU time in 100 ns units)
-    pub fn read(pid: u32) -> Option<(f64, u64)> {
-        unsafe {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-            let mut mem = PROCESS_MEMORY_COUNTERS_EX::default();
-            let ok_mem = GetProcessMemoryInfo(
-                h,
-                &mut mem as *mut _ as *mut _,
-                std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
-            )
-            .is_ok();
-            let (mut c, mut e, mut k, mut u) =
-                (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
-            let ok_t = GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u).is_ok();
-            let _ = CloseHandle(h);
-            if !ok_mem {
-                return None;
-            }
-            let cpu = if ok_t { ft(k) + ft(u) } else { 0 };
-            Some((mem.PrivateUsage as f64 / 1_048_576.0, cpu))
-        }
-    }
 
     /// Turns cumulative CPU time into a percentage between two samples.
     #[derive(Default)]

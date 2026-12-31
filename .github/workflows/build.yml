@@ -58,6 +58,11 @@ jobs:
       - name: Test the SimpMusic sign-in handoff (SMLH1) against the shared vectors
         run: cargo test simpsign
 
+      # 0.4.13: a closed tab stays closed after a restart (session written
+      # and read back); memory numbers grouped like Task Manager
+      - name: Test session saving and Task Manager memory numbers
+        run: cargo test -- session pmem
+
       - name: Build
         run: cargo build --release
 
